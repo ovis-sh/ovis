@@ -633,7 +633,7 @@ const PageFile = z.object({ id, from: z.string(), takes: z.optional(z.string()),
 const PageNote = z.object({ id, kind: word(["saving", "saved", "unsaved", "large", "many", "windows", "anew", "near", "warned"], undefined), name: z.optional(z.string()), folder: z.optional(z.string()), most: z.optional(z.number()) });
 const Box = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() });
 export const PageAct = z.object({
-  n: z.int(), at: z.number(), kind: word(["read", "screenshot", "click", "type", "press", "scroll", "navigate", "close-window", "answer-dialog", "give-files"], undefined),
+  n: z.int(), at: z.number(), kind: word(["read", "screenshot", "click", "hover", "select", "type", "press", "scroll", "navigate", "close-window", "answer-dialog", "give-files"], undefined),
   ends: z.optional(word(["done", "failed", "stopped"], "done")), why: z.optional(word(["missing", "hidden", "covered", "unloaded", "dialog"], undefined)),
   box: z.optional(Box), moved: z.optional(z.literal(true)), seen: z.optional(z.array(Box)), name: z.optional(z.string()), chars: z.optional(z.int()), secret: z.optional(z.literal(true)),
   across: z.optional(z.number()), down: z.optional(z.number()), front: z.optional(z.string()), document: z.optional(z.string()),
@@ -713,6 +713,7 @@ export const BrowserInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("key"), do: z.enum(["down", "up"]), key: named, code: z.string().check(z.maxLength(32)), number: z.int().check(z.gte(0), z.lte(255)), held, mac: z.optional(z.literal(true)), again: z.optional(z.literal(true)), front }),
   z.object({ type: z.enum(["text", "composing"]), text: z.string().check(z.maxLength(100_000)), front }),
   z.object({ type: z.literal("size"), width: side, height: side, sharpness }),
+  z.object({ type: z.literal("visibility"), hidden: z.boolean() }),
   z.object({ type: z.literal("seen"), frames: z.int(), stood: z.optional(z.literal(true)) }),
   z.object({ type: z.literal("there") }),
 ]);

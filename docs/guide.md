@@ -247,11 +247,14 @@ on the left to see one provider or your favorites. Star a model to save it in th
 that PC and agent. The star has no effect on what the agent runs.
 
 A ring by the message box shows how much of the model's context the last request filled, with its
-token counts on a tap. A todo list the agent recorded folds into the turn's **Worked** row. The button
-by the message box lists background tasks (subagents, background commands, monitors and timers),
-with a count while some run, led by the pane's plan (Claude Code's `TaskCreate` / `TaskUpdate`, or
-Codex's `update_plan`) and its done count (`2/5`). A turn that ends while such work still runs reads
-**Background**, not Done, and the finish is alerted once, when that work's turn ends.
+token counts on a tap. Claude Code tells the size of its context only to a status line: on Linux and
+macOS the ring shows for a Claude that Ovis started while Claude Code has a status line of yours, or
+for any with **Read Claude's limits from its status line** on. A todo list the agent recorded folds
+into the turn's **Worked** row. The button by the message box lists background tasks (subagents,
+background commands, monitors and timers), with a count while some run, led by the pane's plan
+(Claude Code's `TaskCreate` / `TaskUpdate`, or Codex's `update_plan`) and its done count (`2/5`). A
+turn that ends while such work still runs reads **Background**, not Done, and the finish is alerted
+once, when that work's turn ends.
 
 ## Features
 
@@ -374,7 +377,7 @@ A phone reaches the app on this PC in one of two ways. The **Ovis relay** needs 
 
 On an iPhone or iPad the app needs iOS 16.4 or later (Safari 16.4 or later on a Mac).
 
-**The iPhone and Android apps, and `app.ovis.sh`, open on one page.** **Your PCs** lists the PCs this device knows, each with **On** or **Off** once that is known; before there is one, the page is **Connect a PC**. It has one button for each sign-in the account service offers (GitHub, Google, Apple), and **Address · Link** (**Add PC** once there is a PC), which takes a pairing link or a PC's `https://` address, its Tailscale one included; the apps also have **Scan QR** there. Where that page cannot be loaded, the apps show a page of their own, which takes an address, a QR code or an SSH login (`user@host`; it can also install Ovis on a Linux or macOS host, once you say so) and lists the PCs this phone saved. There is nothing to create first: the first sign-in makes your account ([Through an account](#through-an-account)).
+**The iPhone and Android apps, and `app.ovis.sh`, open on one page.** **Your PCs** lists the PCs this device knows, each with **On** or **Off** once that is known; before there is one, the page is **Connect a PC**. It has one button for each sign-in the account service offers (GitHub, Google, Apple), and **Address · Link** (**Add PC** once there is a PC), which takes a pairing link or a PC's `https://` address, its Tailscale one included; the apps also have **Scan QR** there. The apps also list PCs saved at a direct address, including Tailscale. In a browser, the list includes addresses you previously opened from this page. Choose **Your PCs** in the PC menu to return here. Where that page cannot be loaded, the apps show a page of their own, which takes an address, a QR code or an SSH login (`user@host`; it can also install Ovis on a Linux or macOS host, once you say so) and lists the PCs this phone saved. There is nothing to create first: the first sign-in makes your account ([Through an account](#through-an-account)).
 
 ### Android APK without Google Play
 

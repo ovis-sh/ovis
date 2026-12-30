@@ -3,7 +3,8 @@ import type { HerdrPane, SlashCommand } from "../../../packages/protocol/protoco
 import type { PaneProcessInfoProcess } from "../../../packages/protocol/runtime-api.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import type { SessionHistoryAgent } from "../../../packages/protocol/session-history.ts";
-import { claudeApprovals, claudeHookSelection } from "../approvals/claude.ts";
+import { claudeApprovals, claudeHookSelection, claudeStatusLineArgs } from "../approvals/claude.ts";
+import { AGY_TRUST_VERSION, agyTrustArgs } from "./agy/agy-trust.ts";
 import { agyRunningVersion } from "./agy/agy-version.ts";
 import { claudeGeneration } from "./claude/claude-selection.ts";
 import type { CodexServers } from "../approvals/codex-servers.ts";
@@ -49,6 +50,8 @@ interface NativeLaunch {
   readonly shell?: false;
   readonly projectSettings?: true;
   readonly args?: typeof agentStartArgs;
+  /** From version `since`: the options that trust the pane's folder for this run, null for one the agent must ask about. */
+  readonly trust?: { since: string; args: typeof agyTrustArgs };
   /**
    * The agent's own file, for one its installer may leave off the PATH: `installed` where it is on this PC, `toStart` what
    * to start in place of the name, null to start the name. Only herdr-core starts an agent by its file; herdr types the name.
@@ -94,6 +97,8 @@ export interface AgentDriver {
   readonly typedModel?: true;
   readonly terminalModelReason?: (canType: boolean) => string;
   readonly launch: ShellLaunch | NativeLaunch;
+  /** Words on its command where the new screens start it in `folder` (packages/api/work.ts). `dir` keeps the files they name, and `relay` runs Ovis's own hook. */
+  readonly startWords?: (folder: string, dir: string, relay: readonly string[]) => readonly string[];
   readonly resume?: ReturnType<typeof sessionResume>;
   readonly approval?: ApprovalAdapter;
   readonly prompt?: PromptDriver;
@@ -122,6 +127,7 @@ const drivers = {
     prompt: dialogs("claude", { suggestion: parseClaudeSuggestion }),
     stream: streamReaders.claude, resume: sessionResume("claude", "-r"),
     model: (_pane, host) => host.claude(), typedModel: true, backslashContinuesLine: true, bangAsWords: " ", ownsTerminal: claudeOwnsTerminal, launch: { projectSettings: true, args: agentStartArgs, file: { installed: () => nativeClaude(), toStart: claudeProgram } },
+    startWords: claudeStatusLineArgs,
     terminalModelReason: (canType) => canType
       ? "Ovis could not read Claude Code's models: pick one in its terminal with /model"
       : "Ovis types /model for Claude Code only on herdr-core: pick one in its terminal",
@@ -171,6 +177,7 @@ const drivers = {
   agy: {
     models: cliProbe("agy"), bangAsWords: " ", prompt: ownDialogs("agy", unlessIdleShell, recordedApproval("agy")), stream: streamReaders.agy, resume: sessionResume("agy"),
     model: (_pane, host) => host.agy(), typedModel: true, runningVersion: agyRunningVersion,
+    launch: { trust: { since: AGY_TRUST_VERSION, args: agyTrustArgs } },
     terminalModelReason: (canType) => canType
       ? "Ovis could not read Antigravity's models or its status row: pick one in its terminal with /model"
       : "Ovis types /model for Antigravity only on herdr-core: pick one in its terminal",

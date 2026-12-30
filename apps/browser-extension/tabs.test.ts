@@ -261,6 +261,32 @@ test("\"Cancel\" is that also where Chrome is only just letting the gate at the 
   expect(left()).toEqual([7, page]);
 });
 
+test("recovers after a long transient detach and another short one, but never after Cancel", async () => {
+  const { letsGo, page, debugged, looked, all, tabs } = await open();
+  const turns = async (): Promise<void> => { for (let turn = 0; turn < 30; turn++) await Promise.resolve(); };
+  jest.useFakeTimers();
+  try {
+    letsGo(page, "target_closed");
+    // The browser refuses debugger.attach while another extension has a popup open.
+    debugged.add(page);
+    for (const delay of [150, 150, 300, 500]) { jest.advanceTimersByTime(delay); await turns(); }
+    debugged.delete(page);
+    jest.advanceTimersByTime(750);
+    await turns();
+    expect(debugged.has(page)).toBe(true);
+    letsGo(page, "target_closed");
+    jest.advanceTimersByTime(150);
+    await turns();
+    expect(debugged.has(page)).toBe(true);
+    const count = looked.length;
+    letsGo(page, "canceled_by_user");
+    await turns();
+    jest.advanceTimersByTime(5_000);
+    await turns();
+    expect([looked.length, debugged.has(page), tabs.has(page)]).toEqual([count, false, true]);
+  } finally { jest.useRealTimers(); await all.ends(); }
+});
+
 test("a page that they take while Chrome has let go of it is not even looked at again", async () => {
   const { letsGo, stands, looked, left, known, page, all } = await open(), turns = async (): Promise<void> => { for (let turn = 0; turn < 30; turn += 1) await Promise.resolve(); };
   jest.useFakeTimers();
@@ -577,4 +603,23 @@ test("of what an earlier one has left that is closed which is Ovis's still", asy
     if (theirs === "a pop-up") tabs.get(203)!.group = -1;
     expect([theirs, left()]).toEqual([theirs, theirs === "nothing" ? [7] : [7, theirs === "a page" ? page : theirs === "a pop-up" ? 203 : keeper]]);
   }
+});
+
+test("drops an attachment that finishes after the gate's reattach deadline", async () => {
+  const { letsGo, slow, page, debugged, heard, all } = await open();
+  const reply = Promise.withResolvers<void>(), next: string[] = [];
+  slow.set(`say ${page}`, reply.promise);
+  heard.length = 0;
+  all.cdp.on("Target.attachedToTarget", ({ sessionId }) => next.push(String(sessionId)));
+  jest.useFakeTimers();
+  try {
+    letsGo(page, "target_closed");
+    jest.advanceTimersByTime(150);
+    for (let turn = 0; turn < 30; turn++) await Promise.resolve();
+    expect(heard).toContain(page);
+    jest.advanceTimersByTime(3_200);
+    reply.resolve();
+    for (let turn = 0; turn < 30; turn++) await Promise.resolve();
+    expect([next, debugged.has(page)]).toEqual([[], false]);
+  } finally { reply.resolve(); jest.useRealTimers(); await all.ends(); }
 });

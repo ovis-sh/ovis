@@ -78,6 +78,9 @@ export interface Agent {
    * Ctrl+U takes out what stands before its cursor and Ctrl+K what stands behind it, a row for one or two of either.
    */
   written?(screen: Screen): string | null;
+  /** When the new screen alone cannot identify the input, does the change from the empty line prove this exact paste?
+   * Return false to withhold Enter, undefined to use the ordinary check for a paste that filled the terminal. */
+  pasted?(before: Screen, screen: Screen, words: string): boolean | undefined;
   /**
    * What its terminal shows, by the last lines of that without colours, since it has started or begun a new conversation,
    * where nobody seems to have said anything there yet; null where somebody has, or that is not certain.
@@ -235,9 +238,11 @@ export type Screen = string;
  * a part of `about`, or of an answer that ends with `…`. The whole is the `detail` of the record's call that has no
  * answer yet, and holds that part; where none does, the question is for the terminal. `plan`: the same call has as Markdown
  * what the screen shows drawn, and where none does, that has to do. `left`: for so many seconds its program still waits.
+ * `writing`: its line for own words is open, and nothing on the screen tells whether it takes several.
  */
-export type Asked = Omit<Question, "kind" | "id" | "pane" | "asked" | "ends" | "screen"> & { cut?: true; left?: number | undefined };
-export type Choice = Pick<Answer, "options" | "text" | "over">;
+export type Asked = Omit<Question, "kind" | "id" | "pane" | "asked" | "ends" | "screen"> & { cut?: true; left?: number | undefined; writing?: true };
+/** `many`: the card took several. */
+export type Choice = Pick<Answer, "options" | "text" | "over"> & { many?: boolean };
 
 /**
  * One key by its name (`enter`, `down`, `space`, `s`), or text to paste. `at` is how the dialog stands before it, so that

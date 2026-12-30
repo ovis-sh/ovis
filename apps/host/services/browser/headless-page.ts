@@ -25,6 +25,7 @@ import { basename, dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { CONTROL_VIEWPORT } from "../../../../packages/protocol/browser-control.ts";
 import { BROWSER_NAMES } from "../../../../packages/protocol/browser-panel.ts";
+import { libraryHint, missingLibraries, sandboxHint } from "./chrome-diagnostics.ts";
 import { type Cdp, overPipe } from "./chrome-cdp.ts";
 import { type Browser, type Came, comes, type Made, NotStarted, type OpenPage, openTab, type Screen, type Tab } from "./controlled-page.ts";
 import { Downloads, downloadsFolder } from "./page-downloads.ts";
@@ -50,7 +51,7 @@ export function findChrome(env: NodeJS.ProcessEnv = process.env): string | null 
   const named = env["OVIS_CHROME_PATH"];
   if (named) return existsSync(named) ? named : null;
   for (const name of ["google-chrome-stable", "google-chrome", "chromium-browser", "chromium", "brave-browser", "microsoft-edge", "chrome"]) {
-    const found = Bun.which(name);
+    const found = Bun.which(name, env["PATH"] === undefined ? undefined : { PATH: env["PATH"] });
     if (found) return found;
   }
   const programs = [env["ProgramFiles"], env["ProgramFiles(x86)"], env["LOCALAPPDATA"]].filter((dir): dir is string => dir !== undefined);
@@ -249,7 +250,9 @@ async function startBrowser(chrome: string, shared: string, mac: boolean, saves:
         const timer = setTimeout(resolve, LAST_WORDS_MS);
         void saidAll.then(() => { clearTimeout(timer); resolve(); });
       });
-      if (/No usable sandbox/.test(said)) throw new Error("Chrome has no usable sandbox here; set OVIS_BROWSER_NO_SANDBOX=1 to run the agent's browser without one");
+      if (/No usable sandbox|Failed to move to new namespace/.test(said)) throw new Error(sandboxHint());
+      const missing = missingLibraries(said);
+      if (missing.length) throw new Error(libraryHint(missing));
       // By that code Chrome left the profile to the browser that has it. Its own lock, had it written one, went as it
       // ended (clearLock): the lock on the profile is that browser's. Without the code a lock there says nothing: one
       // a browser of this PC left behind gives way to the next start, and is still there if that start failed first
