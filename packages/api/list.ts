@@ -181,7 +181,7 @@ export class List {
         if (selection && !(agent && agentOf(agent.id)?.activity)) turns.set(id, `${marks.get(id) ?? status} ${selection}`);
         if (!this.runtime.elsewhere && terminal !== undefined) bare.set(id, `${terminal} ${selection}`);
       }
-      const [stood, rested, chats] = await Promise.all([this.runtime.elsewhere ? workspaces.map((workspace) => ({ ...workspace, worktrees: undefined })) : this.#repos.place(workspaces), this.#ask(this.#called.of(named, bare, turns), marks).then((panes) => this.rests.of(panes, turns)), this.chats.marks(found.map(({ id }) => id))]), first = this.#pc.version === null, placed = this.callsTrees() ? this.#trees.of(stood, rested, tabs) : stood;
+      const [stood, rested, chats] = await Promise.all([this.runtime.elsewhere ? workspaces.map((workspace) => ({ ...workspace, worktrees: undefined })) : this.#repos.place(workspaces), this.#ask(this.#called.of(named, bare, turns), marks).then((panes) => this.rests.of(panes, turns)), this.chats.marks(found.map(({ id }) => id))]), first = this.#pc.version === null, placed = this.callsTrees() ? this.#trees.of(stood, rested, tabs, new Set(found.flatMap(({ id, given }) => given ? [id] : []))) : stood;
       this.#pc = { ...this.#pc, version, problem: null, off: undefined, workspaces: workspaces.map(({ id }) => id), logout, lost, front, ended: this.#endings(), ...this.told() };
       this.locks.reads(found, (id) => [...tabs.filter(({ shape }) => panesIn(shape).includes(id)), ...workspaces.filter(({ panes }) => panes.includes(id))].map((one) => one.id));
       const here = new Set(found.map(({ id }) => id));

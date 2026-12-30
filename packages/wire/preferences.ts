@@ -20,7 +20,7 @@ export const NEXT_SHARED_KEYS = [
 export const NEXT_READ_KEYS = [
   "theme", "darkTheme", "lightTheme", "language", "showThinking", "showQuickReplies", "quickReplies",
   "claudeLaunchMode", "claudeLaunchModel", "claudeLaunchEffort", "codexLaunchMode", "codexLaunchModel", "codexLaunchEffort", "piApprovals", "agentPermissions", "agentModels", "pressLastMyself",
-  "agentLocks", "agentNamedGroups", "agentGroupNames", "agentGroupOf", "pinnedTabs",
+  "agentLocks", "agentNamedGroups", "agentGroupNames", "agentGroupOf", "pinnedTabs", "autoWorktreeNames",
 ] as const satisfies readonly SharedPreferenceKey[];
 export const UPDATE_HEADER = "x-herdr-update";
 
