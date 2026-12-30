@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { createHostClient } from "@ovis/sdk/host";
-import { BROWSER_NAMES, BROWSER_REFUSALS, browserNotStarted, type BrowserPanel, type BrowserRefusal } from "../protocol/browser-panel.ts";
+import { BROWSER_NAMES, BROWSER_REFUSALS, browserNotStarted, FILE_NOT_GIVEN, type BrowserPanel, type BrowserRefusal } from "../protocol/browser-panel.ts";
 import { KEY_HEADER, NO_REASON, type BrowserControl } from "../protocol/browser-control.ts";
 import { createNativeClient } from "./core.ts";
 import { createOvisClient } from "./index.ts";
@@ -206,6 +206,17 @@ describe("client.browser control", () => {
     expect(JSON.stringify(calls.map(({ path, body }) => ({ path, body })))).not.toContain("k-secret");
   });
 
+  it("sends a browser ref and its optional snapshot id as an action", async () => {
+    const { calls, browser } = wire(Response.json({ result: { kind: "done", url: "u", title: "t" } }), Response.json({ result: { kind: "done", url: "u", title: "t" } }), Response.json({ result: { kind: "done", url: "u", title: "t" } }));
+    const driver = browser.driver(PANEL.id, "k-secret");
+    await driver.click({ ref: "@e1", snapshotId: "snap-1" });
+    await driver.type("hello", { ref: "@e1", snapshotId: "snap-1", submit: true });
+    expect(calls.map(({ body }) => body)).toEqual([
+      { action: { kind: "click", ref: "@e1", snapshot_id: "snap-1" } },
+      { action: { kind: "type", ref: "@e1", snapshot_id: "snap-1", text: "hello", submit: true } },
+    ]);
+  });
+
   it("hands the page's DevTools Protocol on with the key in its header, and on the surface names the header beside controlKey", async () => {
     const cdp = { url: `ws://127.0.0.1:41000/cdp/${PANEL.id}`, header: KEY_HEADER };
     const { browser, transport } = wire(Response.json({ control: CONTROL, key: "k-secret", cdp }), Response.json({ control: CONTROL, key: "k-secret", cdp }), Response.json({ control: CONTROL, key: "k-2" }));
@@ -274,6 +285,25 @@ describe("client.browser control", () => {
     expect(calls.map(({ body }) => (body as { action: unknown }).action)).toEqual([
       { kind: "answer-dialog", dialog: "7", accept: false }, { kind: "answer-dialog", dialog: "8", accept: true, text: "" }, { kind: "answer-dialog", dialog: "9", accept: true }, { kind: "answer-dialog", dialog: "9", accept: true, text: "Kim" },
     ]);
+  });
+
+  it("gives a field files of this PC by the ID of what it asks for", async () => {
+    const { calls, browser, transport } = wire(...Array.from({ length: 2 }, () => Response.json(DONE)));
+    const driver = browser.driver(PANEL.id, "k-secret");
+    expect(await driver.giveFiles("7", ["/a/cv.pdf"])).toEqual(DONE.result as never);
+    expect(() => driver.giveFiles("7", [])).toThrow("at least one path");
+    await using client = createOvisClient({ transport });
+    const keyed = { panelId: PANEL.id, controlKey: "k-secret", file: "8", paths: ["/a/cv.pdf", "~/b.pdf"] };
+    expect(await invokeSurface(client, "browser.give_files", keyed)).toEqual(DONE.result);
+    await expect(invokeSurface(client, "browser.give_files", { ...keyed, paths: [] })).rejects.toMatchObject({ code: "invalid_arguments" });
+    await expect(invokeSurface(client, "browser.give_files", keyed, { readOnly: true })).rejects.toMatchObject({ code: "read_only" });
+    expect(calls.map(({ body }) => (body as { action: unknown }).action)).toEqual([{ kind: "give-files", file: "7", paths: ["/a/cv.pdf"] }, { kind: "give-files", file: "8", paths: ["/a/cv.pdf", "~/b.pdf"] }]);
+  });
+
+  it("says why a file was not given, in the words of the protocol alone", async () => {
+    const fails = (message: string) => wire(Response.json({ error: { code: "browser_action_failed", message } }, { status: 422 })).browser.driver(PANEL.id, "k").giveFiles("7", ["/a"]);
+    for (const message of Object.values(FILE_NOT_GIVEN)) await expect(fails(message)).rejects.toMatchObject({ code: "browser_action_failed", message });
+    await expect(fails("/home/me/.env is a secret")).rejects.toMatchObject({ message: "The page did not do it." });
   });
 
   it("names the page or the window that a person means as they press there, where it is told which", async () => {

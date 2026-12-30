@@ -14,17 +14,18 @@
  * A page is CONTROL_VIEWPORT large, or as large and as sharp as it is shown to a person (`view`), and so is a window of it.
  */
 import { type Barred, siteOf } from "../../../../packages/browser/gate.ts";
-import { type Script, whereScript } from "../../../../packages/browser/page-scripts.ts";
+import { type Script, whereScript, WORLD } from "../../../../packages/browser/page-scripts.ts";
 import { CONTROL_VIEWPORT, type ControlFrame, type PageDialog, type PageFile } from "../../../../packages/protocol/browser-control.ts";
 import { AGENT_CALL_WAIT_MS, CALL_WAIT_MS, type Cdp, type CdpEvent, type CdpReply, inTime } from "./chrome-cdp.ts";
 import { DialogOpen, Dialogs, WindowDialogs } from "./page-dialogs.ts";
 import type { Downloads, Saves } from "./page-downloads.ts";
 import { notesLists, openField, type OpenField } from "./page-fields.ts";
+import { putFiles } from "./page-file-parts.ts";
 import { PageFiles } from "./page-files.ts";
 import { Frames } from "./page-frames.ts";
 import { inDots, type InputCall } from "./page-input.ts";
 import { type News, Notes, type PageNote } from "./page-notes.ts";
-import { dotsOf, isOf } from "./page-pictures.ts";
+import { dotsOf, frameOf, isOf, type FrameMime } from "./page-pictures.ts";
 
 /** A window's size in CSS pixels, and how many dots of its screen are one of them across. */
 export interface PageView { readonly width: number; readonly height: number; readonly sharpness: number }
@@ -82,6 +83,8 @@ export interface PageWindow {
   /** asks the page itself for its address and title, which waits for one on its way: what was just done there may have changed them */
   look(): Promise<void>;
   evaluate(script: string | Script): Promise<unknown>;
+  /** Runs a host-owned script in Ovis's isolated world. */
+  evaluateInWorld?: (script: Script) => Promise<unknown>;
   /** the viewport as a PNG of one pixel to each of its CSS pixels, base64, and its size in it */
   screenshot(): Promise<{ readonly data: string; readonly width: number; readonly height: number }>;
   /** The field there whose list or picker has just opened, which no picture shows and which is closed again: whoever opened it chooses elsewhere. None where somebody looks `anew` by the time it is found: it stays open for them. */
@@ -93,8 +96,14 @@ export interface PageWindow {
 export interface ControlledPage extends PageWindow {
   /** the windows of it that are open, the newest last */
   windows(): readonly PageWindow[];
-  /** the one that is shown and driven: the newest of those, else the page itself */
+  /** the one that is shown and driven: the one that somebody chose, else the newest of those, else the page itself */
   front(): PageWindow;
+  /** those that a person is shown side by side, the page itself first unless they closed it alone */
+  tabs(): readonly PageWindow[];
+  /** Has that one stand in front, until it closes or another one opens. */
+  shows(targetId: string): void;
+  /** Closes that one alone: its windows stay as the page itself is closed. False where nothing would be left: then the page is to end. */
+  drops(targetId: string): boolean;
   /** the dialog that is open in one of them, the first of several */
   dialog(): PageDialog | undefined;
   /** Answers it, and says whether it was open still. It fails where Chrome says nothing for CALL_WAIT_MS: it may take the answer yet, and no other is given. */
@@ -106,7 +115,7 @@ export interface ControlledPage extends PageWindow {
    * them still and has them. Over once it has, however long that takes: while a dialog is open Chrome gives it none. `gone` is told once
    * the page has no more use for them.
    */
-  gives(file: string, paths: readonly string[], gone: () => void): Promise<boolean>;
+  gives(file: string, paths: readonly string[], gone: () => void, /** an agent gives them, for as long as that lasts */ agent?: AbortSignal): Promise<boolean>;
   /** whether a file that one of them saves is on its way */
   isSaving(): boolean;
   /** the last thing that one of them did and no picture shows, until somebody has read it */
@@ -152,6 +161,7 @@ const LOAD_WAIT_MS = 30_000;
 const FRAME_GAP_MS = 33;
 const FRAMES_AHEAD = 3;
 const FRAME = { format: "jpeg", quality: 60 };
+const CATCH_UP_FRAME = { format: "webp" };
 /** What is done in a page that has just come waits so long at most for the first that is drawn of it. */
 const DRAWS_MS = 1_000;
 /**
@@ -297,7 +307,7 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, isLooked }: Co
   const gone = new AbortController();
   /** Chrome for it and its frames: a call fails at once where it has closed, as Chrome does not answer what comes as it closes. */
   const chrome = { on: cdp.on.bind(cdp), call: async (...given: Parameters<Cdp["call"]>) => { gone.signal.throwIfAborted(); return cdp.call(...given); } };
-  const files = new PageFiles(chrome, targetId, (params, on) => does("DOM.setFileInputFiles", params, Infinity, on, true), () => onChange?.());
+  const files = new PageFiles(chrome, targetId, (params, on, agent) => far ? puts(params, on, agent) : does("DOM.setFileInputFiles", { ...params }, Infinity, on, true), () => onChange?.());
   const frames = new Frames(chrome, targetId, sessionId, (on) => {
     if (mac) notesLists(chrome, on);
     const heard = [
@@ -326,14 +336,25 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, isLooked }: Co
    * what a person asks for, or a window: over once Chrome has taken it, however long that takes, unless it is to fail after `waitMs`.
    * Where another page comes meanwhile it is over as well, or `surely` only by Chrome's own answer, which is there LATE_MS after that
    */
-  const does = async (method: string, params: Record<string, unknown> = {}, waitMs = Infinity, on = sessionId, surely = false): Promise<void> => {
+  const does = async (...given: Parameters<typeof told>): Promise<void> => { await told(...given); };
+  /** the same, with what Chrome answers: nothing where it was over before that */
+  const told = async (method: string, params: Record<string, unknown> = {}, waitMs = Infinity, on = sessionId, surely = false): Promise<Record<string, unknown> | undefined> => {
     gone.signal.throwIfAborted();
-    const { promise, resolve, reject } = Promise.withResolvers<void>();
-    const over = (dialog: boolean): void => { if (dialog || !surely) resolve(); else setTimeout(() => reject(new Error("another page came")), LATE_MS); };
-    const drop = cdp.forward(method, params, on, (reply) => { if ("error" in reply) reject(new Error(reply.error.message)); else resolve(); }, waitMs);
+    const { promise, resolve, reject } = Promise.withResolvers<Record<string, unknown> | undefined>();
+    const over = (dialog: boolean): void => { if (dialog || !surely) resolve(undefined); else setTimeout(() => reject(new Error("another page came")), LATE_MS); };
+    const drop = cdp.forward(method, params, on, (reply) => { if ("error" in reply) reject(new Error(reply.error.message)); else resolve(reply.result); }, waitMs);
     under.set(over, on);
     return promise.finally(() => { under.delete(over); drop(); });
   };
+  /** Files for a field in a Chrome that is far away. A person's go on their way behind a dialog that opens meanwhile; an agent has to answer that first, and gives them anew. */
+  const puts = ({ files, objectId }: { readonly files: readonly string[]; readonly objectId: string }, on: string, agent?: AbortSignal): Promise<void> => putFiles(files, async (script) => {
+    const answer = await told("Runtime.callFunctionOn", { objectId, functionDeclaration: script, returnByValue: true }, Infinity, on, true);
+    if (answer?.["exceptionDetails"] !== undefined) throw new Error("the page's script failed");
+    return (answer?.["result"] as { value?: unknown } | undefined)?.value;
+  }, () => {
+    agent?.throwIfAborted();
+    if (agent && dialogs.first()) throw new DialogOpen();
+  });
   /** what only the page itself can say or draw */
   const said = async <T>(ask: () => Promise<T>): Promise<T> => {
     if (dialogs.first()) throw new DialogOpen();
@@ -384,7 +405,7 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, isLooked }: Co
     const takes = () => inTurn(async () => {
       if (dialogs.first() && !waits) throw new DialogOpen();
       const { width, height } = view, params = await asked(), picture = await answered(call("Page.captureScreenshot", params, dialogs.first() && AGENT_CALL_WAIT_MS));
-      if (picture) return { data: picture["data"] as string, width, height };
+      if (picture) return { data: typeof picture["data"] === "string" ? picture["data"] : "", mime: params["format"] === "webp" ? "image/webp" as const : "image/jpeg" as const, width, height };
       // Chrome does not set the page back then either
       setView();
       throw new Error("another page came");
@@ -505,12 +526,12 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, isLooked }: Co
   let patience = REST_MS;
   /** since when each picture has come in a size that nobody gave the page: Chrome may forget that as another page comes, and one that moves never rests, to be taken as it is */
   let strays: number | undefined;
-  const show = (data: string, its = document, { width, height }: { width: number; height: number } = view): void => {
+  const show = (data: string, its = document, { width, height }: { width: number; height: number } = view, mime: FrameMime = "image/jpeg"): void => {
     strays = undefined;
     if (data === last && its === of) return;
     last = data;
     patience = REST_MS;
-    drawn = { data: `data:image/jpeg;base64,${data}`, width, height };
+    drawn = frameOf(Buffer.from(data, "base64"), mime, width, height);
     [at, of] = [its === document ? url : left, its];
     if (front) onFrame(drawn, at, of);
     soon();
@@ -536,10 +557,10 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, isLooked }: Co
     const before = last;
     let had = view, its = document;
     patience = Math.min(2 * patience, MOST_REST_MS);
-    void taken(() => { [had, its] = [view, document]; return FRAME; }).then(({ data }) => {
+    void taken(() => { [had, its] = [view, document]; return far ? FRAME : CATCH_UP_FRAME; }).then(({ data, mime }) => {
       if (had !== view || its !== document) return;
       astray = fits(data) ? 0 : astray + 1;
-      if (!astray) { if (last === before) show(data); return; }
+      if (!astray) { if (last === before) show(data, its, had, mime); return; }
       // a Chrome that took it and yet draws the page no sharper
       if (astray > 1 && view.sharpness > 1) plain();
       crowded = true;
@@ -793,10 +814,16 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, isLooked }: Co
       if (answer["exceptionDetails"] !== undefined) throw new Error("the page's script failed");
       return (answer["result"] as { value?: unknown }).value;
     },
+    async evaluateInWorld(script) {
+      const on = sessionId, { executionContextId: contextId } = await said(() => chrome.call("Page.createIsolatedWorld", { frameId: targetId, worldName: WORLD }, on));
+      const answer = await said(() => chrome.call("Runtime.evaluate", { expression: script, contextId, returnByValue: true, awaitPromise: true, userGesture: true }, on));
+      if (answer["exceptionDetails"] !== undefined) throw new Error("the page's script failed");
+      return (answer["result"] as { value?: unknown }).value;
+    },
     screenshot: () => seen({ format: "png" }),
     opened: (anew) => said(() => openField(frames, view, mac, anew)),
     file: () => files.asked(),
-    gives: (id, paths, gone) => files.gives(id, paths, document, gone),
+    gives: (id, paths, gone, agent) => files.gives(id, paths, document, gone, agent),
     close: onClose,
   };
 }
@@ -849,6 +876,7 @@ export async function openTab(browser: Browser, { onFrame, onChange, onWindow, o
         onWindow?.(opened);
         // before it comes in front, for which Chrome takes some milliseconds: one that was opened with Ctrl is on its way already. It may be closed before it runs
         opened.runs().catch(() => undefined);
+        chosen = undefined;
         turns();
       },
     };
@@ -861,10 +889,12 @@ export async function openTab(browser: Browser, { onFrame, onChange, onWindow, o
       return driven;
     };
     const main = keeps(made.page, close);
-    let shown = main;
-    /** The newest one stands in front. */
+    /** `chosen`: by a person, among several. `dropped`: they have closed the page itself, which its windows may still speak to */
+    let shown = main, chosen: Driven | undefined, dropped = false;
+    const tabs = (): Driven[] => [...pages.values()].slice(dropped ? 1 : 0);
+    /** The one that was chosen stands in front, else the newest. */
     const turns = (): void => {
-      const next = [...pages.values()].at(-1)!;
+      const next = chosen ?? [...pages.values()].at(-1)!;
       if (next === shown) return;
       shown.hides();
       shown = next;
@@ -882,7 +912,12 @@ export async function openTab(browser: Browser, { onFrame, onChange, onWindow, o
       if (barred) notes.tells({ kind: barred });
       // what it opened last may still come
       setTimeout(() => known.delete(targetId), ASKED_MS);
+      if (window === chosen) chosen = undefined;
+      // the page itself is closed already
+      if (tabs().length === 0) return exit(barred);
       turns();
+      // one that stood behind is gone from the tabs all the same
+      onChange?.();
     };
     const ended = (params: Record<string, unknown>): void => goes(params as { targetId: string; barred?: Barred });
     offs.push(cdp.on("Target.targetDestroyed", ended), cdp.on("Target.targetCrashed", ended));
@@ -894,6 +929,25 @@ export async function openTab(browser: Browser, { onFrame, onChange, onWindow, o
       ...main,
       windows: () => [...pages.values()].slice(1),
       front: () => shown === main ? page : shown,
+      tabs: () => tabs().map((one) => one === main ? page : one),
+      shows(targetId) {
+        const one = tabs().find((one) => one.targetId === targetId);
+        if (!one) return;
+        chosen = one;
+        turns();
+      },
+      drops(targetId) {
+        const left = tabs(), one = left.find((one) => one.targetId === targetId);
+        if (!one) return true;
+        if (left.length === 1) return false;
+        if (one === main) {
+          dropped = true;
+          if (chosen === main) chosen = undefined;
+          turns();
+          onChange?.();
+        } else one.close();
+        return true;
+      },
       dialog: () => dialogs.first(),
       answer: (...given) => inTime(dialogs.answer(...given), CALL_WAIT_MS),
       // the name of each begins with the next number

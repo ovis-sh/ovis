@@ -264,7 +264,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
         return fail(`address_pc_${error.failure}`, message, status);
       }
     }
-    // Add a connection → SSH, from the same windows. 202: it goes on, and the same request asks for its end
+    // Add PC, by SSH, from the same windows. 202: it goes on, and the same request asks for its end
     if (parts[0] === "ssh" && parts.length === 1 && request.method === "POST") {
       setRequestRoute("/api/machines/ssh");
       const body: unknown = await request.json().catch(() => null);

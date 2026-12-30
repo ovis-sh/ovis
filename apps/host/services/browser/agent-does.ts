@@ -2,22 +2,30 @@
  * What an agent has its page do, by one action (packages/protocol/browser-control.ts AgentAction). Which agent may, and until when, is
  * known to whoever asks (browser-control.ts): it says so again before each thing that goes to the page.
  */
-import { findElementScript, focusedScript, readPageScript } from "../../../../packages/browser/page-scripts.ts";
+import { basename } from "node:path";
+import { randomUUID } from "node:crypto";
+import { findElementScript, findRefElementScript, focusedScript, readRefsPageScript } from "../../../../packages/browser/page-scripts.ts";
 import { isKept } from "../../../../packages/browser/sites.ts";
 import { type ActionResult, type AgentAction, type ControlAction, MAX_READ_ELEMENTS, MAX_READ_TEXT, type PageRead } from "../../../../packages/protocol/browser-control.ts";
+import { FILE_NOT_GIVEN } from "../../../../packages/protocol/browser-panel.ts";
 import { BrowserPanelRefused } from "./browser-panels.ts";
 import { inTime } from "./chrome-cdp.ts";
 import { type ControlledPage, IsFile, type PageWindow } from "./controlled-page.ts";
 import { type ActFacts, ActionFailed, type GoingAct, siteOf } from "./page-acts.ts";
 import { DialogOpen } from "./page-dialogs.ts";
+import { TooLarge } from "./page-file-parts.ts";
 import { clicked, type InputCall, isNamed, pressed, scrolled, stepsOf, typed } from "./page-input.ts";
 
 /** Characters typed at once: the person's input is honoured between two of them. */
 const TYPE_CHUNK = 32;
 /** How long the page has to take what an agent sent it, or today's screen. */
 export const TAKES_MS = 30_000;
+/** How long files may be on their way to it: to the person's own Chrome they go over the line to its computer. */
+const GIVES_MS = 120_000;
 /** How long it has to say where the keyboard is, for whoever is shown that. */
 const SAYS_MS = 1_000;
+/** So much is told of the names of the files that it gives. */
+const MOST_NAMES = 200;
 const GONE = "That dialog is not open any more. browser.state says what is.";
 /** How such an action asks something of the window that it was done in. */
 type Asks = <T>(ask: (page: PageWindow) => Promise<T>) => Promise<T>;
@@ -37,6 +45,8 @@ export interface Doing {
   readonly act: GoingAct;
   /** in the person's own Chrome */
   readonly own: boolean;
+  /** where the file at that path of this PC stands: it fails where no page may be given that */
+  readonly hands: (path: string) => Promise<string>;
   readonly saw: () => Saw;
   readonly seen: (saw: Saw) => void;
   /** over as the page has taken what was sent there */
@@ -82,7 +92,9 @@ export async function does(action: AgentAction, its: Doing): Promise<ActionResul
   };
   switch (action.kind) {
     case "read": {
-      const read = await asks(() => page.evaluate(readPageScript(action.selector ?? null, MAX_READ_TEXT, MAX_READ_ELEMENTS))) as PageRead & { facts?: ActFacts } | { error: string };
+      const snapshotId = randomUUID();
+      const readScript = readRefsPageScript(action.selector ?? null, MAX_READ_TEXT, MAX_READ_ELEMENTS, snapshotId, page.document());
+      const read = await asks(() => page.evaluateInWorld?.(readScript) ?? page.evaluate(readScript)) as PageRead & { facts?: ActFacts } | { error: string };
       if ("error" in read) throw new ActionFailed(`No element matches ${action.selector}.`, "missing");
       its.turn();
       const { facts, ...what } = read;
@@ -99,6 +111,20 @@ export async function does(action: AgentAction, its: Doing): Promise<ActionResul
       if (!await asks(() => whole.answer(action.dialog, action.accept, action.text))) throw new ActionFailed(GONE);
       did("answer-dialog");
       return led();
+    case "give-files": {
+      const { file: id, paths } = action, file = whole.file();
+      if (file?.id !== id) throw new ActionFailed(FILE_NOT_GIVEN.gone);
+      if (file.folder) throw new ActionFailed(FILE_NOT_GIVEN.folder);
+      if (paths.length > 1 && !file.many) throw new ActionFailed(FILE_NOT_GIVEN.one);
+      const name = paths.map((path) => basename(path)).join(", ").slice(0, MOST_NAMES), files: string[] = [];
+      knows({ name });
+      for (const path of paths) files.push(await asks(() => its.hands(path)));
+      const late = AbortSignal.any([signal, AbortSignal.timeout(GIVES_MS)]);
+      const has = await asks(() => inTime(whole.gives(id, files, () => undefined, late), GIVES_MS)).catch((error: unknown) => { throw error instanceof TooLarge ? new ActionFailed(FILE_NOT_GIVEN.large) : error; });
+      if (!has) throw new ActionFailed(FILE_NOT_GIVEN[whole.file()?.id === id ? "kept" : "gone"]);
+      did("give-files", { target: name });
+      return led();
+    }
     case "screenshot": {
       knows({});
       const { data, ...size } = await asks(() => page.screenshot());
@@ -119,8 +145,10 @@ export async function does(action: AgentAction, its: Doing): Promise<ActionResul
       did("navigate", { target: action.url });
       return done();
     case "click": {
-      if ("selector" in action) {
-        const name = await clickElement(asks, action.selector, send, knows);
+      if ("selector" in action || "ref" in action) {
+        const name = "selector" in action
+          ? await clickElement(asks, action.selector, send, knows)
+          : await clickRefElement(asks, action.ref, action.snapshot_id ?? "", send, knows);
         did("click", { target: name });
       } else {
         const { width, height } = page.size();
@@ -138,8 +166,14 @@ export async function does(action: AgentAction, its: Doing): Promise<ActionResul
     case "type": {
       let most = action.text.length, field: ActFacts | undefined;
       const goesTo = (facts: ActFacts): ActFacts => ({ ...field = facts, chars: most });
-      const name = action.selector === undefined ? undefined : await clickElement(asks, action.selector, send, (facts) => knows(goesTo(facts)));
-      if (action.selector === undefined) goesThere(goesTo);
+      const selector = "selector" in action ? action.selector : undefined;
+      const ref = "ref" in action ? action.ref : undefined;
+      const name = selector !== undefined
+        ? await clickElement(asks, selector, send, (facts) => knows(goesTo(facts)))
+        : ref !== undefined
+          ? await clickRefElement(asks, ref, "snapshot_id" in action ? action.snapshot_id ?? "" : "", send, (facts) => knows(goesTo(facts)))
+          : undefined;
+      if (selector === undefined && ref === undefined) goesThere(goesTo);
       // a dialog that it opens is what it answers with, and what it had left to do is not done
       let chars = 0;
       for (; chars < action.text.length && !whole.dialog(); chars = Math.min(chars + TYPE_CHUNK, action.text.length)) await send(typed(action.text.slice(chars, chars + TYPE_CHUNK)));
@@ -172,5 +206,22 @@ async function clickElement(asks: Asks, selector: string, send: (...calls: Input
   if ("error" in found) throw new ActionFailed(found.error === "covered" ? `Another element covers ${selector}.` : found.error === "hidden" ? `${selector} is not shown.` : `No element matches ${selector}.`, found.error === "not_found" ? "missing" : found.error);
   await send(...clicked(found.x, found.y));
   // what is written in a field is no name of it
+  return found.facts ? found.facts.name ?? "" : found.name;
+}
+
+/** Clicks the element named by the latest isolated-world ref snapshot. */
+async function clickRefElement(asks: Asks, ref: string, snapshotId: string, send: (...calls: InputCall[]) => Promise<void>, knows: (facts: ActFacts) => void): Promise<string> {
+  const found = await asks((page) => {
+    const script = findRefElementScript(ref, snapshotId, page.document());
+    return page.evaluateInWorld?.(script) ?? page.evaluate(script);
+  }) as { x: number; y: number; name: string; facts?: ActFacts } | { error: "stale" | "not_found" | "hidden" | "covered"; facts?: ActFacts };
+  if (found.facts) knows(found.facts);
+  if ("error" in found) {
+    const message = found.error === "stale" ? `The ref ${ref} is stale. Read the page again.`
+      : found.error === "covered" ? `Another element covers ${ref}.`
+        : found.error === "hidden" ? `${ref} is not shown.` : `No element matches ${ref}.`;
+    throw new ActionFailed(message, found.error === "covered" ? "covered" : found.error === "hidden" ? "hidden" : "missing");
+  }
+  await send(...clicked(found.x, found.y));
   return found.facts ? found.facts.name ?? "" : found.name;
 }

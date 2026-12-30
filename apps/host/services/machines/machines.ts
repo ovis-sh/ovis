@@ -858,7 +858,7 @@ export class MachineManager {
   }
 
   /**
-   * Add a connection → SSH: signs in to that PC as `ssh` on this one does, finds its Ovis, starts it or, where `installs`,
+   * Add PC, by SSH: signs in to that PC as `ssh` on this one does, finds its Ovis, starts it or, where `installs`,
    * installs it, and pairs with it. That may take minutes: this waits `waitMs` for it, and answers with what was said so
    * far where it goes on. Whoever asks again for the same place hears of the same try, and of its end once.
    */

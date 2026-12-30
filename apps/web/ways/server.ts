@@ -41,6 +41,8 @@ export class ScriptedPc {
   held: HeldPages["pages"] = [];
   /** The computers that may have a person's own Chrome, and what was asked of it. */
   computers: ChromeComputers["computers"] = [];
+  /** Which of theirs it can connect; undefined as an older one says none. */
+  browsers: ChromeComputers["browsers"];
   /** One may come by itself, too, and this is what is offered to it. */
   offer: ChromeOffer | null = null;
   readonly chromed: ChromeChange[] = [];
@@ -551,7 +553,7 @@ export class ScriptedPc {
     if (path === "/v1/page") return this.pageHost();
     if (path === "/v1/pages") return Response.json({ pages: this.held } satisfies HeldPages);
     if (path === "/v1/chromes") {
-      if (request.method === "GET") return this.loseNext > 0 ? (this.loseNext -= 1, new Response(null, { status: 504 })) : Response.json({ computers: this.computers, ...this.offer && { extension: true } } satisfies ChromeComputers);
+      if (request.method === "GET") return this.loseNext > 0 ? (this.loseNext -= 1, new Response(null, { status: 504 })) : Response.json({ computers: this.computers, browsers: this.browsers, ...this.offer && { extension: true } } satisfies ChromeComputers);
       const change = ChromeChange.parse(await request.json());
       this.chromed.push(change);
       await this.part(`${path} ${change.do}`);
@@ -822,6 +824,8 @@ export class ScriptedPc {
         return target.runtimeMove === "fails" ? Response.json({ error: { code: "failed", message: "the PC did not look" } }, { status: 503 }) : Response.json(target.runtimeMove);
       }
       if (apiPath === "/api/health") {
+        await target.part(`${apiPath}${searchParams.size ? `?${searchParams}` : ""}`);
+        if (target.dev.healthFailed) return Response.json({ error: { code: "unavailable", message: "health unavailable" } }, { status: 503 });
         const pcEntity = target.entities.get("pc") as Pc | undefined, rt = (pcEntity?.runtime === "herdr-core" ? "herdr-core" : "herdr") as RuntimeName;
         const health: RuntimeHealth = target.runtimeHealth ?? { runtime: rt, herdr: { version: pcEntity?.version ?? "0.9.3", ...(rt === "herdr-core" ? { runtime: "herdr-core" as const } : {}) } };
         // as apps/host/routes/health-routes.ts: only an owner who drives the PC is told herdr_runtime and herdr_core, and nobody who asks for less

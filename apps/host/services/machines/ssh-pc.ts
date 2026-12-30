@@ -1,5 +1,5 @@
 /**
- * Another PC's own Ovis reached over SSH (Add a connection → SSH). Over the connection (ssh-link.ts) this server finds the
+ * Another PC's own Ovis reached over SSH (Add PC, by SSH). Over the connection (ssh-link.ts) this server finds the
  * port that Ovis registered there, starts it where a person asked for that, or installs it with the official installer
  * where they asked for that too, and pairs with it as with a PC added by its address: that PC lists this one as a
  * device, which it can revoke. From then on it is an address PC whose address is a socket on this PC (address-pc.ts).

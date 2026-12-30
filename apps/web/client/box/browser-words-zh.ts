@@ -1,7 +1,7 @@
 import type { Words } from "./browser-words.ts";
 
 export const zh: Words = {
-  address: "地址", addressSuch: "example.com 或 localhost:5173", pageBack: "上一页", pageForward: "下一页", anAgent: "Agent",
+  address: "地址", addressSuch: "搜索或输入地址", pageBack: "上一页", pageForward: "下一页", anAgent: "Agent",
   uses: (agent) => `${agent} 正在使用`, used: (agent) => `${agent} 之前在使用`, takeOver: "接管",
   youHave: "你正在使用此页面", cannotSee: (agent) => `期间 ${agent} 看不到此画面`, giveBack: "交还", handDone: "完成",
   handTo: (agent) => `交给 ${agent}`,
@@ -22,10 +22,10 @@ export const zh: Words = {
   act: ({ kind, ends, why, name, chars, secret, box, down = 0, across = 0 }) => {
     const what = name ? `“${name}”` : "";
     const does = kind === "read" ? what ? `阅读${what}` : box ? "阅读这一部分" : "阅读页面" : kind === "screenshot" ? "查看整个页面" : kind === "type" ? secret ? "填写受保护的字段" : `${what && `在${what}中`}输入${chars ? ` ${chars} 个字符` : ""}`
-      : kind === "press" ? name ? `按 ${name} 键` : "按键" : kind === "scroll" ? Math.abs(across) > Math.abs(down) ? "横向滚动" : down < 0 ? "向上滚动" : "向下滚动" : kind === "navigate" ? name ? `打开 ${name}` : "加载页面" : kind === "close-window" ? "关闭窗口" : kind === "answer-dialog" ? "回答页面的询问" : what ? `点按${what}` : "点按此处";
+      : kind === "press" ? name ? `按 ${name} 键` : "按键" : kind === "scroll" ? Math.abs(across) > Math.abs(down) ? "横向滚动" : down < 0 ? "向上滚动" : "向下滚动" : kind === "navigate" ? name ? `打开 ${name}` : "加载页面" : kind === "close-window" ? "关闭窗口" : kind === "answer-dialog" ? "回答页面的询问" : kind === "give-files" ? what ? `附加${what}` : "附加文件" : what ? `点按${what}` : "点按此处";
     return ends === "failed" ? `${does}：${why === "missing" ? "页面上没有" : why === "hidden" ? "未显示" : why === "covered" ? "被其他内容遮挡" : why === "unloaded" ? "未能加载" : why === "dialog" ? "页面先要求回答" : "未能成功"}` : ends === "stopped" ? `${does}：已停止` : does;
   },
-  ovisBrowser: "Ovis 浏览器", whichBrowser: "用哪个浏览器打开", opensIn: "打开此页面的浏览器", awayNow: (pc) => `${pc} · 没有响应`, connectChrome: "连接我的 Chrome…", chromeSettings: "我的 Chrome 的设置…",
+  ovisBrowser: "Ovis 浏览器", whichBrowser: "用哪个浏览器打开", opensIn: "打开此页面的浏览器", awayNow: (pc) => `${pc} · 没有响应`, connectChrome: "连接我的浏览器…", chromeSettings: "我的浏览器的设置…",
   ownChrome: "我的 Chrome", inOwnChrome: (pc) => `这是你在 ${pc} 上自己的 Chrome，直接使用你已登录的状态`, chromeAway: (pc) => `${pc} 没有响应，可能正在睡眠。恢复后会继续。`,
   keyboard: "键盘",
   terminalClosed: "打开此页面的终端已关闭",
@@ -34,7 +34,8 @@ export const zh: Words = {
     away: (pc) => `${pc} 很久没有响应，所以不再等待这个页面。`,
     warned: (pc) => `${pc} 上的 Chrome 对此网站发出警告（例如证书有误），所以页面已关闭。如确有需要，请直接在那个 Chrome 中打开。`,
   },
-  noPage: "这里还没有打开页面", opensOn: (pc) => `在上方输入地址，就会在 ${pc} 的浏览器中打开。`, showsToo: (agent) => `${agent} 打开的页面也会显示在这里。`,
+  tabs: "打开的页面", newTab: "新标签页", openTab: "打开新标签页", closeTab: (name) => `关闭 ${name}`, agentHas: "Agent 正在使用", asksYou: "正在等待你", foldAway: "收起",
+  noPage: "这里还没有打开页面", opensOn: (pc) => `在上方输入地址或搜索词，就会在 ${pc} 的浏览器中打开。`, showsToo: (agent) => `${agent} 打开的页面也会显示在这里。`,
   pageClosed: "此页面已关闭。", onlyWatches: "此设备只能查看，因此不显示页面。",
   keysGoThere: (key) => `页面。你的按键会发送到页面，按 ${key} 转到地址栏`,
   lost: "连接已断开。正在恢复…",
