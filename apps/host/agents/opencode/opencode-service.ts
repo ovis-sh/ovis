@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, openSync, readSync, statSync } from "n
 import { request } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { openCodeEvents } from "../../../../packages/agents/opencode/events.ts";
+import { createParser } from "eventsource-parser";
 
 export interface OpenCodeServiceConfig {
   baseUrl: string;
@@ -343,11 +343,26 @@ export function subscribeOpenCodeEvents(config: OpenCodeServiceConfig, handlers:
       open = true;
       attempt = 0;
       handlers.onOpen();
-      const feed = openCodeEvents(4 * 1024 * 1024, (value) => {
-        const event = openCodeEvent(value);
-        if (event && current === req) handlers.onEvent(event);
-      }, () => req.destroy());
-      response.setEncoding("utf8").on("data", feed);
+      const maxBufferSize = 4 * 1024 * 1024;
+      const overflow = (): void => { req.destroy(); lost(); };
+      const parser = createParser({
+        maxBufferSize,
+        onError(error) { if (error.type === "max-buffer-size-exceeded") overflow(); },
+        onEvent({ data }) {
+          if (current !== req) return;
+          if (data.length > maxBufferSize) return overflow();
+          let value: unknown;
+          try { value = JSON.parse(data); } catch { return; }
+          const event = openCodeEvent(value);
+          if (event) handlers.onEvent(event);
+        },
+      });
+      let first = true;
+      response.setEncoding("utf8").on("data", (chunk: string) => {
+        if (!chunk || current !== req) return;
+        parser.feed(first && chunk.startsWith("\uFEFF") ? chunk.slice(1) : chunk);
+        first = false;
+      });
       response.once("end", lost);
       response.once("error", lost);
       response.once("aborted", lost);
