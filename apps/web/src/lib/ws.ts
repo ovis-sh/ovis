@@ -1204,13 +1204,13 @@ export class HerdrSocket {
   }
 
   /**
-   * The answer of a send whose connection dropped before the PC answered: the next connection asks the PC what became
+   * If the connection drops or the submit deadline expires, the current or next connection asks the PC what became
    * of it (task-lookup) and sends nothing again. A message the PC took is answered as a replayed one is. Any other stays
    * unconfirmed: one the PC refused or does not know, a queued one discarded before it went (its text was never sent),
    * and one the PC says nothing of within TASK_RECEIPT_WAIT_MS. Past that wait the page asks no more.
    */
   private async recovered(key: string, paneId: string, answer: SubmitResult): Promise<SubmitResult> {
-    if (answer.ok || answer.code !== "disconnected") return answer;
+    if (answer.ok || (answer.code !== "disconnected" && answer.code !== "timeout")) return answer;
     // a socket closed for good connects no more
     const told = this.tasks.answer(key, paneId, this.conn.connectionState === "closed" ? 0 : TASK_RECEIPT_WAIT_MS);
     // a connection that came back before this wait began has asked already, without this send

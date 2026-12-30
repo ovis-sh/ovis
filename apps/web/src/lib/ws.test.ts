@@ -547,6 +547,27 @@ it.each([
   expect(await result).toMatchObject(answer);
 });
 
+it.each([
+  ["accepted", { state: "accepted", accepted_at: 1 }, { ok: true, replayed: true }],
+  ["unknown", { state: "outcome_unknown" }, { ok: false, code: "timeout" }],
+  ["cancelled", { state: "cancelled", accepted_at: 1, reported_at: 2 }, { ok: false, code: "timeout" }],
+] as const)("looks up a timed-out submit on the same socket without resending it: %s", async (_, receipt, expected) => {
+  using clock = fakeTimers();
+  using client = testClient();
+  const socket = receiptHost(client);
+  client.attach("w1:p1", 80, 24);
+  const next = socket.nextFrame("submit");
+  const result = client.submit("w1:p1", "hello", "hello");
+  const key = (await next as { command_key?: string }).command_key;
+  expect(key).toBeString();
+  clock.advance(90_000);
+  await socket.firstFrame("task-lookup");
+  expect(lookups(socket)).toEqual([{ type: "task-lookup", pane_id: "w1:p1", request_id: key }]);
+  socket.receive({ type: "task-receipt", pane_id: "w1:p1", request_id: key, ...receipt });
+  expect(await result).toMatchObject(expected);
+  expect(submissions(socket)).toHaveLength(1);
+});
+
 it("asks about no send the PC answered, and about none once the socket is closed for good", async () => {
   const client = new HerdrSocket("ws://test/ws");
   let socket = receiptHost(client);
