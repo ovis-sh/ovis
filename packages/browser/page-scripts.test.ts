@@ -81,7 +81,7 @@ it("names a place where somebody writes by what the page calls it, and never by 
   expect(found).toMatchObject({ name: "Letter", facts: { name: "Letter" } });
 });
 
-/** What a read finds of that page, by its names. happy-dom lays nothing out: each element has a box but one that is `hidden`, or that says `data-flat`. */
+/** What a read finds of that page, by its names. happy-dom lays nothing out: each element has a box but one that is `hidden`, or that says `data-flat`; `data-tiny` is one pixel large, and `data-off` left of the page. */
 function reads(html: string, { selector = null, most = 200 }: { selector?: string | null; most?: number } = {}): string[] {
   const window = new Window();
   try {
@@ -93,11 +93,11 @@ function reads(html: string, { selector = null, most = 200 }: { selector?: strin
       let cursor = "auto";
       for (let at: One | null = element; at !== null && cursor === "auto"; at = at.parentElement as One | null) cursor = at.style.getPropertyValue("cursor") || "auto";
       const overflow = own("overflow") || "visible";
-      return { cursor, display: own("display") || "block", visibility: own("visibility") || "visible", overflowX: overflow, overflowY: overflow, webkitTextSecurity: "none" };
+      return { cursor, display: own("display") || "block", visibility: own("visibility") || "visible", overflowX: overflow, overflowY: overflow, webkitTextSecurity: "none", position: own("position") || "static", clip: own("clip") || "auto", clipPath: own("clip-path") || "none", pointerEvents: own("pointer-events") || "auto" };
     };
     window.Element.prototype.getBoundingClientRect = function (this: One) {
-      const side = this.closest("[hidden]") || this.hasAttribute("data-flat") ? 0 : 10;
-      return { left: 0, top: 0, right: side, bottom: side, width: side, height: side };
+      const side = this.closest("[hidden]") || this.hasAttribute("data-flat") ? 0 : this.hasAttribute("data-tiny") ? 1 : 10, left = this.hasAttribute("data-off") ? -9999 : 0;
+      return { left, top: 0, right: left + side, bottom: side, width: side, height: side };
     } as never;
     window.Element.prototype.checkVisibility = function (this: One, { opacityProperty = false } = {}) { return !opacityProperty || this.closest("[data-clear]") === null; } as never;
     const page = runInNewContext(String(readPageScript(selector, 1_000, most)), { document, NodeFilter: window.NodeFilter, Node: window.Node, CSS: { escape: (id: string) => id }, getComputedStyle: styleOf, innerWidth: 100, innerHeight: 100, location: { href: "" } }) as { elements: { selector: string; name: string }[] };
@@ -182,6 +182,70 @@ it("never leaves out a button or a field for the options of a long list, and tel
   expect(reads(`${list}<div role="switch">Remote</div><input aria-label="Name"><span style="cursor: pointer">Maybe</span>`)).toEqual([...options.slice(0, 198), "Remote", "Name"]);
   // who asks for the list alone has all that may be told
   expect(reads(`${list}<button>Submit</button>`, { selector: "#list" })).toEqual(options.slice(0, 200));
+});
+
+describe("a field that no click reaches", () => {
+  const UNREACHED = ["hidden", "data-flat", "data-tiny", "data-off", `style="visibility: hidden"`, `style="position: absolute; clip: rect(0px, 0px, 0px, 0px)"`, `style="clip-path: inset(50%)"`, `style="pointer-events: none"`];
+
+  it("is told of by its label that can be seen, which needs no hand of the mouse, and once", () => {
+    for (const how of UNREACHED) for (const type of ["file", "checkbox", "radio"]) {
+      for (const html of [
+        `<input id="cv" type="${type}" aria-label="Field" ${how}><label for="cv">Choose</label>`,
+        `<label for="cv" style="cursor: pointer">Choose</label><input id="cv" type="${type}" aria-label="Field" ${how}>`,
+        `<label>Choose<input type="${type}" aria-label="Field" ${how}></label>`,
+        // of several labels the first that can be seen
+        `<label for="cv" hidden>Gone</label><label for="cv">Choose</label><label for="cv" style="cursor: pointer">Or here</label><input id="cv" type="${type}" ${how}>`,
+      ]) expect([html, reads(html)]).toEqual([html, ["Choose"]]);
+    }
+    // what stands around it may be what cuts it off
+    expect(reads(`<div data-tiny style="overflow: hidden"><input id="cv" type="file" aria-label="Field"></div><label for="cv">Choose</label>`)).toEqual(["Choose"]);
+  });
+
+  it("is told of as before where no label does its part", () => {
+    for (const label of ["", `<label for="cv" hidden>Choose</label>`, `<label for="cv" data-clear>Choose</label>`, `<label for="cv"></label>`, `<label for="other">Choose</label>`]) {
+      const html = `<input id="cv" type="file" aria-label="Field" data-tiny>${label}`;
+      expect([html, reads(html)]).toEqual([html, ["Field"]]);
+    }
+    // a click on the middle of that label may press the link
+    expect(reads(`<input id="cv" type="checkbox" aria-label="Field" data-tiny><label for="cv">I accept the <a href="/terms">terms</a></label>`)).toEqual(["Field", "terms"]);
+    // one that is switched off does nothing, and a field for text that is not there cannot be written in
+    expect(reads(`<input id="cv" type="file" disabled hidden><label for="cv">Choose</label><input id="city" hidden><label for="city">City</label>`)).toEqual([]);
+  });
+
+  it("is told of beside its label where it is for files and only transparent: it may lie anywhere, and be clicked there", () => {
+    expect(reads(`<input id="cv" type="file" aria-label="Field" data-clear><label for="cv">Choose</label>`)).toEqual(["Field", "Choose"]);
+    // one in its label lies over that
+    expect(reads(`<label>Choose<input type="file" aria-label="Field" data-clear></label>`)).toEqual(["Choose"]);
+  });
+
+  it("leaves a field that can be clicked to speak for its label", () => {
+    for (const type of ["file", "checkbox", "text"]) for (const label of [`<label for="cv">Choose</label>`, `<label for="cv" style="cursor: pointer">Choose</label>`]) {
+      expect(reads(`<input id="cv" type="${type}" aria-label="Field">${label}`)).toEqual(["Field"]);
+    }
+  });
+
+  it("keeps its place before what may be a control: its label is one", () => {
+    expect(reads(`<span style="cursor: pointer">Maybe</span><input id="cv" type="file" hidden><label for="cv">Choose</label>`, { most: 1 })).toEqual(["Choose"]);
+  });
+
+  it("is clicked by the ref and by the selector of its label", () => {
+    const window = new Window();
+    try {
+      const { document } = window, clicked: string[] = [];
+      document.body.innerHTML = `<input id="cv" type="file" style="display: none"><label for="cv">Choose</label>`;
+      const field = document.querySelector("input")!, label = document.querySelector("label")!, box = (side: number) => ({ left: 0, top: 0, right: side, bottom: side, width: side, height: side });
+      window.Element.prototype.getBoundingClientRect = function (this: unknown) { return box(this === field ? 0 : 20); } as never;
+      window.Element.prototype.checkVisibility = () => true;
+      document.elementFromPoint = () => label as never;
+      field.addEventListener("click", () => clicked.push("field"));
+      const context = { document, NodeFilter: window.NodeFilter, Node: window.Node, CSS: { escape: (id: string) => id }, getComputedStyle: (element: unknown) => ({ display: element === field ? "none" : "block", visibility: "visible", cursor: "auto" }), innerWidth: 100, innerHeight: 100, location: { href: "" } };
+      const { elements } = runInNewContext(String(readRefsPageScript(null, 1_000, 10, "snap-1", "doc-1")), context) as { elements: { ref: string; selector: string; tag: string; name: string }[] };
+      expect(elements).toMatchObject([{ ref: "@e1", tag: "label", name: "Choose" }]);
+      for (const script of [findRefElementScript("@e1", "snap-1", "doc-1"), findElementScript(elements[0]!.selector)]) expect(runInNewContext(String(script), context)).toMatchObject({ x: 10, y: 10, name: "Choose" });
+      (document.querySelector(elements[0]!.selector) as unknown as { click: () => void }).click();
+      expect(clicked).toEqual(["field"]);
+    } finally { window.close(); }
+  });
 });
 
 it("passes over what the page has made transparent, but for a field, which it may draw anew over that", () => {

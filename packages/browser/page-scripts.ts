@@ -110,7 +110,8 @@ const MOST_ASKED = 20_000;
  */
 const HINTS = String.raw`
   const hintsBeside = (controls) => {
-    const known = new Set(controls), around = new Set(), hints = [];
+    // a label that is told of for its field stands for that, and for any other label of it
+    const known = new Set(controls.flatMap((element) => element.localName === "label" && element.control ? [element, element.control] : [element])), around = new Set(), hints = [];
     const surround = (element) => { for (let at = element.parentElement; at !== null && !around.has(at); at = at.parentElement) around.add(at); };
     controls.forEach(surround);
     const LIST = "ul, ol, menu, table, thead, tbody", hand = (style) => /pointer$/.test(style.cursor), scrolls = (style) => /auto|scroll/.test(style.overflowX + style.overflowY);
@@ -137,6 +138,47 @@ const HINTS = String.raw`
 `;
 
 /**
+ * The `controls` under the root. A field that no click reaches, as a page has one that it draws a label of its own for, is told of by
+ * that label: a click there does what one on the field would. It needs `shown` and `drawn`.
+ */
+const FOUND = String.raw`
+  // whether a click on its middle can come to it once it is scrolled there, as far as that can be told without doing so
+  const reaches = (element) => {
+    if (!shown(element) || getComputedStyle(element).pointerEvents === "none") return false;
+    const box = element.getBoundingClientRect();
+    let x = box.left + box.width / 2, y = box.top + box.height / 2;
+    if (box.width < 2 || box.height < 2) return false;
+    for (let at = element; at !== null; at = at.parentElement) {
+      const style = getComputedStyle(at), [top, right, bottom, left] = (/^rect\((.*)\)$/.exec(style.clip)?.[1] ?? "").split(/[\s,]+/).map(parseFloat);
+      if (/absolute|fixed/.test(style.position) && (right - left < 2 || bottom - top < 2)) return false;
+      if (/^(?:inset\((?:[5-9]\d|\d{3,})(?:\.\d+)?%|circle\(0(?:px|%)?[\s)])/.test(style.clipPath)) return false;
+      if (at !== element) {
+        const around = at.getBoundingClientRect();
+        if ((/hidden|clip/.test(style.overflowX) && around.width < 2) || (/hidden|clip/.test(style.overflowY) && around.height < 2)) return false;
+        x += at.scrollLeft;
+        y += at.scrollTop;
+      }
+      if (style.position === "fixed") break;
+    }
+    // what stands before the beginning of the page is scrolled to by nobody
+    return x >= 0 && y >= 0;
+  };
+  const FIRST = ${JSON.stringify(CONTROLS[0])}, ANY = ${JSON.stringify(CONTROLS.join(", "))}, every = [...root.querySelectorAll(ANY)];
+  const listed = new Set(every.filter((element) => element.matches(FIRST) ? shown(element) : drawn(element)));
+  const controls = [...new Set(every.flatMap((element) => {
+    const its = listed.has(element) ? [element] : [];
+    if (element.localName !== "input" || element.matches(":disabled") || !element.labels?.length) return its;
+    // a transparent field for files may lie over its label or anywhere else
+    const reached = reaches(element), clear = reached && element.type === "file" && !drawn(element);
+    // of one that is not there at all, a label is worth telling of only where a click on it does more than give it the keyboard
+    if ((reached && !clear) || (its.length === 0 && !/^(?:file|checkbox|radio)$/.test(element.type))) return its;
+    // a click on the middle of a label that holds another control may press that one
+    const label = [...element.labels].find((one) => root.contains(one) && drawn(one) && reaches(one) && nameOf(one) !== "" && ![...one.querySelectorAll(ANY)].some((other) => other !== element && listed.has(other)));
+    return !label ? its : clear && !label.contains(element) ? [element, label] : [label];
+  }))];
+`;
+
+/**
  * The page's text and the elements that can be clicked or typed into, under `selector` or the whole body. Its `facts` are for
  * whoever is shown that, and no agent's: where that element is, or of the whole page a few boxes of what is in view.
  */
@@ -155,7 +197,8 @@ export const readPageScript = script("read", z.tuple([z.nullable(words), count, 
   // a page may draw a field of its own over a transparent one, which hears the click; what else is transparent is not there for now
   const drawn = (element) => shown(element) && element.checkVisibility({ opacityProperty: true });
   ${HINTS}
-  const controls = [...root.querySelectorAll(${JSON.stringify(CONTROLS.join(", "))})].filter((element) => element.matches(${JSON.stringify(CONTROLS[0])}) ? shown(element) : drawn(element)), told = [];
+  ${FOUND}
+  const told = [];
   const tell = (some) => {
     for (const element of some) {
       if (told.length >= ${maxElements}) return;
@@ -163,8 +206,9 @@ export const readPageScript = script("read", z.tuple([z.nullable(words), count, 
       if (selector.length <= ${MAX_SELECTOR}) told.push([element, selector]);
     }
   };
+  // a label that stands for its field has the rank of that
   const ranks = ${JSON.stringify(CONTROLS)}, ranked = ranks.map(() => []);
-  for (const element of controls) ranked[ranks.findIndex((rank) => element.matches(rank))].push(element);
+  for (const element of controls) ranked[Math.max(0, ranks.findIndex((rank) => element.matches(rank)))].push(element);
   ranked.forEach(tell);
   // a hint takes the place of no control
   if (told.length < ${maxElements}) tell(hintsBeside(controls));
@@ -206,7 +250,8 @@ export const readRefsPageScript = script("read-refs", z.tuple([z.nullable(words)
   };
   const drawn = (element) => shown(element) && element.checkVisibility({ opacityProperty: true });
   ${HINTS}
-  const controls = [...root.querySelectorAll(${JSON.stringify(CONTROLS.join(", "))})].filter((element) => element.matches(${JSON.stringify(CONTROLS[0])}) ? shown(element) : drawn(element)), candidates = [];
+  ${FOUND}
+  const candidates = [];
   const tell = (some) => {
     for (const element of some) {
       if (candidates.length >= ${maxElements}) return;
@@ -214,8 +259,9 @@ export const readRefsPageScript = script("read-refs", z.tuple([z.nullable(words)
       candidates.push([element, selectorOf(element)]);
     }
   };
+  // a label that stands for its field has the rank of that
   const ranks = ${JSON.stringify(CONTROLS)}, ranked = ranks.map(() => []);
-  for (const element of controls) ranked[ranks.findIndex((rank) => element.matches(rank))].push(element);
+  for (const element of controls) ranked[Math.max(0, ranks.findIndex((rank) => element.matches(rank)))].push(element);
   ranked.forEach(tell);
   if (candidates.length < ${maxElements}) tell(hintsBeside(controls));
   candidates.sort(([one], [other]) => one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
