@@ -206,7 +206,9 @@ export class Chats {
     if (known && !among && !paths.includes(known)) {
       const continued = await goesOnIn(known, paths);
       if (continued) known = continued;
-      else paths.push(known);
+      else if (showed || !await isFed(records, known)) paths.push(known);
+      // whoever looks for the first time knows nothing of it either
+      else known = undefined;
     }
     const lines = await Promise.all(paths.map(async (path) => [...await this.#linesOf(records, path), ...this.writes.get(path)?.split("\n") ?? []]));
     // what stands above the place where it started, or began a conversation, is of another one, and what a tool printed may be anybody's
@@ -245,7 +247,7 @@ export class Chats {
     // Where a hook tells of each new conversation, one that it does not name is not likely to have begun below the other: it may only be quoted there
     const isLikely = shown !== undefined && (!word || shown === hint) && found.whole && !elsewhere && !awaits && !found.ahead;
     if ((found.conflict && !(among && found.lowest)) || (elsewhere && shown !== hint) || against) return disputed(isLikely ? nameOf(shown) : undefined);
-    const sameTurn = inTurn && !awaits && status !== "unknown" && last?.mark === mark;
+    const sameTurn = inTurn && known !== undefined && !awaits && status !== "unknown" && last?.mark === mark;
     // where nothing on the screen tells it is the one of this turn, or else what a hook names is there to be read
     const record = shown ?? (sameTurn ? known : undefined) ?? hint ?? (inTurn && last?.busy && just ? known : undefined);
     const agreed = shown !== undefined && !awaits && !found.ahead;
@@ -695,9 +697,11 @@ async function ownerOf(agent: Agent, records: Records, running: Running, fresh: 
   return records.reported?.(running, report);
 }
 
-/** The records that may be the pane's, but for those in which a program has the last word: no terminal shows one. */
+/** Whether a program has the last word there: no terminal shows such a one. */
+const isFed = async (records: Records, record: string): Promise<boolean> => await records.fed?.(record).catch(() => false) ?? false;
+/** The records that may be the pane's. */
 async function candidates(records: Records, running: Running): Promise<string[]> {
-  const all = await records.of(running), fed = await Promise.all(all.map(async (record) => await records.fed?.(record).catch(() => false)));
+  const all = await records.of(running), fed = await Promise.all(all.map((record) => isFed(records, record)));
   return all.filter((_, at) => !fed[at]);
 }
 
