@@ -219,7 +219,8 @@ export class List {
       const before = this.#asking.get(id);
       // of a pane that ends just now nothing can be read
       const look = await ((before ? !before.options.length : status !== "blocked") ? this.questions.look(id) : this.questions.settled(id, this.#instead.has(key(id)))).catch(() => void failed.add(id));
-      const now = look === undefined ? this.#instead.get(key(id)) : look && !look.question && (look.state.otherwise || look.state.status === "working") ? look.state.status : undefined;
+      // one that was stopped while it asked waits for nobody
+      const now = look === undefined ? this.#instead.get(key(id)) : this.questions.stopped.has(id) ? "unknown" : look && !look.question && (look.state.otherwise || look.state.status === "working") ? look.state.status : undefined;
       if (status === "blocked" && now) instead.set(key(id), now);
       // herdr says so for some seconds of a Claude that runs a command, whose own line goes on counting them
       if (status === "unknown" && (look === undefined ? now === "working" : look?.agent?.turn?.(look.screen)?.seconds != null)) instead.set(key(id), "working");

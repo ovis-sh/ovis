@@ -3,7 +3,7 @@ import { agentOf, sameQuestion } from "../agents/index.ts";
 import { type Cell, cells, UNREADABLE } from "../agents/screen.ts";
 import type { Question, Status } from "../wire/v1.ts";
 import type { Chats } from "./chats.ts";
-import type { Runtime, State } from "./runtime.ts";
+import { type Runtime, type State, takesCommands } from "./runtime.ts";
 
 /** One look at a pane with an agent: all of it from one moment. */
 export interface Look {
@@ -87,6 +87,9 @@ function drawn(screen: Screen): Drawn & { text: string } {
   return { text: kept.map((row) => row.slice(indent)).join("\n").trimEnd(), like, times, at: Date.now() };
 }
 
+/** Whether a program goes by one of these names, or its folder does where another one runs it, as in `node …/pi-coding-agent/dist/cli.js`. */
+const goesBy = (names: readonly string[], argv: readonly string[]): boolean => argv.slice(0, 2).flatMap((word) => word.split(/[\\/]/)).some((part) => names.some((name) => part === name || part.startsWith(`${name}-`) || part.startsWith(`${name}.`)));
+
 /** For so many questions it is remembered what became of them. */
 const KEPT = 1_000;
 function keep<T>(map: Map<string, T>, id: string, value: T): void {
@@ -113,16 +116,20 @@ export class Questions {
   /** The panes where keys go in for an answer in own words, or in the place of such, and it is not handed in yet. */
   readonly writing = new Set<string>();
 
+  /** The panes whose agent has the terminal no more, by the last look, though what it asked stands there and the runtime calls them by it. */
+  readonly stopped = new Set<string>();
+  /** By pane, the programs that had its terminal when a question was first seen there, and `of` which agent with which mark. */
+  #askers = new Map<string, { of: string; pids: readonly number[] }>();
   /** By pane, the mark with which it is called blocked while its line for messages is there, and since when. */
   #bare = new Map<string, { mark: string; at: number }>();
 
   constructor(private readonly runtime: Runtime, private readonly chats: Chats) {}
 
-  /** null for a pane without an agent. Fails where the status never rests long enough to read a screen. */
+  /** null for a pane without an agent, or where that one asks something and has the terminal no more. Fails where the status never rests long enough to read a screen. */
   async look(pane: string): Promise<Look | null> {
     for (let tries = 0; tries < 10; tries++) {
       const state = await this.runtime.state(pane);
-      if (!state) return null;
+      if (!state) return this.stopped.delete(pane), null;
       let screen = await this.runtime.screen(pane);
       const agent = agentOf(state.agent), shown = agent?.question?.(screen), last = this.#last.get(pane);
       // no answer to a question in the agent's own words allows anything: for herdr one that reads the same may have it, unless it had one. One that nobody can read may be to allow
@@ -148,6 +155,8 @@ export class Questions {
       // no dialog that is drawn leaves the line for messages there
       const blocked = state.status === "blocked", line = blocked && told !== false && !told && Boolean(agent?.input?.(screen)), early = this.#isEarly(pane, line && !state.otherwise ? state.mark : null);
       const read = told ?? (blocked && !early && !(line && state.otherwise) ? UNREADABLE : null);
+      if (read && await this.#hasLeft(pane, state)) return this.stopped.add(pane), null;
+      this.stopped.delete(pane);
       // it is called blocked also for a question that it goes on without
       if (!read) return { state: blocked ? { ...state, status: state.otherwise ?? "working" } : state, agent, screen, early, question: null };
       // where the line for messages is there all the same, a key would go into that: no `screen`
@@ -198,6 +207,25 @@ export class Questions {
 
   /** A key went into its dialog, and no other screen came of it yet: a second one is for whoever looks at it anew. */
   keyed(pane: string): void { this.#screens.delete(pane); }
+
+  /**
+   * Whether the agent that asks was stopped, as with Ctrl+Z, or ended just now. herdr goes on calling the pane by it, what it asked
+   * stands on the screen still, and a key would go to its shell or to what runs there by now. herdr-core says by itself that it is
+   * gone, and a console of Windows may name the shell while the agent has it.
+   */
+  async #hasLeft(pane: string, { agent: name, mark }: State): Promise<boolean> {
+    if (this.runtime.kind !== "herdr" || this.runtime.console) return false;
+    let front: { pid: number; argv: string[] }[];
+    try { ({ processes: front } = await this.runtime.running(pane)); } catch { return false; }
+    if (front.length === 0) return false;
+    if (front.every(({ argv }) => takesCommands(argv))) return true;
+    const of = `${name} ${mark}`, asker = this.#askers.get(pane), knows = asker?.of === of;
+    if (knows && front.some(({ pid }) => asker.pids.includes(pid))) return false;
+    // what somebody started there meanwhile is not it, unless that is the agent again
+    if (knows && !front.some(({ argv }) => goesBy([name, agentOf(name)?.id ?? name], argv))) return true;
+    keep(this.#askers, pane, { of, pids: front.map(({ pid }) => pid) });
+    return false;
+  }
 
   /** `mark`: that of an agent called blocked while its line for messages is there. */
   #isEarly(pane: string, mark: string | null): boolean {

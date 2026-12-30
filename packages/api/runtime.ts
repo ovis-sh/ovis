@@ -125,6 +125,20 @@ export class Homes {
   }
 }
 
+const SHELL = /^-?(?:(?:ba|z|fi|da|a|k|mk|c|tc|pw|xon|elvi)?sh|powershell|nu|cmd)(?:\.exe)?$/i;
+/** The shell a program is, by its name, which has a hyphen before it where somebody logged in to it, as on a Mac; one of them is written in Python. */
+export function shellOf(argv: readonly string[]): string | undefined {
+  const [first = "", second = ""] = argv.map((word) => word.split(/[\\/]/).at(-1)!);
+  return [/^python/.test(first) ? second : first].find((name) => SHELL.test(name))?.replace(/^-/, "");
+}
+/** What a shell does before it takes the first command, or a setting, stands behind these as a word of its own. */
+const BEFORE = /^(?:--(?:rcfile|init-file|init-command)|-C|[-+][oO])$/;
+/** Whether it is a shell that takes what somebody types, and none that runs a script or a command. */
+export function takesCommands(argv: readonly string[]): boolean {
+  const words = argv.slice(/python[^\\/]*$/.test(argv[0] ?? "") ? 2 : 1);
+  return shellOf(argv) !== undefined && words.every((word, at) => /^[-+]/.test(word) && !/^-(?:[a-z]*c$|-command)/.test(word) || BEFORE.test(words[at - 1] ?? ""));
+}
+
 /** A path's last part, a Windows path's too. */
 export const folderName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
