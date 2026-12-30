@@ -75,7 +75,8 @@ it("keeps Grok at work as long as something goes on that it started since a pers
     expect(work.goesOn(since).background === true).toBe(behind);
     const named = (id: string, title: string, began: number | null): string => JSON.stringify([id, title, began]);
     expect(new Set(work.tasks(since).flatMap(({ id, title, began, state }) => state === "runs" ? named(id, title, began) : []))).toEqual(new Set(runs.map((task) => named(task.task_id, task.display_command.split("\n")[0]!, Date.parse(task.started_at)))));
-    for (const { task_id, status } of tasks) if (HOW[status]) expect(work.tasks(since).find(({ id }) => id === task_id)?.state ?? HOW[status]).toBe(HOW[status]);
+    // so few events end fewer tasks than are kept
+    for (const { task_id, status } of tasks) if (HOW[status]) expect(work.tasks(since).find(({ id }) => id === task_id)?.state).toBe(HOW[status]);
     if (since > 0) return;
     const { row, tasks: listed, closes } = await atRest("grok", file);
     expect([row.status, row.background === true, listed.filter(({ state }) => state === "runs").length, closes]).toEqual([behind ? "working" : "done", behind, runs.length, runs.length > 0]);
