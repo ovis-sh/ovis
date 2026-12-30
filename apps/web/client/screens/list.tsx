@@ -212,7 +212,8 @@ export function List({ pcs: all, stand, outbox, drafts, read, chosen, front, cov
       </div>
       {collie && collies.length > 0 && <collie.Halves isCollies={isCollies} turn={turn} />}
       {collie && isCollies && <collie.Collies {...{ pcs: all, collies, sent, statusOf, chosen }} />}
-      <div ref={part} {...tree && over} hidden={isCollies} className="flex min-h-0 flex-1 basis-0 flex-col" style={height && agents && tree !== "alone" ? { flex: `0 1 ${height}px` } : undefined}>
+      {/* with every PC folded it is as high as their names, whatever room somebody gave it */}
+      <div ref={part} {...tree && over} hidden={isCollies} className="flex min-h-0 flex-1 basis-0 flex-col not-has-[li]:flex-none!" style={height && agents && tree !== "alone" ? { flex: `0 1 ${height}px` } : undefined}>
         <div className={`scrolls min-h-0 flex-1 pb-2 pl-2 ${tree && held ? "[overflow-anchor:none]" : ""}`}>
           {word && nothing && !pcs.some(holds) && pcs.some(({ seen }) => seen !== null) && <p className="p-2 text-dim">{t.nothingFound}</p>}
           {trees.map(({ pc, branches: there }) => {
@@ -253,7 +254,7 @@ export function List({ pcs: all, stand, outbox, drafts, read, chosen, front, cov
         className="relative z-10 h-px flex-none cursor-row-resize bg-line outline-none before:absolute before:inset-x-0 before:-top-1 before:h-2 hover:bg-line-strong focus-visible:bg-accent active:bg-accent touch:before:inset-x-[calc(50%-3rem)] touch:before:-top-6 touch:before:h-8 touch:after:absolute touch:after:top-1/2 touch:after:left-1/2 touch:after:h-1 touch:after:w-8 touch:after:-translate-1/2 touch:after:rounded-full touch:after:bg-line-strong" />}
       {!isCollies && everyone.length > 0 && tree !== "alone" && <Agents places={everyone} searching={word !== ""} open={agents} turn={() => fold(room, !isOpen(room))} {...{ ...given, pinned, isOpen, fold }} />}
       {notice && !away && <notice.Notice pc={own} pcs={all} />}
-      <footer className="flex-none border-t border-line pb-safe">
+      <footer className="mt-auto flex-none border-t border-line pb-safe">
         <div className="relative flex h-9.5 items-center pr-2 pl-1.75 touch:h-14 touch:pl-1">
           <SettingsLink size={16} />
           {/* A first start has no pane menu, and the notice for an upgrade is shown only once. */}
