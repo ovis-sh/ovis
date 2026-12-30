@@ -700,7 +700,7 @@ export const FILE_WAYS: Ways = {
     await box.getByRole("button", { name: "View larger" }).click();
     const large = page.getByRole("dialog", { name: "a.svg" });
     await see(large.getByRole("img", { name: "a.svg" }));
-    deepEqual([(await large.boundingBox())!.width, await large.getByRole("link", { name: "Download" }).count()], [1280, 1]);
+    deepEqual([(await large.boundingBox())!.width, await large.getByLabel("Download").count()], [1280, 1]);
     await page.keyboard.press("Escape");
     await gone(large);
     await see(box.getByRole("img", { name: "a.svg" }));
