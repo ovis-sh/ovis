@@ -256,6 +256,7 @@ it.skipIf(process.platform === "win32")("a Codex pane's chat never shows another
   using _home = spyOn(homes, "certainProcessCodexHome").mockImplementation(async () => root);
   using _windowsHome = spyOn(homes, "windowsCodexHome").mockImplementation(async () => root);
   using _born = spyOn(starts, "processStartIdentity").mockImplementation((pid) => pid);
+  using _alive = spyOn(starts, "processAlive").mockReturnValue(true);
   using _table = spyOn(windows, "tryWindowsProcessTable").mockImplementation(async () => pane.table());
   using _birth = spyOn(windows, "windowsProcessStarted").mockImplementation((pid) => pane.table().find((row) => row.pid === pid)?.started);
   using _server = spyOn(servers, "codexProcessArgv").mockImplementation((pid) => pid === 9 ? ["/opt/codex/bin/codex", "app-server", "--listen", `unix://${root}/codex.sock`] : null);

@@ -123,6 +123,11 @@ export async function codexThreadView(pane: HerdrPane, hint: CodexResumeHint | n
   } catch { return null; }
 }
 
+/** Whether that very Codex still has the terminal, whatever can be read there. The PC gives a number again. */
+export async function codexStays({ pane_id }: HerdrPane, { pid, birth }: Pick<CodexDisplayProcess, "pid" | "birth">): Promise<boolean> {
+  return (await codexProcessesOf(pane_id)).list.some((one) => one.pid === pid) && processStartIdentity(pid) === birth;
+}
+
 /** Whether that item of a status line is the thread of this rollout. */
 export function namesRollout(item: string | null, path: string): boolean {
   const thread = rolloutThread(path);

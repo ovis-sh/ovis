@@ -5,14 +5,14 @@ import { OVIS_CODEX_SOURCE } from "../../../packages/protocol/live-session.ts";
 import { servesCommands } from "../approvals/codex.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { codexResumeObservation } from "../agents/codex/codex-resume-hint.ts";
-import { codexDisplayProcess, codexDisplayRollout, codexThreadView, namesRollout } from "../agents/codex/codex-display.ts";
+import { codexDisplayProcess, codexDisplayRollout, codexStays, codexThreadView, namesRollout } from "../agents/codex/codex-display.ts";
 import { statusContradicts } from "../agents/codex/codex-display-status.ts";
 import { loadedCodexView, type LoadedView } from "../agents/codex/codex-display-store.ts";
 import { UUID } from "../agents/codex/codex-transcript-parser.ts";
 import { answerVersion, type ConversationPage, ConversationReadPending, HistoryChanged, type RecognizedConversation } from "../agents/common/conversation-shared.ts";
 import { herdrSocketPath, paneGet, sessionSnapshot } from "../herdr/client.ts";
 import { hcMachine } from "../herdr-core/runtime.ts";
-import { processStartedAt } from "../platform/process-start.ts";
+import { processAlive, processStartedAt } from "../platform/process-start.ts";
 import { transcriptPage } from "./transcript-pages.ts";
 import type { CodexChat } from "../dialogs/codex-side-chat.ts";
 import { noteCodexChat } from "./codex-chat-shown.ts";
@@ -145,7 +145,8 @@ function displayGuard(paneId: string, terminalId: string, socket: string) {
 /** Resolve the main thread independently of message text. Keep this binding
  * local to one read, so a reused pane or a switch invalidates the result.
  * Where nothing proves the thread that is named, tell whether it is the one
- * of a record. Null says only that no thread can be read now. */
+ * of a record. Null says only that no thread can be read now: a process that
+ * has ended since it was asked for names none any more. */
 export async function codexDisplayedThread(paneId: string, pid: number) {
   const socket = herdrSocketPath(), pane = await paneGet(paneId, socket), terminal = pane.terminal_id;
   const guard = displayGuard(paneId, terminal, socket);
@@ -156,10 +157,11 @@ export async function codexDisplayedThread(paneId: string, pid: number) {
     return view && { ...view, path: view.item !== null && guard.accepts(view.pid) ? view.path : undefined };
   };
   const first = await inspect(pane);
+  if (first === null && !processAlive(pid)) return { names: () => false, check: async () => false };
   if (!first) return first;
   const check = async () => {
     const current = await paneGet(paneId, socket), now = await inspect(current);
-    if (!now) return now === null && isHere(current);
+    if (!now) return now === null && isHere(current) && await codexStays(current, first);
     return now.pid === first.pid && now.birth === first.birth && (now.path && first.path ? now.path === first.path : now.item === first.item);
   };
   return first.path ? { record: first.path, check } : { names: (record: string) => namesRollout(first.item, record), check };

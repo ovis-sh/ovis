@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { codexStatusMarker } from "../../../packages/protocol/codex-statusline.ts";
 import * as pages from "./transcript-pages.ts";
 import * as herdr from "../herdr/client.ts";
+import * as starts from "../platform/process-start.ts";
 import { handleSessionHistoryRequest } from "../routes/session-history-routes.ts";
 import { AgentController } from "../core/agent-controller.ts";
 import { type ConversationPage, ConversationReadPending, HistoryChanged } from "../agents/common/conversation-shared.ts";
@@ -1149,7 +1150,12 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
     let screen = footer(main);
     using _read = spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: screen, truncated: false }) as never);
     writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-id"]');
-    expect(await codexDisplayedThread("t1", foreground + 1)).toBeNull();
+    // of a process that is not in front nothing can be told, and one that has ended names no thread any more
+    expect(await codexDisplayedThread("t1", process.pid)).toBeNull();
+    const ended = Bun.spawn(["true"]);
+    await ended.exited;
+    const nobody = await codexDisplayedThread("t1", ended.pid);
+    expect([nobody && "names" in nobody && nobody.names(file(main)), await nobody?.check()]).toEqual([false, false]);
     const view = await codexDisplayedThread("t1", foreground);
     expect(view).toMatchObject({ record: file(main) });
     expect(await view?.check()).toBe(true);
@@ -1171,6 +1177,29 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
       screen = footer(main);
       expect(await codexDisplayedThread("t1", foreground), `${agent_status}, with an ID nobody configured`).toBeNull();
     }
+  });
+
+  it("takes a line that cannot be read for no word against a page only while the very same Codex has the terminal", async () => {
+    using _pane = spyOn(herdr, "paneGet").mockResolvedValue((await herdr.sessionSnapshot()).panes[0]!);
+    let screen = footer(main), later = 0;
+    using _read = spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: screen, truncated: false }) as never);
+    const born = starts.processStartIdentity;
+    using _born = spyOn(starts, "processStartIdentity").mockImplementation((pid) => { const start = born(pid); return start === null ? null : start + later; });
+    writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-id"]');
+    const view = await codexDisplayedThread("t1", foreground), own = foreground;
+    screen = "  Would you like to run the following command?\n\n› 1. Yes, proceed (y)";
+    expect(await view?.check()).toBe(true);
+    // the PC gives a number again
+    later = 1;
+    expect(await view?.check()).toBe(false);
+    later = 0;
+    const other = Bun.spawn(["sleep", "60"]);
+    try {
+      foreground = other.pid;
+      expect(await view?.check()).toBe(false);
+      foreground = own;
+      expect(await view?.check()).toBe(true);
+    } finally { other.kill(); await other.exited; }
   });
 
   it("refuses ambiguous, stale or unconfigured status rows", async () => {
