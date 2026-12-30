@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { readdir, realpath } from "node:fs/promises";
 import type { Command } from "../agent.ts";
 import { listed, own, skills, yaml } from "../commands.ts";
-import { STORE } from "./records.ts";
+import { storeOf } from "./records.ts";
 
 const OWN = {
   approvals: "Set what it asks for before it acts", bg: "Run a prompt in a session of its own", branch: "Branch the conversation", btw: "Ask something aside while it works", clear: "Start a new conversation", compress: "Summarize the conversation to free context",
@@ -18,7 +18,7 @@ const OWN = {
 /** Written in small letters with a line between the words. */
 const plain = (name: string): string => name.toLowerCase().replace(/[ _]/g, "-").replace(/[^\p{L}\p{N}-]/gu, "").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "");
 export async function commands(folder = process.cwd()): Promise<Command[]> {
-  const home = dirname(STORE), config = await yaml(join(home, "config.yaml")), settings = Object(config["skills"]);
+  const home = dirname(storeOf()), config = await yaml(join(home, "config.yaml")), settings = Object(config["skills"]);
   const values = (value: unknown): string[] => {
     if (Array.isArray(value)) return value.filter((one): one is string => typeof one === "string").map((one) => one.trim()).filter(Boolean);
     if (typeof value !== "string") return [];

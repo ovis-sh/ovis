@@ -1,21 +1,21 @@
-import { Database } from "bun:sqlite";
-import { homedir } from "node:os";
+import type { Database } from "bun:sqlite";
 import { basename, join } from "node:path";
 import type { Records } from "../agent.ts";
+import { homedir } from "../homes.ts";
 import { seen } from "../pi/records.ts";
 import { closed, type Json, type Line, PAGE, patched, rowsBefore, stretch, titled, type Told } from "../jsonl.ts";
+import { readStore } from "../stores.ts";
 
 /** Hermes keeps all conversations in one database, a row for each message. A record is named `<database>#<conversation>`. */
-export const STORE = join(process.env["HERMES_HOME"] || (process.platform === "win32" ? join(process.env["LOCALAPPDATA"] ?? homedir(), "hermes") : join(homedir(), ".hermes")), "state.db");
+export const storeOf = (): string => join(process.env["HERMES_HOME"] || (process.platform === "win32" ? join(process.env["LOCALAPPDATA"] ?? homedir(), "hermes") : join(homedir(), ".hermes")), "state.db");
 
 const of: Records["of"] = ({ folder, processes, session }) => {
   try {
-    using store = new Database(STORE, { readonly: true });
-    const named = [session, ...processes.flatMap(({ argv }) => argv.filter((_, at) => /^(?:-r|--resume)$/.test(argv[at - 1] ?? "")))];
-    const rows = store.query<{ id: string }, [string, string]>(
+    const path = storeOf(), named = [session, ...processes.flatMap(({ argv }) => argv.filter((_, at) => /^(?:-r|--resume)$/.test(argv[at - 1] ?? "")))];
+    const rows = readStore(path, (store) => store.query<{ id: string }, [string, string]>(
       "SELECT id FROM sessions ORDER BY id IN (SELECT value FROM json_each(?)) DESC, cwd IS ? DESC, source IN ('cli', 'tui') DESC, max(started_at, coalesce(last_activity_at, 0)) DESC LIMIT 40",
-    ).all(JSON.stringify(named), folder);
-    return Promise.resolve(rows.map(({ id }) => `${STORE}#${id}`));
+    ).all(JSON.stringify(named), folder));
+    return Promise.resolve(rows.map(({ id }) => `${path}#${id}`));
   } catch { return Promise.resolve([]); }
 };
 
@@ -79,9 +79,10 @@ const SAID = "FROM messages WHERE session_id = ? AND (active = 1 OR compacted = 
 
 function conversation<Result>(record: string, read: (rows: (from: number, to: number, most: number) => Line[]) => Result): Result {
   const cut = record.lastIndexOf("#"), id = record.slice(cut + 1);
-  using store = new Database(record.slice(0, cut), { readonly: true });
-  const query = store.query<Json, [string, number, number, number]>(`SELECT * ${SAID} AND id >= ? AND id < ? ORDER BY id DESC LIMIT ?`);
-  return read((from, to, most) => query.all(id, from, to, most).reverse().map((value) => ({ at: value["id"], end: value["id"] + 1, value })));
+  return readStore(record.slice(0, cut), (store) => {
+    const query = store.query<Json, [string, number, number, number]>(`SELECT * ${SAID} AND id >= ? AND id < ? ORDER BY id DESC LIMIT ?`);
+    return read((from, to, most) => query.all(id, from, to, most).reverse().map((value) => ({ at: value["id"], end: value["id"] + 1, value })));
+  });
 }
 
 const END = Number.MAX_SAFE_INTEGER;
@@ -100,7 +101,7 @@ function wentOn(store: Database, id: string): boolean {
 export const records: Records = {
   async reported(running, { kind, value }) {
     if (kind !== "id") return;
-    const path = `${STORE}#${value}`;
+    const path = `${storeOf()}#${value}`;
     return (await of(running)).includes(path) ? path : { begun: path };
   },
   of,
@@ -127,26 +128,28 @@ export const records: Records = {
   // a row stays as it was written, and is only taken back later
   mark(record) {
     const cut = record.lastIndexOf("#");
-    using store = new Database(record.slice(0, cut), { readonly: true });
-    return Promise.resolve(store.query(`SELECT count(*), max(id) ${SAID}`).values(record.slice(cut + 1)).join());
+    return Promise.resolve(readStore(record.slice(0, cut), (store) => store.query(`SELECT count(*), max(id) ${SAID}`).values(record.slice(cut + 1)).join()));
   },
   first(record) {
     const cut = record.lastIndexOf("#");
-    using store = new Database(record.slice(0, cut), { readonly: true });
-    // a command that somebody began with says nothing of what it is about
-    for (const row of store.query<Json, [string]>(`SELECT * ${SAID} AND role = 'user' ORDER BY id`).iterate(record.slice(cut + 1))) {
-      const said = tell(row).find((item) => item.type === "user");
-      if (said && "text" in said && /^\s*[^\s/!]/.test(said.text)) return Promise.resolve(titled(said.text));
-    }
-    return Promise.resolve(null);
+    return Promise.resolve(readStore(record.slice(0, cut), (store) => {
+      // a command that somebody began with says nothing of what it is about
+      for (const row of store.query<Json, [string]>(`SELECT * ${SAID} AND role = 'user' ORDER BY id`).iterate(record.slice(cut + 1))) {
+        const said = tell(row).find((item) => item.type === "user");
+        if (said && "text" in said && /^\s*[^\s/!]/.test(said.text)) return titled(said.text);
+      }
+      return null;
+    }));
   },
   about(record) {
     const cut = record.lastIndexOf("#"), resume = record.slice(cut + 1);
-    using store = new Database(record.slice(0, cut), { readonly: true });
-    const row = store.query<Json, [string]>("SELECT *, max(started_at, coalesce(last_activity_at, 0)) AS at FROM sessions WHERE id = ? AND source IN ('cli', 'tui')").get(resume);
-    // a helper's, and one Hermes opens another for
-    if (parsed(row?.["model_config"] || "null")?.["_delegate_from"] || wentOn(store, resume)) return Promise.resolve(null);
-    const title = row?.["title"] || conversation(record, (rows) => rows(0, END, -1).flatMap(({ value }) => tell(value)).find((item) => item.type === "user"))?.text;
-    return Promise.resolve(row?.["cwd"] && title ? { resume, folder: row["cwd"], title: titled(title), at: row["at"] * 1000 } : null);
+    const row = readStore(record.slice(0, cut), (store) => {
+      const row = store.query<Json, [string]>("SELECT *, max(started_at, coalesce(last_activity_at, 0)) AS at FROM sessions WHERE id = ? AND source IN ('cli', 'tui')").get(resume);
+      // a helper's, and one Hermes opens another for
+      return parsed(row?.["model_config"] || "null")?.["_delegate_from"] || wentOn(store, resume) ? null : row;
+    });
+    if (!row) return Promise.resolve(null);
+    const title = row["title"] || conversation(record, (rows) => rows(0, END, -1).flatMap(({ value }) => tell(value)).find((item) => item.type === "user"))?.text;
+    return Promise.resolve(row["cwd"] && title ? { resume, folder: row["cwd"], title: titled(title), at: row["at"] * 1000 } : null);
   },
 };
