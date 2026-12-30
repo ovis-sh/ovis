@@ -13,7 +13,7 @@ import { named } from "../own-named.ts";
 import { TOOL } from "../parts.tsx";
 import { nameOf } from "../picked.ts";
 import { clock } from "../times.ts";
-import { Unfolded } from "./code.tsx";
+import { Undrawn, Unfolded } from "./code.tsx";
 import { Drawing } from "./drawing.tsx";
 import { Markdown, textOf, Words } from "./markdown.tsx";
 import { chatSettings as settings } from "./settings.ts";
@@ -99,7 +99,7 @@ export function Card({ address, question, behind, sent, drafts, answer: say, wat
 
   const ticked = out?.options ?? (many ? chosen : before?.options ?? []), /** there a yes is for more than this once */ kinds = tool === OWN_CHROME ? [] : grants(options.map(({ label }) => label));
   const [told, warned] = about && command ? besides(about, command) : [];
-  const panel = "rounded-xl border border-hair bg-frame shadow-edge", aside = "px-2 text-xs break-words whitespace-pre-line text-dim", /** A file's name such as __init__.py stays as it is. */ inWords = (text: string): ReactNode => isMarked(question, text) ? <Words text={text} /> : text;
+  const panel = "rounded-xl border border-hair bg-frame shadow-edge", aside = "px-2 text-xs break-words whitespace-pre-line text-dim", /** A file's name such as __init__.py stays as it is. */ inWords = (text: string): ReactNode => isMarked(question, text) ? <Undrawn.Provider value><Words text={text} /></Undrawn.Provider> : text;
   return (
     <section className="card mx-auto mb-2 flex max-h-[max(60%,min(85%,32rem))] w-[calc(100%-1.5rem)] max-w-(--chat-width) flex-col gap-2 overflow-y-auto overscroll-contain rounded-2xl border border-hair-strong bg-well p-2 shadow-card" aria-label={t.question} {...begins}>
       <div className={folded ? "flex-none" : ASKED}><header className={`flex items-start gap-2 pl-2 [--fades:3rem] ${folded ? "" : SCROLLS}`}>
@@ -107,7 +107,7 @@ export function Card({ address, question, behind, sent, drafts, answer: say, wat
         <div className="my-auto min-w-0 flex-1 space-y-1">
           {head && <p className="flex items-baseline gap-2">{dot}<b className="min-w-0 flex-1 text-sm font-semibold break-words text-strong">{head}</b>{count}</p>}
           <div className="flex items-baseline gap-2">{!head && dot}
-            {prose ? <div {...!text.includes("\n") && { role: "heading", "aria-level": 2 }} className={`says min-w-0 flex-1 break-words text-strong ${folded ? "max-h-[1lh] overflow-hidden" : ""}`}><Markdown text={text} /></div>
+            {prose ? <div {...!text.includes("\n") && { role: "heading", "aria-level": 2 }} className={`says min-w-0 flex-1 break-words text-strong ${folded ? "max-h-[1lh] overflow-hidden" : ""}`}><Undrawn.Provider value><Markdown text={text} /></Undrawn.Provider></div>
               : <h2 className={`min-w-0 flex-1 whitespace-pre-wrap text-strong ${head ? "text-chat" : "text-sm font-semibold"} ${folded ? "truncate" : ""}`}>{screen ? t.unreadable : wordsOf(question)}</h2>}
             {!head && count}
           </div>
