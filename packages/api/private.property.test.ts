@@ -88,23 +88,31 @@ async function documents(): Promise<ReadonlyMap<string, string>> {
   return written = new Map([...disk.files()].filter(([name]) => isDocument(name)));
 }
 
-type Damage = { is: "empty" | "bytes" | "other"; text: string } | { is: "cut"; at: number };
+/** `part`: a newer Ovis has written one of its parts. */
+type Damage = { is: "empty" | "bytes" | "other"; text: string } | { is: "cut"; at: number } | { is: "part"; at: number };
 /** JSON that no document of ours is, as that of a newer Ovis may be. */
-const OTHERS = [5, null, [null], [[1]], { v: 2, rows: [{ id: "one" }] }, { v: 2, rows: { p: [] } }];
+const NEWER = { v: 2, rows: [{ id: "one" }] }, OTHERS = [5, null, [null], [[1]], NEWER, { v: 2, rows: { p: [] } }];
 const isJson = (text: string): boolean => { try { JSON.parse(text); return true; } catch { return false; } };
 const damage: fc.Arbitrary<Damage> = fc.oneof(
-  fc.constantFrom("\0\0\0\0", "\n").map((text): Damage => ({ is: "empty", text })), { weight: 4, arbitrary: fc.double({ min: 0, max: 1, noNaN: true }).map((at): Damage => ({ is: "cut", at })) },
+  fc.constantFrom("\0\0\0\0", "\n").map((text): Damage => ({ is: "empty", text })), { weight: 4, arbitrary: fc.double({ min: 0, max: 1, noNaN: true }).map((at): Damage => ({ is: "cut", at })) }, fc.double({ min: 0, max: 1, maxExcluded: true, noNaN: true }).map((at): Damage => ({ is: "part", at })),
   fc.string({ maxLength: 40, unit: "binary" }).filter((text) => /[^\s\0]/.test(text)).map((text): Damage => ({ is: isJson(text) ? "other" : "bytes", text })),
 );
-/** Each of the documents as one that a power cut has emptied, and as each of the others. */
-const each = (names: readonly string[]): [string, Damage][] => names.flatMap((name) => ["", ...OTHERS.map((value) => JSON.stringify(value))].map((text): [string, Damage] => [name, { is: text ? "other" : "empty", text }]));
+/** Each of the documents as one that a power cut has emptied, as each of the others, and with a part of a newer Ovis. */
+const each = (names: readonly string[]): [string, Damage][] => names.flatMap((name) => [...["", ...OTHERS.map((value) => JSON.stringify(value))].map((text): Damage => ({ is: text ? "other" : "empty", text })), { is: "part" as const, at: 0 }].map((how): [string, Damage] => [name, how]));
 /** The parts of a document that are read by themselves. */
 const partsOf = (text: string): string[] => { try { const value: unknown = JSON.parse(text); return value !== null && typeof value === "object" ? Object.values(value).map((part) => JSON.stringify(part)) : [text]; } catch { return [text]; } };
+/** The document with one of its parts as a newer Ovis has it. */
+function withNewer(whole: string, at: number): string {
+  const all = JSON.parse(whole) as Record<string, unknown>, names = Object.keys(all);
+  all[names[Math.floor(at * names.length)] ?? 0] = NEWER;
+  return JSON.stringify(all);
+}
 /** What stands in the document now, and what of that nobody can read: null where nothing is lost. */
 function damaged(name: string, whole: string, how: Damage): { text: string; lost: string[] | null } {
-  const text = how.is === "cut" ? whole.slice(0, Math.floor(how.at * whole.length)) : how.text;
+  const isLines = name.endsWith(".jsonl"), text = how.is === "cut" ? whole.slice(0, Math.floor(how.at * whole.length)) : how.is === "part" ? isLines ? JSON.stringify(NEWER) : withNewer(whole, how.at) : how.text;
+  if (how.is === "part" && !isLines) return { text, lost: [JSON.stringify(NEWER)] };
   // one with a line for each thing goes on behind a line that is cut, with which nothing is lost
-  if (name.endsWith(".jsonl")) return how.is === "cut" ? { text, lost: null } : { text: `${text}\n${whole}`, lost: text.split("\n").some(Boolean) ? partsOf(text) : null };
+  if (isLines) return how.is === "cut" ? { text, lost: null } : { text: `${text}\n${whole}`, lost: text.split("\n").some(Boolean) ? partsOf(text) : null };
   return { text, lost: how.is === "empty" ? [] : text === whole ? null : partsOf(text) };
 }
 /** Checks that the log names the document, and that what nobody can read is there still. */
@@ -126,7 +134,7 @@ it("starts and goes on whatever is in one of its documents, says which it could 
     try {
       const wasCalled = await minute(ovis);
       // without a key no device can be called, nor where nobody can say which there are
-      if (how.is !== "other" || (name !== "vapid.json" && name !== "next-alerts.json")) expect(wasCalled).toBe(true);
+      if ((how.is !== "other" && how.is !== "part") || (name !== "vapid.json" && name !== "next-alerts.json")) expect(wasCalled).toBe(true);
       saysAndKeeps(name, lost, disk);
     } finally { await ovis.next.stop(); }
   }), { numRuns: 90, examples: each(names) });
@@ -184,9 +192,9 @@ it.skipIf(platform === "win32")("has Collie whatever is in what is kept of it, w
     const collies = new Collies(runtimeOf(), { ...place(COLLIE), closed: [], born: () => null }, () => {}, { list: join(folder, "collies.json"), homes, home: (id) => place(id).home, make: place });
     const { panes } = await collies.runtime.read();
     expect(panes.map(({ id, allows }) => [id, allows!.now])).toEqual([[COLLIE, isOwn && lost ? "ask" : "all"], ...!isOwn && lost ? [] : [["collie-0a0a0a0a", "small"]]]);
-    // the person chooses anew. Each of its parts may be missing, so an object is never another version's
+    // the person chooses anew. Each of its parts may be missing, so an object without any is never another version's
     const talk = collies.talk(collies.runtime, collies.questions, collies.chats, new Receipts(null), new Turns()), { result } = await talk.allow(COLLIE, { request: "one", allows: "small", turn: panes[0]!.allows!.turn });
-    expect(result).toBe(isOwn && how.is === "other" && !hasParts ? "refused" : "delivered");
+    expect(result).toBe(isOwn && (how.is === "other" || how.is === "part") && !hasParts ? "refused" : "delivered");
     expect(await collies.change(COLLIE, { name: "Bori", about: "", face: "tan" }).then(() => true, () => false)).toBe(isOwn || !lost);
     saysAndKeeps(name, hasParts ? null : lost, disk);
     await collies.stop();

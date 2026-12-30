@@ -272,7 +272,8 @@ export class Limits {
       out[key] = out[key] ? mergeSaved(out[key], mine) : mine;
       this.#saved.set(key, out[key]);
     }
-    const all = { ...disk.strange, ...out };
+    // what another version wrote of an account stays, also where this one knows it too
+    const all = { ...out, ...disk.strange };
     if (JSON.stringify(all) !== disk.raw) this.#file.keep(all);
   }
 
