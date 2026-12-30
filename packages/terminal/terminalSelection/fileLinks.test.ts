@@ -26,7 +26,7 @@ describe("terminal file links", () => {
   });
   it("links a sandbox:/ URI and none inside the address of a host", async () => {
     const term = await testTerminal({ cols: 200 });
-    await written(term, "sandbox:/mnt/data/a.pdf (sandbox:/mnt/data/b.pdf) sandbox://far/sandbox:/mnt/data/c.pdf https://far/sandbox:/mnt/data/d.pdf (https://far)(sandbox:/mnt/data/e.pdf)");
+    await written(term, "sandbox:/mnt/data/a.pdf (sandbox:/mnt/data/b.pdf) sandbox://far/sandbox:/mnt/data/c.pdf https://far/sandbox:/mnt/data/d.pdf sandbox://far?x=sandbox:/mnt/a.md (https://far)(sandbox:/mnt/data/e.pdf)");
     const opened: string[] = [];
     for (const link of terminalFileLinks(term.buffer.active, 1, (path) => opened.push(path)).filter((link) => link.text.startsWith("sandbox:/"))) link.activate(click);
     expect(opened).toEqual(["/mnt/data/a.pdf", "/mnt/data/b.pdf", "/mnt/data/e.pdf"]);

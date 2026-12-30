@@ -127,7 +127,7 @@ function sandboxEnd(source: string, from: number, boundary: RegExp): number {
 /** Streaming needs the whole match, including any trailing Markdown punctuation. */
 export function bareAddressAt(source: string, start: number, underscored = false): RegExpExecArray | null {
   const before = source[start - 1] ?? "";
-  if (/[sS]/.test(source[start]!) && /[\w.+\-/:]/.test(before)) return null;
+  if (/[sS]/.test(source[start]!) && /[\w.+\-/:]/.test(before) && !(underscored && before === "_")) return null;
   if (/[wW]/.test(source[start]!) && RE_WWW_BEFORE.test(before) && !(underscored && before === "_")) return null;
   RE_BARE_ADDRESS.lastIndex = start;
   const match = RE_BARE_ADDRESS.exec(source);
