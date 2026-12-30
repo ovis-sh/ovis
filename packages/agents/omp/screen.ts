@@ -188,3 +188,20 @@ export function queued(screen: Screen): number {
   const lines = linesOf(screen), end = lines.findLastIndex((line) => /^\s*└ .+ to edit$/.test(line)), over = lines.slice(0, Math.max(end, 0));
   return over.slice(over.findLastIndex((line) => !line.trim()) + 1).reduce((all, line) => all + Number(/^ \S.* · (\d+)$/.exec(line)?.[1] ?? 0), 0);
 }
+
+/**
+ * What it proposes to say next: alone in its line, from the first column on, in the faint colour of the `π` the status starts
+ * with, and never bold, as a model that somebody names is drawn. null where the edge cuts it.
+ */
+export function suggestion(screen: Screen): string | null {
+  const rows = screen.trimEnd().split(/\r?\n/).slice(-12).map(cells), lines = rows.map((row) => row.map(({ char }) => char).join("").trimEnd()), isRule = (line = ""): boolean => /^─{8,}$/.test(line);
+  const faint = rows.map((row) => row.find(({ char }) => !/[╭─ ]/.test(char))).findLast((cell) => cell?.char === "π")?.color;
+  const at = lines.findLastIndex((line, at) => /^(?:╰─|[❯▎▐])(?: |$)/.test(line) || (isRule(lines[at - 1]) && isRule(lines[at + 1])));
+  // what stands under it is the rest of a draft, or a list to choose from
+  if (!faint || at < 0 || input(screen) === null || (lines[at]!.startsWith("╰") && lines.slice(at + 1).some(Boolean))) return null;
+  const line = rows[at]!.slice(/^(?:╰─ |[❯▎▐] )?/.exec(lines[at]!)![0].length);
+  // it may draw its cursor itself, and a frame around all that
+  if (line[0]?.inverse || (line[0]?.char === "▏" && line[0].color !== faint)) line.shift();
+  const own = line.slice(0, line.findLastIndex(({ char }) => !/[ ─╯▌]/.test(char)) + 1), words = own.map(({ char }) => char).join("");
+  return own.every(({ char, color, bold }) => char === " " || (color === faint && !bold)) && /^\S/.test(words) && /[\p{L}\p{N}]/u.test(words) && !/…$|^Queueing\b/.test(words) ? words : null;
+}

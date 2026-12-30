@@ -41,3 +41,32 @@ test("an omp is new for as long as nothing stands between its own words and its 
   for (const name of ["18.14.0-start.ansi", "19.4.5-start.ansi", "18.14.0-draft.ansi"]) expect([name, unsaid(recorded(name)) !== null]).toEqual([name, true]);
   for (const name of ["19.4.5-commands-drawn.txt", "19.4.5-proposal.ansi", "19.4.5-queued.ansi", "18.8.7-context.ansi"]) expect([name, unsaid(recorded(name))]).toEqual([name, null]);
 });
+
+/** The shapes of its line, by its setting `composer.shape`, with `line` in it as a terminal is told it; the status has `π` in the colour of what is only a hint. */
+const SHAPES: Readonly<Record<string, (line: string, hint: string, columns: number) => string[]>> = {
+  band: (line, hint) => [` ${hint}π\x1b[0m > ⬢ stub > 📁 ~/proj ▶──10%────`, `╰─ ${line}`],
+  box: (line, hint, columns) => [`╭── ${hint}π\x1b[0m > ⬢ stub ▶─10%${"─".repeat(20)}╮`, `╰─ ${line}${" ".repeat(columns)}─╯`],
+  claude: (line, hint, columns) => ["─".repeat(columns), `❯ ${line}`, "─".repeat(columns), ` ${hint}π\x1b[0m · ⬢ stub · 📁 ~/proj · ◫ 5.8%/131K`],
+  pi: (line, hint, columns) => ["─".repeat(columns), line, "─".repeat(columns), ` ${hint}π\x1b[0m · ⬢ stub · 📁 ~/proj · ◫ 5.8%/131K`],
+  borderless: (line, hint) => [`❯ ${line}`, ` ${hint}π\x1b[0m · ⬢ stub · 📁 ~/proj · ◫ 5.8%/131K`],
+  field: (line, hint, columns) => [`▐ ${line}${" ".repeat(columns)}▌`, "", ` ${hint}π\x1b[0m · ⬢ stub · 📁 ~/proj · ◫ 5.8%/131K`],
+};
+const color = fc.oneof(fc.tuple(fc.nat(255), fc.nat(255), fc.nat(255)).map((rgb) => `38;2;${rgb.join(";")}`), fc.integer({ min: 16, max: 255 }).map((n) => `38;5;${n}`));
+const suggestion = (screen: string): string | null => agentOf("omp")!.suggestion?.(screen) ?? null;
+
+test("what omp proposes to say next is told whole, and nothing that somebody typed, in each shape of its line and by any theme (#3697, #3714)", () => {
+  const told = words.map((all) => all.slice(0, 40).trim()).filter((all) => /[\p{L}\p{N}]/u.test(all));
+  // the one that was recorded
+  const real = readFileSync(new URL("recordings/19.4.5-proposal.ansi", import.meta.url), "utf8");
+  expect([suggestion(real), suggestion(real.replace("╰─ Understood:", "╰─ Understood…")), suggestion(real.replace("╰─ Understood:", "╰─ Queueing ➤"))]).toEqual(["Understood:", null, null]);
+  fc.assert(fc.property(fc.constantFrom(...Object.keys(SHAPES)), told, color, color, fc.integer({ min: 46, max: 160 }), fc.constantFrom("proposed", "typed", "named", "begun", "cut", "hint", "empty"), fc.constantFrom("", "▏", "\x1b[7m \x1b[0m"), (shape, text, faint, other, columns, how, cursor) => {
+    fc.pre(faint !== other);
+    const hint = `\x1b[${faint}m`, own = `\x1b[${other}m`, line = {
+      // omp may draw its cursor itself
+      proposed: `${cursor}${hint}${text}\x1b[0m`, typed: `${own}${text}\x1b[0m`, begun: `${own}${text}\x1b[0m${hint}el\x1b[0m`, cut: `${cursor}${hint}${text}…\x1b[0m`, empty: cursor,
+      // a model that somebody names is bold, and may have the colour of a hint
+      named: `${hint}\x1b[1m◆ ${text}\x1b[0m`, hint: `${" ".repeat(20)}${own}⇧⇥\x1b[0m ${hint}\x1b[3mto change thinking effort\x1b[0m`,
+    }[how];
+    expect(suggestion([" Done: the tests pass.", "", ...SHAPES[shape]!(line, hint, columns)].join("\n"))).toBe(how === "proposed" ? text : null);
+  }), { examples: [["band", "open the PR", "38;2;141;148;163", "38;2;229;229;231", 119, "proposed", ""], ["claude", "open the PR", "38;5;242", "38;5;254", 119, "typed", ""], ["pi", "| continue", "38;2;95;102;115", "38;2;229;229;231", 119, "proposed", ""]] });
+});
