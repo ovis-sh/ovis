@@ -167,7 +167,8 @@ export class Chats {
     const certain = view?.record ?? showed?.record ?? (last?.sure && !named ? known : undefined), before = view ? undefined : showed ?? last;
     if (certain && !beside && !isAtRest && agent.staysAtWork && (!among || among.includes(certain)) && await records.inTurn?.(certain, before?.rests ? before.at : 0).catch(() => false)) {
       if (isOvertaken()) return { ...here, disputed: true, chat: null };
-      if (certain === last?.record && newest()) this.#known.set(pane, { ...now, record: certain, sure: true });
+      // what was known of another one before is over. What its display alone names is never put in its place
+      if (newest()) { if (certain === last?.record) this.#known.set(pane, { ...now, record: certain, sure: true }); else this.#known.delete(pane); }
       return { ...here, chat: { conversation: nameOf(certain), records, record: certain, sure: true, agrees: false } };
     }
     if (showed) known = showed.record;
