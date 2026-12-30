@@ -54,6 +54,15 @@ it("reads the panel of DeepSeek Harness while it asks, and none once something s
   expect(dsh.question!([...under, "", "  ● Answers received.", "", "  ❯ Ask me now."].join("\n"))).toBeNull();
 });
 
+it("takes for a draft whatever somebody has typed in the line of DeepSeek Harness, also the letters that its own box is drawn with (#8886)", () => {
+  const box = recorded("0.19.0-draft-typed.ansi").split("\n"), at = box.findIndex((line) => line.includes("leftover draft"));
+  const typing = (rows: readonly string[]): string => box.toSpliced(at, 1, ...rows.map((row, n) => box[at]!.replace(/❯ leftover draft */, (inside) => { const own = `${n === 0 ? "❯" : " "} ${row}`; return own + " ".repeat(Bun.stringWidth(inside) - Bun.stringWidth(own)); }))).join("\n");
+  const row = fc.constantFrom(["│", " "], ["│", "─", "╭", "╮", "╰", "╯", "❯", "⌘", "|", "x", "가", " "]).chain((letters) => fc.array(fc.constantFrom(...letters), { maxLength: 20 })).map((all) => all.join(""));
+  fc.assert(fc.property(fc.array(row, { minLength: 1, maxLength: 3 }), (rows) => {
+    expect(dsh.input!(typing(rows))).toBe(rows.join("").trim() ? "draft" : "empty");
+  }), { examples: [[["│"]], [["││"]], [["", "│"]]] });
+});
+
 it("knows the line of DeepSeek Harness for messages, and its first screen, where nobody has said anything", () => {
   const plain = (name: string): string => Bun.stripANSI(recorded(name));
   expect(["empty", "typed", "slash"].map((name) => dsh.input!(recorded(`0.19.0-draft-${name}.ansi`)))).toEqual(["empty", "draft", "draft"]);

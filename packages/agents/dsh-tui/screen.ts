@@ -83,11 +83,11 @@ function boxOn(lines: readonly string[]): [top: number, end: number] | null {
   return top >= 0 && lines.slice(top + 1, end).every((line) => /^ *│.*│$/.test(line)) ? [top, end] : null;
 }
 
-/** What it says there by itself is as grey as the end of the line under the box. */
+/** What it says there by itself is as grey as the end of the line under the box. Of each row only the first letter and the last are the box's own. */
 export function input(screen: Screen): "empty" | "draft" | null {
   const raw = screen.split(/\r?\n/), lines = linesOf(screen), [top, end] = boxOn(lines) ?? [0, 0], [, sign] = /^ *│ ([❯⌘])(?: |$)/.exec(lines[top + 1] ?? "") ?? [];
   if (!sign || formOn(screen) !== undefined) return null;
-  const grey = cells(raw[end + 1] ?? "").findLast(({ char }) => char.trim())?.color, typed = raw.slice(top + 1, end).flatMap((row, at) => cells(row).filter(({ char }) => char.trim() && char !== "│").slice(at === 0 ? 1 : 0));
+  const grey = cells(raw[end + 1] ?? "").findLast(({ char }) => char.trim())?.color, typed = raw.slice(top + 1, end).flatMap((row, at) => cells(row).filter(({ char }) => char.trim()).slice(at === 0 ? 2 : 1, -1));
   // a `/` takes the place of the sign, and begins a command
   if (sign === "❯" && typed.every(({ color }) => grey && color === grey)) return "empty";
   return screen.includes("\x1b[") ? "draft" : null;
