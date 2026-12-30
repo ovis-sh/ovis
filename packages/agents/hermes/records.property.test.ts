@@ -45,12 +45,14 @@ test("each tool that a call of Hermes uses is a row of its own with its own resu
     const rows = steps.flatMap((calls) => [["assistant", "", null, JSON.stringify(calls.map(({ name, input }, n) => ({ id: `functions.${name}:${n}`, type: "function", function: { name, arguments: JSON.stringify(input) } }))), null], ...calls.map(({ name, by, came }, n) => ["tool", came, `functions.${name}:${n}`, null, by])]);
     const write = store.transaction((some: typeof rows) => { for (const row of some) store.query("INSERT INTO messages (session_id, role, content, tool_call_id, tool_calls, tool_name, timestamp) VALUES ('one', ?, ?, ?, ?, ?, 1798700000)").run(...row as [string, string, string | null, string | null, string | null]); });
     const uses = steps.flat().flatMap(({ uses }) => uses), shown = (entries: readonly Entry[]) => entries.map((entry) => entry.type === "tool" ? { name: entry.name, ok: entry.ok } : entry), known = uses.map(({ name, ok }) => ({ name, ok }));
-    // somebody looked before all of it was there
-    write(rows.slice(0, cut % (rows.length + 1)));
+    // somebody looked before all of it was there: at a page of what had begun by then
+    const there = cut % (rows.length + 1), begun = steps.flatMap((calls, step) => steps.slice(0, step).reduce((sum, { length }) => sum + 1 + length, 0) < there ? calls.flatMap(({ uses }) => uses) : []).length;
+    write(rows.slice(0, there));
     const early = (await records.read(record))!;
-    write(rows.slice(cut % (rows.length + 1)));
+    expect(early.entries.length).toBeGreaterThanOrEqual(Math.min(begun, 40));
+    write(rows.slice(there));
     const followed = [...new Map([...early.entries, ...(await records.read(record, { after: early.after }))!.entries].map((entry) => [entry.id, entry])).values()];
-    expect(shown(followed)).toEqual(known.slice(known.length - followed.length));
+    expect(shown(followed)).toEqual(known.slice(begun - early.entries.length));
     const entries: Entry[] = [];
     for (let before: string | null | undefined; before !== null;) {
       const page: { entries: Entry[]; before: string | null } = (await records.read(record, before === undefined ? {} : { before }))!;
