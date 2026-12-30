@@ -25,14 +25,17 @@ export function codexThreadTitle(title: string): string {
 export const SHELL_PREFIX = /^[^:@\s]+@[^:@\s]+:/;
 /** Herdr's agent glyph and spinner are already represented by the row mark and badge. */
 export const AGENT_CHROME = /^π\s*[^\p{L}\p{N}\s]?\s*/u;
+/** What Antigravity puts before the conversation's name, or in its place: how many need somebody ("1 needs you · <name>"), and its own name on herdr. */
+const AGY_CHROME = /^(?:⚑\s*)?(?:\d+\s+needs?\s+you(?:\s*·\s*|$))?(?:Antigravity CLI(?:\s*·\s*|$))?/u;
 
 /**
  * A pane's live title without what is drawn beside it: a shell's `user@host:`, an agent's glyph and
- * spinner, and the folder Codex adds after its thread.
+ * spinner, what Antigravity says before its conversation, and the folder Codex adds after its thread.
  */
 export function stripPaneChrome(title: string, agent: string | null | undefined, whole = false): string {
   const shellStripped = title.replace(SHELL_PREFIX, "");
   if (!agent) return shellStripped;
   const marked = shellStripped.replace(AGENT_CHROME, "");
+  if (agent === "agy") return marked.replace(AGY_CHROME, "");
   return agent === "codex" && !whole ? codexThreadTitle(marked) : marked;
 }
