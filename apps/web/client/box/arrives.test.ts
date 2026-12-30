@@ -4,7 +4,7 @@ import type { Open } from "./open.ts";
 // what the settings read of a browser while they load
 Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
 Object.defineProperty(navigator, "language", { value: "en", configurable: true });
-const { meet, metOf } = await import("./arrives.ts"), { withPage } = await import("./with-open.ts");
+const { meet, metOf } = await import("./arrives.ts"), { withPage } = await import("./with-open.ts"), { change } = await import("./change.ts"), { boxesOf, KEPT, written } = await import("./open.ts");
 
 const url = "https://example.com/", uses = (at: number) => ({ page: { url, at, driven: "p" } }), hands = (at: number) => ({ handed: { at, reason: "Sign in" } });
 
@@ -28,4 +28,20 @@ test("a page that comes by itself takes the place of another agent's, and of not
   expect([ids(came), came[0]!.was]).toEqual([["1 p web/-"], [{ pane: "q", at: "web/-" }]]);
   expect(ids(withPage(other, "p", () => false))).toEqual(["1 q web/-", "2 p web/-"]);
   expect(withPage(came, "p", () => true)).toBe(came);
+});
+
+test("a page that comes by itself keeps what another window has saved, and what this one has where none is saved any more", () => {
+  const all = new Map<string, string>(), had = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (key: string) => all.get(key) ?? null, setItem: (key: string, value: string) => { all.set(key, value); } } });
+  try {
+    const file = (name: string): Open => ({ id: 1, pane: "p", at: `file/${name}`, was: [] }), saved = (): string[] => written(KEPT).get("|w")?.map(({ at }) => at) ?? [], comes = (): void => change("|w", (boxes) => withPage(boxes, "p", () => true), (boxes) => withPage(boxes, "p", () => false));
+    change("|w", () => [file("mine")]);
+    all.set(KEPT, JSON.stringify([["|w", [file("theirs")]]]));
+    comes();
+    expect([saved(), boxesOf("|w").map(({ at }) => at)]).toEqual([["file/theirs", "web/-"], ["file/mine", "web/-"]]);
+    change("|w", () => [file("mine")]);
+    all.set(KEPT, "[]");
+    comes();
+    expect(saved()).toEqual(["file/mine", "web/-"]);
+  } finally { if (had) Object.defineProperty(globalThis, "localStorage", had); else Reflect.deleteProperty(globalThis, "localStorage"); }
 });

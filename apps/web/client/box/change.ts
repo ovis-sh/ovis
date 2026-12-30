@@ -11,8 +11,9 @@ export function change(workspace: string, how: (all: readonly Open[]) => readonl
   const before = boxesOf(workspace), after = how(before);
   if (after === before) return;
   // another tab may have written those of other workspaces since
-  const isShown = workspace === SHOWN, key = isShown ? KEPT_SHOWN : KEPT, kept = written(key), there = kept.get(workspace) ?? [];
-  const keeps = other && JSON.stringify(there) !== JSON.stringify(before) ? other(there) : after;
+  const isShown = workspace === SHOWN, key = isShown ? KEPT_SHOWN : KEPT, kept = written(key), there = kept.get(workspace);
+  // one that is not written down may have made room for others: what this window has is all that is left of it
+  const keeps = other && there && JSON.stringify(there) !== JSON.stringify(before) ? other(there) : after;
   kept.delete(workspace);
   // that nothing is shown is said too, or what an older page showed would come again
   if (isShown || keeps.length > 0) kept.set(workspace, keeps);
