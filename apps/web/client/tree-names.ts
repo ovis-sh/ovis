@@ -26,7 +26,7 @@ function slugOf(message: string): string {
   for (const word of words.slice(0, 5)) {
     // a sentence without spaces is one word
     const short = Array.from(word).slice(0, 24).join(""), longer = slug ? `${slug}-${short}` : short;
-    if (longer.length > 40) break;
+    if (Array.from(longer).length > 40) break;
     slug = longer;
   }
   return slug;

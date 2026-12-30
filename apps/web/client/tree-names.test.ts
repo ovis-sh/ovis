@@ -60,6 +60,8 @@ it("cuts a long message", () => {
   const tree = treeFor(proposed, "Rearrange authentication everywhere across several repositories immediately");
   expect(tree.branch).toBe("worktree/rearrange-authentication-everywhere-41ab");
   expect(tree.name).toBe("Rearrange authentication everywhere…");
+  // a rare letter that JavaScript counts as two is one
+  expect(branchFor("\u{20000}".repeat(21))).toBe(`worktree/${"\u{20000}".repeat(21)}-41ab`);
   expect(branchFor("修".repeat(90))).toBe(`worktree/${"修".repeat(24)}-41ab`);
   expect(Array.from(treeFor(proposed, "가".repeat(90)).name!)).toHaveLength(40);
 });
