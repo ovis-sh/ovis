@@ -472,7 +472,8 @@ export const FILE_WAYS: Ways = {
     await see(page.locator("[data-box]").getByRole("heading", { name: "one.md" }));
     const at = (name: string) => page.locator("[data-box]:not([hidden]) li a", { hasText: name }).first();
     await open(`/pane/pay/file/${encodeURIComponent(SHOP)}`);
-    await page.getByRole("button", { name: "Keep it here" }).last().click();
+    await page.locator("[data-box]:not([hidden])").getByRole("button", { name: "More" }).click();
+    await page.getByText("Show on its own below", { exact: true }).click();
     await see(at("logo.svg"));
     // which one each has is told in kinds.test.ts
     equal(new Set(await Promise.all(["logo.svg", "package.json", "README.md"].map((name) => at(name).locator("svg").first().innerHTML()))).size, 3);
@@ -489,6 +490,33 @@ export const FILE_WAYS: Ways = {
     await open(`/pane/export/file/${encodeURIComponent(`${SHOP}/README.md`)}`);
     await until(async () => await page.getByRole("navigation", { name: "Open files" }).getByRole("button", { name: "README.md", exact: true }).count() === 2);
     for (const nth of [0, 1]) { await page.getByRole("navigation", { name: "Open files" }).getByRole("button", { name: "README.md", exact: true }).nth(nth).click(); await until(async () => await at("README.md").getAttribute("aria-current") === "true"); }
+  } },
+  "files stand in one row of tabs with their tools: those without room are in a list, one can stand on its own below, and all close at once": { ...PC, async walk({ page, pc, open }) {
+    const names = Array.from({ length: 8 }, (_, i) => `a-report-with-a-long-name-${i}.md`), box = page.locator("[data-box]:not([hidden])"), tabs = box.getByRole("navigation", { name: "Open files" }), more = (): Promise<void> => box.first().getByRole("button", { name: "More", exact: true }).click();
+    const inSight = (name: string): Promise<void> => see(box.getByRole("heading", { name: `Words of ${name}` }));
+    for (const name of names) pc.files.set(`${SHOP}/${name}`, `# Words of ${name}`);
+    for (const name of names) { await open(`/pane/pay/file/${name}`); await inSight(name); }
+    // its name stands there once, with one cross, and nothing of the row is out of the box
+    equal(await box.locator("header").count(), 1);
+    equal(await box.getByRole("button", { name: "Close", exact: true }).count(), 1);
+    equal(await box.getByRole("button", { name: "Keep it here" }).count(), 0);
+    ok(await box.locator("header").evaluate((head) => { const one = head as unknown as Element, { right } = one.getBoundingClientRect(); return [...one.querySelectorAll("button")].every((button) => button.getBoundingClientRect().right <= right + 1); }));
+    await tabs.getByRole("button", { name: /^\d more tabs$/ }).click();
+    await page.getByRole("menuitem", { name: names[0]! }).click();
+    await inSight(names[0]!);
+    // its size and its path are in the menu
+    await more();
+    await see(page.getByRole("menu").getByText(`${SHOP}/${names[0]}`));
+    await page.getByText("Show on its own below", { exact: true }).click();
+    await until(async () => await box.count() === 2);
+    const own = box.filter({ has: page.getByRole("button", { name: "Do not keep it here" }) }), other = box.filter({ hasNot: page.getByRole("button", { name: "Do not keep it here" }) });
+    await see(own.getByRole("heading", { name: `Words of ${names[0]}` }));
+    ok((await own.boundingBox())!.y > (await other.boundingBox())!.y);
+    await other.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByText("Close all", { exact: true }).click();
+    await until(async () => await page.locator("[data-box]").count() === 1);
+    await own.getByRole("button", { name: "Close", exact: true }).click();
+    await until(async () => await page.locator("[data-box]").count() === 0);
   } },
   "a text that is too long for its colours says so": { async walk({ page, pc, open }) {
     pc.files.set(`${SHOP}/long.ts`, "const a = 1;\n".repeat(6_000)); pc.files.set(`${SHOP}/short.ts`, "const a = 1;\n");

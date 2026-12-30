@@ -1,10 +1,11 @@
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Columns2, Copy, ExternalLink, FlaskConical, FlaskConicalOff, Folder, FolderOpen, FoldVertical, GitBranch, GitCompare, Link, RefreshCw, Rows2, Search, Square, SquareCheck } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Columns2, Copy, Ellipsis, ExternalLink, FlaskConical, FlaskConicalOff, Folder, FolderOpen, FoldVertical, GitBranch, GitCompare, Link, RefreshCw, Rows2, Search, Square, SquareCheck } from "lucide-react";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type Hunk, hunksOf } from "../../../../packages/wire/patch.ts";
 import type { Changes } from "../../../../packages/wire/v1.ts";
 import type { Token } from "../chat/colours.ts";
 import { copyTold } from "../copy.ts";
 import { Counts } from "../line-counts.tsx";
+import { More } from "../more.tsx";
 import { TOOL, useNarrow } from "../parts.tsx";
 import { change, settings } from "../settings.ts";
 import { t } from "./words.ts";
@@ -82,7 +83,7 @@ export function ChangesBox({ pc, pane, ends }: BoxProps) {
       <Patch key={JSON.stringify([changes.from, changes.to, file.was, file.path])} pc={pc} pane={pane} changes={changes} file={file} />
   </>;
   const tests = hides ? t.showTests : t.hideTests, folds = open ? t.foldAll : t.unfoldAll;
-  return <Frame icon={GitCompare} name={files?.length ? t.changedFiles(files.length) : t.changes} place={files?.length ? <Counts added={count("added")} removed={count("removed")} /> : undefined} {...ends}
+  return <Frame icon={GitCompare} name={files?.length ? t.changedFiles(files.length) : t.changes} place={files?.length ? <Counts added={count("added")} removed={count("removed")} /> : undefined} {...ends} tools={!!ends.more?.length && <More label={t.more} look={TOOL} trigger={<Ellipsis size={18} />} choices={ends.more} />}
     said={[main !== null && t.comparedWith(main), seen > 0 && t.seenOf(seen, files!.length), hidden > 0 && t.testsHidden(hidden)].filter(Boolean).join(" · ")}>
     <div className="flex flex-none flex-wrap items-center gap-x-1 gap-y-1.5 px-safe-2 py-2">
       <Faces pc={pc} pane={pane} on="changes" />
