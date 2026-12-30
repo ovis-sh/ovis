@@ -21,6 +21,9 @@ export interface PcView extends Pick<OtherPc, "server" | "way" | "update" | "bri
   cause?: Reached["cause"];
   again?: Reached["again"];
   renew?: Reached["renew"];
+  /** Of one over SSH that is not reached: why, and what ends that in a terminal of the PC the page came from (`OtherPc`). */
+  why?: string | undefined;
+  command?: string | undefined;
   /** Lost only just now, which mostly is over before anybody could read of it: nothing is said yet. */
   brief: boolean;
   entities: ReadonlyMap<string, Entity>;
@@ -142,12 +145,12 @@ export class PcConnection {
 
   #place(): void {
     const { id, name, server, cause, again, update, renew } = this.of, pc = this.#at(this.of.address).entities.get("pc") as Pc | undefined;
-    this.#views = [{ id, name: name || pc?.name || "", server: server ?? pc?.server, cause, again, update, renew }, ...id === null && pc?.others || []].map(({ id, name, server, way, update, brings, cut, cause, again, renew }: Omit<OtherPc, "id"> & Pick<PcView, "id" | "cause" | "again" | "renew">) => {
+    this.#views = [{ id, name: name || pc?.name || "", server: server ?? pc?.server, cause, again, update, renew }, ...id === null && pc?.others || []].map(({ id, name, server, way, update, brings, cut, cause, again, renew, why, command }: Omit<OtherPc, "id"> & Pick<PcView, "id" | "cause" | "again" | "renew">) => {
       const address = id === this.of.id ? this.of.address : this.#behind(id!), known = this.#at(address);
       const brief = cut ? false : known.brief;
       if (cut && known.brief) { clearTimeout(this.#brief.get(address)); this.#brief.delete(address); }
-      if (known.id === id && known.name === name && known.server === server && known.way === way && known.update === update && known.brings === brings && known.cut === cut && known.brief === brief && known.cause === cause && known.again === again && known.renew === renew) return known;
-      const now = { ...known, id, name, server, way, update, brings, cut, brief, cause, again, renew };
+      if (known.id === id && known.name === name && known.server === server && known.way === way && known.update === update && known.brings === brings && known.cut === cut && known.brief === brief && known.cause === cause && known.again === again && known.renew === renew && known.why === why && known.command === command) return known;
+      const now = { ...known, id, name, server, way, update, brings, cut, brief, cause, again, renew, why, command };
       this.#known.set(address, now);
       return now;
     });
