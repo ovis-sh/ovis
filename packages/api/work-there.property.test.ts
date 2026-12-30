@@ -14,16 +14,16 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), "work-there-"))), PATH = "/
 const SAYS = `#!/bin/sh\nprintf '%s\\n' "$0" "$@"\n`;
 const program = (path: string): string => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, SAYS, { mode: 0o755 }); return path; };
 const startable = AGENTS.filter((agent) => agent.start !== undefined), nameOf = (agent: Agent): string => agent.start!({})[0]!, NAMES = [...new Set(startable.map(nameOf))];
-/** A process of this PC whose shell waits for what it runs: the shell on the other machine has the same number. */
-let held: Bun.Subprocess;
+/** A process of this PC whose shell waits for what it runs: the shell on the other machine has the same number. Both end with their input. */
+let held: Bun.Subprocess<"pipe", "ignore", "ignore">;
 beforeAll(() => {
-  held = Bun.spawn(["/bin/sh", "-c", "sleep 600; :"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  held = Bun.spawn(["/bin/sh", "-c", "cat; :"], { stdin: "pipe", stdout: "ignore", stderr: "ignore" });
   // this PC has all of them, and a folder that the other one has not
   for (const name of NAMES) program(join(root, "here/bin", name));
   mkdirSync(join(root, "here/only-here"), { recursive: true });
   Object.assign(process.env, { HOME: join(root, "here"), PATH: `${join(root, "here/bin")}:${PATH}`, SHELL: "/bin/sh" });
 });
-afterAll(() => { held.kill(); for (const [name, value] of Object.entries(env)) if (value === undefined) delete process.env[name]; else process.env[name] = value; rmSync(root, { recursive: true, force: true }); });
+afterAll(async () => { await held.stdin.end(); await held.exited; for (const [name, value] of Object.entries(env)) if (value === undefined) delete process.env[name]; else process.env[name] = value; rmSync(root, { recursive: true, force: true }); });
 
 /** How that machine has a program: beside those of the system, where installers put it, where only its person's own files look, by a short name of theirs, or as nothing that could be started. */
 type Way = "on its path" | "in ~/.local/bin" | "by its profile" | "by an alias" | "a function";
