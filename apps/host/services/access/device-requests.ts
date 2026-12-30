@@ -25,8 +25,9 @@ const CHECK_MS = 3_000;
  * needs the app's own mutation guard (same origin + X-Herdr-Machine), like the other mutations.
  * `onRevoked` is told the id of every device a request revoked, once the registry says so: the
  * cleanup that follows (push subscriptions, page media) works from those ids, never from the path.
+ * `loginStands`: whether the node a Tailscale login came from is still let in now, not only when the request was admitted.
  */
-export async function handleDeviceRequest(request: Request, pathname: string, store: DeviceStore, access: Access, relayKey: string | null, onRevoked?: (ids: string[]) => void, lanHttps = false, connections?: DeviceConnections, ownWindow = false): Promise<Response> {
+export async function handleDeviceRequest(request: Request, pathname: string, store: DeviceStore, access: Access, relayKey: string | null, onRevoked?: (ids: string[]) => void, lanHttps = false, connections?: DeviceConnections, ownWindow = false, loginStands: () => boolean = () => false): Promise<Response> {
   // its list gone, this PC starts a new one when a person pairs a device at the PC itself, and for nobody else
   if (pathname === "/api/devices/pair/start" && request.method === "POST" && ownWindow && sameOrigin(request) && request.headers.get("x-herdr-machine") === "1") store.startOver();
   if (store.error !== null) return jsonResponse({ error: { code: "device_store_unavailable", message: access.level === "full" ? store.error : "Device pairing is unavailable; ask the owner to check Settings → Devices on the host." } }, 503);
@@ -63,6 +64,8 @@ export async function handleDeviceRequest(request: Request, pathname: string, st
       : uaKind === "computer" && ua !== null && /Macintosh/.test(ua) && /\biPad\b/.test(label)
         ? "phone"
         : uaKind ?? inferDeviceKind(label);
+    // a node blocked while the body was on its way gets no row: one newer than the block would lift it (tailnetNodeGate)
+    if (byLogin && !loginStands()) return badRequest("missing_code", "code is required");
     const paired = byLogin ? store.pairByLogin(label, Date.now(), streamKeys(request), kind)
       : store.pair(String(body["code"]), label, "drive", Date.now(), streamKeys(request), lanHttps, kind);
     if (paired === null) {
