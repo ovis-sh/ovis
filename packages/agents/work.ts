@@ -1,4 +1,5 @@
 import type { Goal, Runs, Step, Task } from "../wire/v1.ts";
+import { typedByCore } from "./core-notes.ts";
 import type { Told } from "./jsonl.ts";
 import { summaryOf } from "./summary.ts";
 import type { Worker } from "./worker.ts";
@@ -59,6 +60,8 @@ export class Work {
   #replyFailed = false;
   #plan = new Map<string, Step>();
   #turn = 0;
+  /** When the person's word came that began it. */
+  #asked = 0;
   #wakes: number | undefined;
   /** The same, whatever was said since: a message takes no wake-up back. */
   #rings = 0;
@@ -131,9 +134,12 @@ export class Work {
     } else if (item.type === "step") this.#step(item);
     else if (beginsTurn(item) && (!this.steers || this.#over)) {
       this.#over = false;
-      this.#turn += 1;
-      this.#wakes = undefined;
-      this.begins = true;
+      if (isPersons(item)) {
+        this.#turn += 1;
+        this.#asked = this.#prompt ?? 0;
+        this.#wakes = undefined;
+        this.begins = true;
+      }
       // a call that a message follows was given up
       this.#calls.clear();
       // what waited in a program that has ended is lost, or it would have come first
@@ -190,7 +196,7 @@ export class Work {
     for (const { id, title, state, began, ended, ...kind } of tasks) {
       const known = this.#tasks.get(id)?.state;
       if (!known || (known !== "runs" && state === "runs")) this.#began(id, title, began, kind);
-      if (!known && began !== null && began < (this.#prompt ?? 0)) this.#tasks.get(id)!.turn = this.#turn - 1;
+      if (!known && began !== null && began < this.#asked) this.#tasks.get(id)!.turn = this.#turn - 1;
       if (state !== "runs") this.#ended(id, { type: "ended", background: id, at: ended, how: state });
     }
   }
@@ -259,8 +265,10 @@ const stepped = ({ began, ended, state: was }: Step, { title, state }: Pick<Step
 
 /** A message that the turn got on its way begins none. */
 export const beginsTurn = (item: Told): boolean => item.type === "user" && !item.during;
-/** Whether a turn begins among these for sure. */
+/** What herdr-core types into it, as the report of another terminal, begins one that goes on with the one before: what that has started still counts. */
+const isPersons = (item: Told): boolean => item.type !== "user" || !typedByCore(item.text);
+/** Whether somebody begins a turn among these for sure. */
 export function begunIn(told: readonly Told[], steers: boolean): boolean {
   let over = !steers;
-  return told.some((item) => { if (item.type === "over") over = true; return over && beginsTurn(item); });
+  return told.some((item) => { if (item.type === "over") over = true; return over && beginsTurn(item) && isPersons(item); });
 }

@@ -306,3 +306,11 @@ it.skipIf(!posix)("tells what goes on behind a Claude as its record and those of
     [{ ...usual, called: ["reviewer", "reviewer", null] }, scene("is stopped", "is started", "Claude rests")], [{ ...usual, called: ["reviewer", "reviewer", null] }, [...scene("Claude is started anew", "is started"), { ...plain, what: "ends its turn", who: 1 }]],
   ] });
 }, 60_000);
+
+it.skipIf(!posix)("counts what a Claude has going until it is over or a person says something new, whatever herdr-core types into it meanwhile (#4050)", async () => {
+  const all = events("Claude runs a command", "Claude runs a command", "Claude's command is over", "is started", "herdr-core types a note", "herdr-core types a note", "a person asks", "a person quotes a note", "Claude rests", "Claude rests");
+  await fc.assert(fc.asyncProperty(usually, all, async (now, events) => { await plays({ ...now, called: [null, null, null] }, events); }), { numRuns: 30, examples: [
+    [usual, scene("Claude runs a command", "Claude rests", "herdr-core types a note", "Claude rests")], [usual, scene("Claude runs a command", "Claude rests", "a person quotes a note", "Claude rests")],
+    [{ ...usual, isOpen: false }, scene("Claude runs a command", "Claude rests", "herdr-core types a note", "Claude rests").map((one) => ({ ...one, says: true }))],
+  ] });
+}, 60_000);
