@@ -8,11 +8,14 @@ export const treeName = ({ branch, name }: Tree): string => name ?? branch.trim(
 const lineOf = (message: string): string => message.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
 const FILLERS = new Set("a an the please can could would you i to".split(" "));
 /** A branch is pushed for others to see: no address, path, mail or long key of the message goes into it. */
-const isPrivate = (word: string): boolean => /[/\\@=]/.test(word) || word.length > 24;
+const PRIVATE = /[/\\@=]|:\d|:.*:/;
+/** What has a dot inside is the name of a host or its number, unless it is a version or the name of a common file. */
+const DOTTED = /\.[^\s.]/, VERSION = /^\W*v?\d+(?:\.\d+){1,2}(?![.\w-]*\w)/i, FILE = /\.(?:[cm]?[jt]sx?|css|html|json|md|py|rs|go|sh|ya?ml|toml|txt)(?!\.?[\w-])/i;
+const isPrivate = (word: string): boolean => PRIVATE.test(word) || (DOTTED.test(word) && !VERSION.test(word) && !FILE.test(word));
 
 /** The message in the plain letters and digits that herdr calls a folder by; empty where it has no word in them. */
 function slugOf(message: string): string {
-  const words = lineOf(message).split(/\s+/).filter((word) => !isPrivate(word)).flatMap((word) => word.normalize("NFKD").replace(/[\u0300-\u036f'’]/g, "").toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((word) => !FILLERS.has(word));
+  const words = lineOf(message).split(/\s+/).filter((word) => word.length <= 24).map((word) => word.normalize("NFKD")).filter((word) => !isPrivate(word)).flatMap((word) => word.replace(/[\u0300-\u036f'’]/g, "").toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((word) => !FILLERS.has(word));
   if (!words.some((word) => /[a-z]{2}/.test(word))) return "";
   let slug = "";
   for (const word of words.slice(0, 5)) {

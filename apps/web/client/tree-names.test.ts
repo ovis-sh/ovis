@@ -37,6 +37,13 @@ it("puts no address, path, mail or key into a branch", () => {
   expect(treeFor(proposed, "https://example.com/issues/1")).toEqual(proposed);
 });
 
+it("puts no bare host or number of one into a branch, also in wide letters, and keeps files and versions", () => {
+  for (const secret of ["192.168.1.10", "192.168.1.10:22", "internal.example.com", "example.com에서", "a.ts.example.com", "localhost:3000", "fe80::1", "TOKEN＝secret", "me＠example.com", "example．com"]) expect([secret, branchFor(`Fix ${secret}`)]).toEqual([secret, "worktree/fix-41ab"]);
+  expect(branchFor("Fix login.tsx.")).toBe("worktree/fix-login-tsx-41ab");
+  expect(branchFor("Fix login.tsx에서")).toBe("worktree/fix-login-tsx-41ab");
+  expect(branchFor("Release v0.6.1")).toBe("worktree/release-v0-6-1-41ab");
+});
+
 it("cuts a long message", () => {
   const tree = treeFor(proposed, "Rearrange authentication everywhere across several repositories immediately");
   expect(tree.branch).toBe("worktree/rearrange-authentication-everywhere-41ab");
