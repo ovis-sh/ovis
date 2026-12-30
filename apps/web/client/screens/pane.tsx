@@ -159,8 +159,8 @@ export function PaneScreen(props: ScreenProps) {
     if (narrow || !place || place.pc !== pc?.address || !workspace?.panes.includes(place.pane) || (large && !loaded) || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     if (loaded && !large && pane && link.hasAttribute("data-toggle-folder")) {
-      const target = fixed(pane, place.at), folder = open.find((box) => box.pane === pane.id && box.at === target);
-      if (folder && (folder.pinned || folder === loaded.frontOf(open)) && !busy.current.has(folder.id)) return loaded.close(home, folder.id);
+      const folder = loaded.visibleFolder(open, { pane: pane.id, at: fixed(pane, place.at) });
+      if (folder && !busy.current.has(folder.id)) return loaded.close(home, folder.id);
     }
     // what opens it comes with what draws it: its room is there at once. Where that does not come, the address of what was pressed last says so to whoever has not gone elsewhere
     const { href } = location;
