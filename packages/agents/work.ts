@@ -25,7 +25,7 @@ const COMMAND = /^(?:\/|! )/;
 const ASKS = /^(?:ask(?:_?user)?(?:_?question)?|question(?:naire)?|clarify|request_(?:user_input|permissions)|exit_?plan_?mode)$/i;
 /** What a tool starts, by the names the agents give theirs. */
 const KINDS = [["helper", /^(?:agent|task|subagent|spawn_agent|invoke_subagent)$/i], ["monitor", /^monitor$/i], ["workflow", /^workflow$/i], ["command", /bash|shell|exec|command|terminal/i]] as const;
-const kindOf = (tool: string): Pick<Task, "kind"> => { const kind = KINDS.find(([, names]) => names.test(tool))?.[0]; return kind ? { kind } : {}; };
+export const kindOf = (tool: string): Pick<Task, "kind"> => { const kind = KINDS.find(([, names]) => names.test(tool))?.[0]; return kind ? { kind } : {}; };
 
 /** Follows what a record tells, one after the other, for what an agent has started, and for the plan it keeps. */
 export class Work {
@@ -112,6 +112,7 @@ export class Work {
     } else if (item.type === "over") this.#over = true;
     else if (item.type === "answer") this.#answered(item);
     else if (item.type === "began") { if (!item.by || this.#calls.get(item.by.call)?.name === item.by.name) for (const { id, title, ...kind } of item.tasks) this.#began(id, title, item.at, kind); }
+    else if (item.type === "tasks") this.#stand(item.tasks);
     else if (item.type === "ended") for (const id of item.background === null ? [...this.#tasks.keys()] : [item.background]) this.#ended(id, item);
     else if (item.type === "goal") this.goal = typeof item.goal !== "string" ? item.goal ?? undefined : this.goal && { ...this.goal, state: item.goal };
     else if (item.type === "runs") this.runs = { ...this.runs, ...item.runs };
@@ -178,6 +179,17 @@ export class Work {
     // the one that began last stands last
     if (known?.state !== "runs") this.#tasks.delete(id);
     this.#tasks.set(id, { ...known?.kind && { kind: known.kind }, ...known?.model && { model: known.model }, id, title: about, state: "runs", began: known?.state === "runs" ? known.began : at, ended: null, turn: this.#turn, ...kind });
+  }
+
+  /** By a list of all of them. One that began before the person's last word is of an earlier turn, also where that turn was not read. */
+  #stand(tasks: Extract<Told, { type: "tasks" }>["tasks"]): void {
+    for (const [id, { state }] of this.#tasks) if (state === "runs" && !tasks.some((task) => task.id === id)) this.#tasks.delete(id);
+    for (const { id, title, state, began, ended, ...kind } of tasks) {
+      const known = this.#tasks.get(id)?.state;
+      if (!known || (known !== "runs" && state === "runs")) this.#began(id, title, began, kind);
+      if (!known && began !== null && began < (this.#prompt ?? 0)) this.#tasks.get(id)!.turn = this.#turn - 1;
+      if (state !== "runs") this.#ended(id, { type: "ended", background: id, at: ended, how: state });
+    }
   }
 
   #ended(id: string, { how = "done", at = null, rang }: Extract<Told, { type: "ended" }>): void {
