@@ -34,13 +34,16 @@ const SYLLABLE = "줘", PLAIN: Held = { ...NO_STICKY_MODIFIERS, meta: false }, W
 
 /** Somebody at a device, in front of a terminal in which a program runs. */
 class Desk {
+  /** on the key bar, for the next key */
+  held = NO_STICKY_MODIFIERS;
+  readonly #typing: ReturnType<typeof attachTyping>;
   #typed = "";
 
   private constructor(readonly term: GhosttyTerminal, host: HTMLElement, { agent, isConsole }: (typeof PROGRAMS)[string]) {
     const text = new TextDecoder();
-    attachTyping(term, host, () => false, {
+    this.#typing = attachTyping(term, host, () => false, {
       touch: false, agent: () => agent, isConsole: () => isConsole, key: () => true, pc: "pc", pane: "pane", typed: (bytes) => { this.#typed += text.decode(bytes); },
-      held: () => NO_STICKY_MODIFIERS, used() {}, noKey: () => { throw new Error("no key"); },
+      held: () => this.held, used: () => { this.held = NO_STICKY_MODIFIERS; }, noKey: () => { throw new Error("no key"); },
     });
   }
 
@@ -62,6 +65,7 @@ class Desk {
     return this.#typed.replace(`\x1b[200~${SYLLABLE}\x1b[201~`, SYLLABLE);
   }
 
+  press(key: string, held: StickyModifiers): void { this.#typing.press(key, held); }
   strike(key: string, held = PLAIN): void { this.#key(key, KEYS[key]!, held, false); }
 
   /** A syllable, and a key behind it. */
@@ -113,7 +117,7 @@ afterAll(async () => {
 const devices = fc.constantFrom(...Object.keys(DEVICES)), programs = fc.constantFrom(...Object.keys(PROGRAMS));
 const tellings = fc.constantFrom<Tells>("the key, with the syllable open", "229, then the syllable, then the key", "the key, with a syllable that is plain text to the page");
 const modifiers = fc.record({ ctrl: fc.boolean(), alt: fc.boolean(), shift: fc.boolean(), meta: fc.boolean() });
-const SHIFT = { ...PLAIN, shift: true };
+const SHIFT = { ...PLAIN, shift: true }, CTRL = { ...PLAIN, ctrl: true };
 
 test("a key says the same with a syllable still open as without one, once the syllable is out, and the key of a new line never sends (#6889)", () => {
   fc.assert(fc.property(devices, tellings, programs, fc.constantFrom(...Object.keys(KEYS)), modifiers, (device, tells, program, key, held) => {
@@ -129,4 +133,15 @@ test("a key says the same with a syllable still open as without one, once the sy
     ["phone", "the key, with the syllable open", "claude", "Enter", SHIFT],
     ["mac", "the key, with the syllable open", "bash", "ArrowLeft", { ...PLAIN, meta: true }],
   ] });
+});
+
+test("Ctrl and Backspace is what the line editor of the pane's PC takes a word for, from the keyboard and from the key bar (#3686)", () => {
+  fc.assert(fc.property(devices, programs, (device, program) => {
+    const desk = desks.get(`${device}/${program}`)!;
+    // that of Windows' own PowerShell (5.1) reads ^H as this very key, and has no ^W
+    const word = PROGRAMS[program]!.isConsole ? "\b" : "\x17";
+    expect(desk.gets(() => { desk.strike("Backspace", CTRL); })).toBe(word);
+    expect(desk.gets(() => { desk.press("Backspace", CTRL); })).toBe(word);
+    expect(desk.gets(() => { desk.held = CTRL; desk.strike("Backspace"); })).toBe(word);
+  }), { examples: [["pc", "powershell"]] });
 });

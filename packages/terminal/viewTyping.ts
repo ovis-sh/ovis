@@ -28,7 +28,8 @@ export function keyBytes(key: string, held: StickyModifiers, { arrows, otherKeys
     // Shift+Enter is the new line of every agent, as Alt+Enter has always been typed
     case "Enter": return ctrl ? ctrlEnterSequence(otherKeys, windows !== undefined, windows?.agent ?? null) ?? plain : "\x1b\r";
     case "Tab": return shift ? "\x1b[Z" : plain;
-    case "Backspace": return ctrl ? "\x17" : alt ? "\x1b\x7f" : plain;
+    // the word: the line editor of Windows' own PowerShell (5.1) reads ^H as this very key, and has no ^W
+    case "Backspace": return ctrl ? windows ? "\b" : "\x17" : alt ? "\x1b\x7f" : plain;
     case "Escape": case "BackTab": return plain;
   }
   const letter = shift ? plain.toUpperCase() : plain;
@@ -128,7 +129,7 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
     // what an input method keeps for itself comes as 229. Any other key is that key, with a word still open too (Gboard): the engine has sent the word before it
     if (event.keyCode === 229) return;
     const by = event.key === "Enter" && key === "\r" && !alt && !meta && ctrl !== shift ? keyBytes("Enter", { ctrl, alt, shift }, modes())
-      : event.key === "Backspace" && !alt && !shift && ctrl && !meta ? "\x17"
+      : event.key === "Backspace" && !alt && !shift && ctrl && !meta ? keyBytes("Backspace", { ctrl, alt, shift }, modes())
       // the line, as everywhere on a Mac
       : event.key === "Backspace" && !alt && !shift && mac && meta && !ctrl ? "\x15"
       : alt && !ctrl && !meta ? altOtherKeySequence(event, key, otherKeys) : null;

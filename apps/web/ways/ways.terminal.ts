@@ -2068,7 +2068,8 @@ export const TERMINAL_WAYS: Ways = {
       await open(`/pane/${pane}/terminal`);
       await shows(page, "$");
       await page.mouse.click(...await middle(canvas(page)));
-      for (const [key, goes] of [["Control+Enter", bytes], ["Enter", "\r"], ["Shift+Enter", "\x1b\r"]] as const) {
+      // the line editor of Windows' own PowerShell (5.1) reads ^H as Ctrl and Backspace, and has no ^W
+      for (const [key, goes] of [["Control+Enter", bytes], ["Enter", "\r"], ["Shift+Enter", "\x1b\r"], ["Control+Backspace", "\b"]] as const) {
         terminal.typed = "";
         await page.keyboard.press(key);
         await page.keyboard.press("x");
