@@ -16,6 +16,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserInput, BrowserWord, Pc } from "../packages/wire/v1.ts";
+import { dotsOf } from "../apps/host/services/browser/page-pictures.ts";
 import { createOvisClient } from "../packages/sdk/index.ts";
 import { appContext } from "./app-context.ts";
 import { type LiveStack, withLiveStack } from "./bench/live-stack.ts";
@@ -102,9 +103,9 @@ const told = (type: string): Heard[] => heard.filter((one) => one.type === type)
 
 interface Room { width: number; height: number; sharpness: number }
 const STEPS = 8;
-const sizeOf = (jpeg: Uint8Array): [number, number] => {
-  for (let at = 2; jpeg[at] === 0xff; at += 2 + (jpeg[at + 2]! << 8 | jpeg[at + 3]!)) if (jpeg[at + 1]! >= 0xc0 && jpeg[at + 1]! <= 0xc2) return [jpeg[at + 7]! << 8 | jpeg[at + 8]!, jpeg[at + 5]! << 8 | jpeg[at + 6]!];
-  return [0, 0];
+const sizeOf = (frame: Uint8Array): [number, number] => {
+  const size = dotsOf(frame);
+  return size ? [size.width, size.height] : [0, 0];
 };
 interface Shown { at: number; bytes: Uint8Array<ArrayBuffer> }
 /** Somebody who shows the page beside a pane. `slow`: so long it takes them to show a picture. */

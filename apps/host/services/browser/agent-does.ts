@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { findElementScript, findRefElementScript, focusedScript, readRefsPageScript, selectElementScript } from "../../../../packages/browser/page-scripts.ts";
 import { isKept } from "../../../../packages/browser/sites.ts";
 import { type ActionResult, type AgentAction, type ControlAction, MAX_READ_ELEMENTS, MAX_READ_TEXT, type PageRead } from "../../../../packages/protocol/browser-control.ts";
-import { FILE_NOT_GIVEN } from "../../../../packages/protocol/browser-panel.ts";
+import { ELEMENT_REFUSALS, FILE_NOT_GIVEN } from "../../../../packages/protocol/browser-panel.ts";
 import { BrowserPanelRefused } from "./browser-panels.ts";
 import { inTime } from "./chrome-cdp.ts";
 import { type ControlledPage, IsFile, type PageWindow } from "./controlled-page.ts";
@@ -100,7 +100,7 @@ export async function does(action: AgentAction, its: Doing): Promise<ActionResul
       if (action.accessibility) {
         if (!page.accessibility) throw new ActionFailed("The accessibility tree is unavailable.");
         const tree = await asks(() => page.accessibility!());
-        if (its.turn().front() !== page || page.document() !== document) throw new ActionFailed("The page changed. Read it again.");
+        if (its.turn().front() !== page || page.document() !== document) throw new ActionFailed(ELEMENT_REFUSALS.stale, "missing");
         trees.set(page, { snapshot: snapshotId, document, nodes: tree.nodesByRef });
         knows({});
         did("read");
@@ -223,7 +223,7 @@ async function pointAt(asks: Asks, target: Target, send: (...calls: InputCall[])
       if (!page.onNode || !node || (snapshot && tree.snapshot !== snapshot) || tree.document !== page.document()) return { error: "stale" };
       return page.onNode(node, target.kind === "select" ? target.value : null, () => {
         signal.throwIfAborted();
-        if (tree.document !== page.document() || trees.get(page) !== tree) throw new ActionFailed("The page changed. Read it again.");
+        if (tree.document !== page.document() || trees.get(page) !== tree) throw new ActionFailed(ELEMENT_REFUSALS.stale, "missing");
       });
     }
     const script = target.kind === "select" ? selectElementScript(selector, ref, snapshot, page.document(), target.value)
@@ -233,9 +233,9 @@ async function pointAt(asks: Asks, target: Target, send: (...calls: InputCall[])
   if (found.facts) knows(found.facts);
   const name = selector ?? ref;
   if ("error" in found) {
-    if (found.error === "not_select") throw new ActionFailed("Choose an enabled select element.");
-    if (found.error === "no_option") throw new ActionFailed("No enabled option has that value.", "missing");
-    const message = found.error === "stale" ? "The ref " + name + " is stale. Read the page again."
+    if (found.error === "not_select") throw new ActionFailed(ELEMENT_REFUSALS.not_select);
+    if (found.error === "no_option") throw new ActionFailed(ELEMENT_REFUSALS.no_option, "missing");
+    const message = found.error === "stale" || (ref && found.error === "not_found") ? ELEMENT_REFUSALS.stale
       : found.error === "covered" ? "Another element covers " + name + "."
         : found.error === "hidden" ? name + " is not shown." : "No element matches " + name + ".";
     throw new ActionFailed(message, found.error === "covered" ? "covered" : found.error === "hidden" ? "hidden" : "missing");

@@ -53,15 +53,19 @@ export function sandboxHint(restricted = systemFile("/proc/sys/kernel/apparmor_r
 }
 
 /** Inspect a local browser without launching it. Installed Chrome commonly uses a shell wrapper. */
-export function chromeDiagnostics(program: string): string[] {
+export function chromeDiagnostics(program: string, managed = false): string[] {
   if (process.platform !== "linux") return [];
+  const notes: string[] = [];
+  if (managed && systemFile("/proc/sys/kernel/apparmor_restrict_unprivileged_userns") === "1") {
+    notes.push("AppArmor restricts user namespaces. If Chrome reports a sandbox error, ask your administrator for a userns profile for this executable or use a system Chrome with its own profile.");
+  }
   try {
     const path = realpathSync(program), chrome = join(dirname(path), "chrome");
     const binary = existsSync(chrome) ? chrome : path;
     const result = Bun.spawnSync(["/usr/bin/ldd", binary], { env: { ...process.env, LC_ALL: "C" }, timeout: 5_000, stdin: "ignore" });
     const missing = missingLibraries(result.stdout.toString() + "\n" + result.stderr.toString());
-    if (missing.length) return [libraryHint(missing)];
-    if (result.exitCode !== 0) return ["ldd could not inspect this browser. Check whether its path is a launcher script."];
-  } catch { return ["Could not run ldd to check Chrome libraries."]; }
-  return [];
+    if (missing.length) notes.push(libraryHint(missing));
+    else if (result.exitCode !== 0) notes.push("ldd could not inspect this browser. Check whether its path is a launcher script.");
+  } catch { notes.push("Could not run ldd to check Chrome libraries."); }
+  return notes;
 }

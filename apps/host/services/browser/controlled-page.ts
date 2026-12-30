@@ -697,14 +697,18 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, isLooked }: Co
   setView();
   begins.push(call("Page.startScreencast", far ? FRAME : CLEAR));
   let low = false, changing = false, nextChange = -Infinity;
-  // Chrome can change the encoder on an active cast. Stopping it can lose all
-  // frames during navigation. Reconsider at the next frame, at most once per 2 s.
+  // Chrome acknowledges a second start without changing its JPEG encoder.
+  // Send stop and start together, never during a load or while a dialog is up.
+  // The next frame reconsiders feedback that arrived during the cooldown.
   const setCongested = (wanted: boolean): void => {
-    if (far || !front || wanted === low || changing || gone.signal.aborted || performance.now() < nextChange) return;
+    if (far || !front || loading || dialogs.first() || wanted === low || changing || gone.signal.aborted || performance.now() < nextChange) return;
     changing = true;
     nextChange = performance.now() + 2_000;
-    void call("Page.startScreencast", wanted ? BUSY : CLEAR).then(() => { low = wanted; }, () => {
-      // If the page is navigating, try again on a later frame.
+    const start = (reduced: boolean) => call("Page.startScreencast", reduced ? BUSY : CLEAR);
+    ask("Page.stopScreencast");
+    void start(wanted).then(() => { low = wanted; }, () => {
+      if (!gone.signal.aborted) return start(low).catch(() => undefined);
+      return undefined;
     }).finally(() => { changing = false; });
   };
   // it may be closed before it runs

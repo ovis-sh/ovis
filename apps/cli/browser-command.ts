@@ -22,7 +22,7 @@ export async function runBrowserCommand(args: readonly string[], given: string, 
     const diagnostics: string[] = [];
     if (env["OVIS_CHROME_PATH"] && !system) diagnostics.push("OVIS_CHROME_PATH points to a missing file.");
     for (const path of new Set([selected, managed?.executable])) {
-      if (path) for (const note of chromeDiagnostics(path)) diagnostics.push(path + ": " + note);
+      if (path) for (const note of chromeDiagnostics(path, path === managed?.executable)) diagnostics.push(path + ": " + note);
     }
     const lines = [
       "Browser: " + (selected ?? (automatic ? "download on first use" : "none")),

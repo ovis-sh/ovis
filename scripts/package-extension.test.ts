@@ -9,7 +9,7 @@ it("stages only the confirmed extension version for review, with no immediate re
   const post = async (url: string, init: RequestInit) => {
     calls.push(url);
     if (url.endsWith(":upload")) return Response.json({ uploadState: "SUCCEEDED", crxVersion, itemId });
-    expect(JSON.parse(String(init.body))).toEqual({ publishType: "STAGED_PUBLISH", blockOnWarnings: true });
+    expect(JSON.parse(init.body as string)).toEqual({ publishType: "STAGED_PUBLISH", blockOnWarnings: true });
     return Response.json({});
   };
   await expect(stageExtension(archive, {}, post)).rejects.toThrow("CWS_PUBLISHER_ID");

@@ -1985,7 +1985,7 @@ it.skipIf(process.platform === "win32")("does not blame a lock that lies on the 
   expect(lock()).toBe("another-pc-4242");
 }));
 
-it.skipIf(process.platform === "win32")("adjusts only moving JPEGs and limits encoder changes without stopping the cast", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
+it.skipIf(process.platform === "win32")("adjusts only moving JPEGs and restarts the encoder once per quality change", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
   const page = await browser.openPage(EVENTS);
   try {
     let now = 0;
@@ -2001,6 +2001,6 @@ it.skipIf(process.platform === "win32")("adjusts only moving JPEGs and limits en
     page.setCongested!(false);
     await page.look();
     expect(quality()).toEqual([65, 40, 65]);
-    expect(asked("Page.stopScreencast")).toHaveLength(0);
+    expect(asked("Page.stopScreencast")).toHaveLength(2);
   } finally { page.close(); await gone(); }
 }));
