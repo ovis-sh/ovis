@@ -167,7 +167,8 @@ export const records: Records = {
     for (let most = PAGE; ; most *= 2) {
       const all = rows(0, from.before === undefined ? Infinity : Number(from.before), most), isWhole = all.length < most, lines = all.slice(isWhole ? 0 : closed(all, tell));
       const page = stretch(lines, tell, isWhole ? null : String(lines[0]?.at), log.rows, rowsBefore(lines, tell, rows, from));
-      if (isWhole || page.entries.length >= PAGE) return named(page);
+      // it says what it runs only where that has changed, which may be pages before the newest one
+      if (isWhole || page.entries.length >= PAGE) return named(from.before === undefined && log.work.runs ? { ...page, runs: log.work.runs } : page);
     }
   },
   work: async (record) => (await whole(record)).work,
