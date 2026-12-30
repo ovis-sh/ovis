@@ -337,6 +337,9 @@ describe("the options of a list", () => {
     const [part] = page.reads(), [all] = page.reads("#list");
     expect([part!.options!.length, part!.options!.at(-1), part!.more_options]).toEqual([51, { index: 70, label: "Option 70", value: "70", selected: true }, 29]);
     expect([all!.options!.length, all!.more_options]).toEqual([80, undefined]);
+    // one that nobody sees is not counted either
+    const [seen] = pageOf(`<select id="list">${`<option>One</option>`.repeat(50)}<option hidden>Gone</option></select>`).reads();
+    expect([seen!.options!.length, seen!.more_options]).toEqual([50, undefined]);
     // however many and however long they are, a read keeps to its size
     const [huge] = pageOf(`<select id="list">${`<option value="${"v".repeat(900)}">${"l".repeat(900)}</option>`.repeat(500)}</select>`).reads("#list");
     expect(JSON.stringify(huge).length).toBeLessThan(25_000);
@@ -486,7 +489,14 @@ describe("the options of a list", () => {
       // by its value it is known wherever it stands
       expect([page.picks({ value: "kr" }, REF).error, page.list.value]).toEqual([undefined, "kr"]);
     }
-    // without a ref it is the one that stood there before the page heard of anything
+    // by a selector too, once that list was read
+    const read = pageOf(COUNTRIES);
+    read.reads();
+    first(read);
+    expect([read.picks({ index: 1 }).error, read.list.value]).toEqual(["changed", ""]);
+    read.reads();
+    expect([read.picks({ index: 2 }).error, read.list.value]).toEqual([undefined, "kr"]);
+    // where it was not read it is the one that stood there before the page heard of anything
     const found = pageOf(COUNTRIES);
     expect([found.picks({ index: 1 }, ["#list"], () => { first(found); }).error, found.list.value]).toEqual(["changed", ""]);
     // also one that the read has only counted, and one that has come since

@@ -241,10 +241,10 @@ export const readRefsPageScript = script("read-refs", z.tuple([z.nullable(words)
     // of those too that are only counted: one that comes in the place of such a one later is another one
     told.set(list, new Map([...list.options].map((one, index) => [index, saysOf(one)])));
     for (const [index, option] of [...list.options].entries()) {
+      if (!isShown(option)) continue;
       // the one that is chosen is told wherever it stands and whatever room is left, and of several the first
       const first = option.selected && !chosen;
       if (!first && (full || (options.length >= most && !option.selected))) { more += 1; continue; }
-      if (!isShown(option)) continue;
       const { value, parentElement: group } = option, one = { index, label: cut(wordsOf(option.label)) };
       if (value.length <= ${MAX_OPTION}) one.value = value;
       if (group.localName === "optgroup") one.group = cut(wordsOf(group.label));
@@ -398,6 +398,8 @@ export const findListScript = script("find-list", z.tuple([z.union([z.tuple([wor
   let list, told;
   if (its === undefined) {
     try { list = document.querySelector(name); } catch { list = null; }
+    // its index is of the latest read too, where that had this list
+    told = globalThis.__ovisBrowserRefs?.told.get(list);
   } else {
     const state = globalThis.__ovisBrowserRefs;
     if (!state || state.document !== its || (snapshot !== "" && state.snapshot !== snapshot)) return { error: "stale" };
@@ -422,7 +424,7 @@ const choice = z.union([z.strictObject({ value: z.string().check(z.maxLength(MAX
  * Chooses an option of the list that was found last. No menu opens for it: on a Mac that is one of the system, which hears no key of the
  * DevTools Protocol. All of it is one turn of the page, so what was looked at is what is chosen from. It runs in Ovis's own world, where
  * the page has put nothing in the place of what sets an option, and the page hears of it as of a person's choice. Whether it keeps that
- * `keptScript` says. An index names the option that stood there as the list was read, with a ref, or else as it was found: none that has come in its place.
+ * `keptScript` says. An index names the option that stood there as the list was read last, or else as it was found: none that has come in its place.
  */
 export const selectScript = script("select", z.tuple([choice]), (option) => `(() => {
   ${OPTIONS}

@@ -250,7 +250,6 @@ async function goes(browser: string, page: ControlledPage, own: boolean): Promis
     await select("leads", { label: "two" });
     await until("the next page", () => page.url().endsWith("/next"));
   });
-  page.close();
 }
 
 process.env["OVIS_CHROME_PATH"] ||= chromePath();
@@ -269,11 +268,14 @@ try {
     assert.equal(await gate.begins(), true);
     const page = await openPage({ onFrame: () => undefined, onExit: () => undefined });
     page.looked(true);
-    await goes("their own", page, true);
+    try { await goes("their own", page, true); } finally { page.close(); }
     await gate.closes();
     socket.close();
   }
-  if (only !== "own") await goes("Ovis's", await new AgentBrowser(join(dir, "agent")).openPage({ onFrame: () => undefined, onExit: () => undefined }), false);
+  if (only !== "own") {
+    const page = await new AgentBrowser(join(dir, "agent")).openPage({ onFrame: () => undefined, onExit: () => undefined });
+    try { await goes("Ovis's", page, false); } finally { page.close(); }
+  }
 } finally {
   if (chrome) {
     chrome.kill();
