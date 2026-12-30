@@ -14,7 +14,7 @@ const HEADERS = { "content-type": "application/json", "x-herdr-machine": "1", "x
 
 /** What ends it, or what is known of it: the words for `why`, the command for a terminal, and what ssh said itself. */
 export function SshTrouble({ why, said, command, children }: Trouble & { /** What a press does about it, before what is done by hand. */ children?: ReactNode }) {
-  const link = said && APPROVES.exec(said)?.[0];
+  const link = why === "approval" && said && APPROVES.exec(said)?.[0];
   return <div className="flex flex-col items-start gap-2">
     <p role="alert" className="text-xs text-blocked">{ssh.why[why] ?? ssh.failed}</p>
     {link && <a className={BTN} href={link} target="_blank" rel="noreferrer"><ExternalLink size={14} aria-hidden="true" />{ssh.approve}</a>}

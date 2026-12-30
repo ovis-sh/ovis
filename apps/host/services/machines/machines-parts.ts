@@ -24,6 +24,8 @@ export interface Runtime {
   link?: SshLink | undefined;
   /** the herdr session that the Ovis of this SSH PC serves there: another Ovis of that account does not know this PC's device token */
   slot?: string | undefined;
+  /** the boot id of the Ovis an SSH PC was reached at last, by which the same PC under another name is known at once */
+  boot?: string | undefined;
   /** a person turned this SSH PC on just now: an Ovis that does not run there is started, which no try of the server's own does */
   asked?: boolean;
   hc?: { id: string; name: string; bridge?: MachineBridge | undefined };

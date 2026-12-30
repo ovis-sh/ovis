@@ -66,6 +66,8 @@ export class MachineManager {
   private readonly written = new Map<AddedKind, string>();
   /** The PCs that are being added over SSH, by where ssh goes. One that is done stays until who asked has heard of it. */
   private readonly addingSsh = new Map<string, SshAdding>();
+  /** The boot ids of those that are being paired with: two names may lead to one PC at the same time. */
+  private readonly pairingSsh = new Set<string>();
   private setAside: string[] = [];
   private local: Machine = { id: LOCAL_MACHINE, name: hostname(), kind: "local", enabled: true, state: "connecting", error: null, snapshot: null };
   private localFinishes = new FinishEpochLedger();
@@ -316,7 +318,7 @@ export class MachineManager {
   }
   private saveSoon(): void {
     if (this.saveTimer || this.stopped) return;
-    this.saveTimer = setTimeout(() => { this.saveTimer = undefined; if (!this.stopped) { try { this.persist(); } catch (e) { console.error("PC state could not be saved:", e instanceof Error ? e.message : "write failed"); } } }, 1000);
+    this.saveTimer = setTimeout(() => { this.saveTimer = undefined; if (this.stopped) return; for (const kind of ADDED_KINDS) try { this.persist([kind]); } catch (e) { console.error("PC state could not be saved:", e instanceof Error ? e.message : "write failed"); } }, 1000);
     this.saveTimer.unref();
   }
   /**
@@ -325,8 +327,8 @@ export class MachineManager {
    * PC saves soon, mostly with the same snapshot, so only a document that differs from the one on
    * disk pays for the write and its fsync.
    */
-  private persist(): void {
-    for (const kind of ADDED_KINDS) {
+  private persist(kinds: readonly AddedKind[] = ADDED_KINDS): void {
+    for (const kind of kinds) {
       const path = this.registrations(kind);
       const pcs: StoredMachine[] = [...this.machines.values()].filter(({ machine }) => machine.kind === kind)
         .map(({ machine: { id, name, enabled, snapshot, address, ssh }, slot }) => ({ id, name, ...(kind === "address" ? { kind, address: address! } : { kind, destination: ssh!.destination, ...(slot === undefined ? {} : { slot }) }), enabled, snapshot }));
@@ -625,6 +627,7 @@ export class MachineManager {
         this.holdLink(runtime, new SshLink(sshDestination(runtime.machine.ssh.destination)), generation);
         const door = await openSshPc(runtime.link!, ask, runtime.slot);
         ({ origin, socket } = door);
+        runtime.boot = door.boot;
         // another Ovis of that account, while the one that knows this PC is away
         if (door.slot !== runtime.slot) {
           if (!await knowsToken(origin, token, socket)) throw new SshPcError("not_running");
@@ -829,13 +832,14 @@ export class MachineManager {
   private async added(place: Pick<Machine, "name" | "address" | "ssh"> & { kind: AddedKind }, deviceToken: string, origin: string, over?: { link: SshLink; door: SshPcDoor }): Promise<Machine> {
     const id = randomUUID();
     const runtime = this.runtime({ id, ...place, enabled: true, state: "connecting", error: null, snapshot: null });
-    runtime.slot = over?.door.slot;
+    runtime.slot = over?.door.slot; runtime.boot = over?.door.boot;
     const tokenPath = this.tokenPath(runtime.machine);
     const generation = runtime.generation;
     // the PC is added only once its registration is on disk: a save that fails leaves no PC, connection or token behind
     try {
       this.machines.set(id, runtime);
-      saveAddressPcToken(tokenPath, deviceToken); this.persist();
+      // its own file alone: one that failed for the other kind would leave this PC saved, and its token taken back
+      saveAddressPcToken(tokenPath, deviceToken); this.persist([place.kind]);
     } catch (error) {
       this.machines.delete(id);
       runtime.machine.enabled = false; this.disconnect(runtime);
@@ -881,14 +885,15 @@ export class MachineManager {
     } finally { clearTimeout(timer); }
   }
   private async pairOverSsh(to: SshDestination, link: SshLink, installs: boolean, heard: (text: string) => void): Promise<Machine> {
-    const isAdded = (is: (machine: Machine) => boolean): boolean => [...this.machines.values()].some(({ machine }) => is(machine));
+    const isAdded = (is: (runtime: Runtime) => boolean): boolean => [...this.machines.values()].some(is);
     try {
-      if (isAdded(({ ssh }) => ssh?.destination === to.text)) throw new SshPcError("added");
+      if (isAdded(({ machine: { ssh } }) => ssh?.destination === to.text)) throw new SshPcError("added");
       const door = await openSshPc(link, installs ? "install" : "start", undefined, heard);
       if (door.boot === this.bootId) throw new SshPcError("self");
       // by another name, or by its address
-      if (isAdded(({ source_boot_id }) => source_boot_id === door.boot)) throw new SshPcError("added");
-      const token = await pairSshPc(link, door, pcLabel());
+      if (this.pairingSsh.has(door.boot) || isAdded(({ boot, machine: { source_boot_id } }) => [boot, source_boot_id].includes(door.boot))) throw new SshPcError("added");
+      this.pairingSsh.add(door.boot);
+      const token = await pairSshPc(link, door, pcLabel()).finally(() => this.pairingSsh.delete(door.boot));
       if (this.stopped) throw new Error("Server stopping");
       return await this.added({ kind: "ssh", name: to.host, ssh: { destination: to.text } }, token, door.origin, { link, door });
     } catch (error) { link.close(); throw error; }

@@ -67,15 +67,12 @@ export function lastSaid(text: string): string {
   return lines.slice(-SAID_LINES).join("\n").slice(-SAID_CHARS);
 }
 
-/** What ssh's own last words mean. */
+/** What ssh's last words mean. The other PC may have written some of them (its banner), so no command for a person's terminal is ever taken from them. */
 export function sshRefusal(text: string, to: SshDestination): SshPcError {
   const last = lastSaid(text), said = last ? { said: last } : {};
-  if (/REMOTE HOST IDENTIFICATION HAS CHANGED/.test(text)) {
-    const remove = /^\s*(ssh-keygen .*-R .+?)\s*$/m.exec(text)?.[1];
-    return new SshPcError("host_key_changed", { ...said, ...(remove ? { command: remove } : {}) });
-  }
+  if (/REMOTE HOST IDENTIFICATION HAS CHANGED/.test(text)) return new SshPcError("host_key_changed", said);
   if (/Host key verification failed|host key is known for/.test(text)) return new SshPcError("host_key", { ...said, command: typed("ssh", to) });
-  if (TAILSCALE_WAITS.test(text)) return new SshPcError("approval", said);
+  if (TAILSCALE_WAITS.test(text)) return new SshPcError("approval", { ...said, command: typed("ssh", to) });
   if (/Permission denied \(|Too many authentication failures|No more authentication methods/i.test(text)) return new SshPcError("auth", { ...said, command: typed("ssh-copy-id", to) });
   return new SshPcError("unreachable", said);
 }
@@ -126,7 +123,7 @@ export class SshLink {
     // ssh makes its control socket once it is signed in
     while (!existsSync(this.#control)) {
       const isLate = performance.now() - began > (TAILSCALE_WAITS.test(this.#heard) ? APPROVAL_MS : OPENS_MS);
-      if (this.#closed || ended || isLate) { this.close(); throw sshRefusal(this.#heard, this.#to); }
+      if (this.#closed || ended || isLate) { this.close(); throw await this.#refusal(); }
       await Promise.race([over, Bun.sleep(50)]);
     }
     isOpen = true;
@@ -171,6 +168,21 @@ export class SshLink {
   get #control(): string { return join(this.#dir, "master"); }
   /** Through the master alone: without it, ssh would sign in anew with another config than the person's. */
   get #through(): string[] { return ["-F", "none", "-S", this.#control, "-o", "ProxyCommand=false"]; }
+
+  async #refusal(): Promise<SshPcError> {
+    const error = sshRefusal(this.#heard, this.#to);
+    return error.failure === "host_key_changed" ? new SshPcError(error.failure, { ...error.more, ...await this.#forgets() }) : error;
+  }
+  /** What takes the key that this PC knows out of its list, by what ssh's own config says of that PC: the name it has there, and the file. */
+  async #forgets(): Promise<{ command?: string }> {
+    const { login, port } = this.#to;
+    const asked = Bun.spawn([this.#ssh, "-G", ...(port === undefined ? [] : ["-p", String(port)]), "--", login], { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 5_000 });
+    const config = await new Response(asked.stdout).text(), of = (name: string): string | undefined => new RegExp(`^${name} (.+)$`, "m").exec(config)?.[1];
+    const host = of("hostname"), at = of("port"), name = of("hostkeyalias") ?? (at === undefined || at === "22" ? host : `[${host}]:${at}`), file = of("userknownhostsfile")?.split(" ")[0];
+    if (!host || !name) return {};
+    const quoted = (word: string): string => /^[\w./:-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+    return { command: `ssh-keygen${!file || file.endsWith("/.ssh/known_hosts") ? "" : ` -f ${quoted(file)}`} -R ${quoted(name)}` };
+  }
 
   async #hear(stream: ReadableStream<Uint8Array>): Promise<void> {
     const decoder = new TextDecoder();

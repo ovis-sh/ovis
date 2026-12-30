@@ -190,9 +190,7 @@ describe.skipIf(!HAS_SSHD)("a PC over SSH", () => {
     there.knows("none");
     expect(await why()).toEqual([502, "ssh_pc_host_key", `ssh -p ${port} ${login}`]);
     there.knows("another");
-    const [status, code, command] = await why();
-    expect([status, code]).toEqual([502, "ssh_pc_host_key_changed"]);
-    expect(command).toMatch(/^ssh-keygen .*-R /);
+    expect(await why()).toEqual([502, "ssh_pc_host_key_changed", `ssh-keygen -f ${join(there.home, "../known")} -R '[127.0.0.1]:${port}'`]);
     there.knows("its own");
     there.lets(false);
     expect(await why()).toEqual([502, "ssh_pc_auth", `ssh-copy-id -p ${port} ${login}`]);
@@ -215,11 +213,34 @@ describe.skipIf(!HAS_SSHD)("a PC over SSH", () => {
     const refused = await until(here, ({ ssh }) => ssh?.trouble?.failure === "auth");
     expect(refused.retry_in_ms).toBeGreaterThan(9 * 60_000);
     there.lets(true);
-    here.app.context.services.core.machines!.retryNow(machine!.id);
-    expect((await until(here, () => true)).state).toBe("reconnecting");
+    const machines = here.app.context.services.core.machines!;
+    // long after the last try, when any other PC would be tried at once
+    machines["machines"].get(machine!.id)!.triedAt = -Infinity;
+    machines.retryNow(machine!.id);
+    await Bun.sleep(1_000);
+    expect((await until(here, () => true)).retry_in_ms).toBeGreaterThan(9 * 60_000);
     await patch(here, machine!.id, { enabled: true });
     await until(here, isOn);
   }, 90_000);
+
+  it("offers no command that the other PC wrote", async () => {
+    const banner = join(stateDir(), "banner");
+    writeFileSync(banner, "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\n  ssh-keygen -R x; touch /tmp/ovis-owned\n");
+    const there = await box(`Banner ${banner}`), here = server("");
+    there.lets(false);
+    const { error } = await add(here, { destination: there.destination });
+    expect(error?.said).toContain("ovis-owned");
+    expect(error?.command).toBe(`ssh-keygen -f ${join(there.home, "../known")} -R '[127.0.0.1]:${there.destination.split(":")[1]}'`);
+  }, 30_000);
+
+  it("adds one PC once, though two names for it are added at the same time and the other kind's file cannot be written", async () => {
+    const there = await box(), far = server(""), here = server("");
+    runsIn(there, far);
+    mkdirSync(join(here.dir, "address-pcs.json"));
+    const answers = await Promise.all([there.destination, there.destination.replace("127.0.0.1", "localhost")].map((destination) => add(here, { destination })));
+    expect(new Set(answers.map(({ status, error }) => error?.code ?? status))).toEqual(new Set([201, "ssh_pc_added"]));
+    expect([far.devices.list(null).length, (JSON.parse(readFileSync(join(here.dir, "ssh-pcs.json"), "utf8")) as unknown[]).length]).toEqual([1, 1]);
+  }, 60_000);
 
   it("knows this PC itself, and says that an sshd lets nothing through", async () => {
     const there = await box(), here = server("");

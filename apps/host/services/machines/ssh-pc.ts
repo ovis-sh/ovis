@@ -18,12 +18,13 @@ const PATHS = `PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/loca
 const BEGINS = "ovis-looks", FOUND = "ovis-found";
 /**
  * The registrations as the phone apps read them (registry-checks.ts), a `LIVE` line for each whose process still runs, and
- * what would start an installed Ovis there. What the login shell's own files print stands before the first line, and the
+ * what would start an installed Ovis there. The check runs the system's own tools, as the one that registers does
+ * (systemTools, bridge.ts): a Mac's PATH may put a GNU `stat` first, which reads its options otherwise. What the login shell's own files print stands before the first line, and the
  * last one says that the answer is whole.
  */
 const FIND = `${PATHS}
 echo; echo ${BEGINS}; uname -s
-{ ${POSIX_REGISTRATIONS}
+{ PATH=/usr/bin:/bin:/run/current-system/sw/bin; ${POSIX_REGISTRATIONS}
 } | while IFS= read -r l; do printf '%s\\n' "$l"; case "$l" in 'BODY '*) p=$(printf '%s' "\${l##* }" | base64 -d 2>/dev/null | tr -d '\\n' | sed -n 's/.*"pid":\\([0-9][0-9]*\\).*/\\1/p'); test -n "$p" && kill -0 "$p" 2>/dev/null && printf 'LIVE %s\\n' "\${l##* }";; esac; done
 herdr status server --json 2>/dev/null </dev/null | grep -q '"running":true' && echo herdr=1
 plugins=$(herdr plugin list 2>/dev/null </dev/null)
