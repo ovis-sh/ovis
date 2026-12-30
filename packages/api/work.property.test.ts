@@ -1,3 +1,4 @@
+/** Which earlier conversations the new work of a folder offers, and where one of them goes on, with real records and stand-ins for the terminals (fast-check). */
 import { afterAll, beforeAll, expect, it, jest, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,9 +16,9 @@ const SAID = { "11111111-2222-4333-8444-555555555555": "Fix the login", "6666666
 // a program that is on every PC stands for the agent: which one it is, is not asked here
 const PROGRAM = process.platform === "win32" ? "whoami" : "expr", warn = spyOn(console, "warn").mockImplementation(() => {});
 const SET = { CLAUDE_CONFIG_DIR: join(root, "claude"), HOME: root, USERPROFILE: root, SHELL: "/bin/sh" };
-/** A conversation as Claude keeps it. */
-function says(folder: string, id: string, words: string): void {
-  const place = join(process.env["CLAUDE_CONFIG_DIR"]!, "projects", folder.replace(/[^A-Za-z0-9]/g, "-"));
+/** A conversation as Claude keeps it: `under` the name that it makes of its folder, or one that it was told. */
+function says(folder: string, id: string, words: string, under = folder.replace(/[^A-Za-z0-9]/g, "-")): void {
+  const place = join(process.env["CLAUDE_CONFIG_DIR"]!, "projects", under);
   mkdirSync(place, { recursive: true });
   writeFileSync(join(place, `${id}.jsonl`), `${JSON.stringify({ type: "user", uuid: "1", cwd: folder, message: { content: words } })}\n`);
 }
@@ -104,3 +105,19 @@ it("an earlier conversation goes on in one place, however often Resume is presse
     ] });
   } finally { sleep.mockRestore(); jest.useRealTimers(); }
 }, 30_000);
+
+/** A name that Claude takes for the place it keeps its conversations in: a folder's own one begins with a hyphen there. */
+const given = fc.stringMatching(/^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/).filter((name) => !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$|^[a-z]--/i.test(name));
+const folder = fc.constantFrom("my-shop", "my_shop", "My Shop 2", "상점", "a.b/c");
+
+it("offers all that was said to Claude in a folder and nothing of another one, under whatever name it was told to keep that (#5275)", async () => {
+  let stores = 0;
+  try {
+    await fc.assert(fc.asyncProperty(fc.uniqueArray(folder, { minLength: 2, maxLength: 2 }), fc.array(fc.record({ here: fc.boolean(), under: fc.option(given, { nil: undefined }) }), { maxLength: 8 }), async ([here, there], all) => {
+      process.env["CLAUDE_CONFIG_DIR"] = join(root, `store-${++stores}`);
+      for (const [n, one] of all.entries()) says(join(root, one.here ? here! : there!), `talk-${n}`, `Look at part ${n}`, one.under);
+      const { runtime } = new Desk(0), found = (await conversations(runtime, new Chats(runtime), join(root, here!))).conversations.filter(({ agent }) => agent.id === "claude");
+      expect(found.map(({ resume }) => resume).toSorted()).toEqual(all.flatMap((one, n) => one.here ? [`talk-${n}`] : []));
+    }), { numRuns: 60, examples: [[["my-shop", "my_shop"], [{ here: true, under: "my-project" }]]] });
+  } finally { Object.assign(process.env, SET); }
+});
