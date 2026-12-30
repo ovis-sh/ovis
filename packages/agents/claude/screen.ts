@@ -83,7 +83,9 @@ function dialogOn(screen: Screen): Dialog | null {
   if (modes) return modes;
   const plain = body.map((line) => line.replace("❯", " "));
   const marked = body.flatMap((line, at) => /^\s*❯ /.test(line) ? [at] : []);
-  const one = plain.findLastIndex((line) => NUMBERED.exec(line)?.[2] === "1");
+  // what stands under an answer may have numbers of its own, set in further: the words of all answers begin where those at `❯` do
+  const inset = (line = ""): number => /^ *(?:\d+\. +)?/.exec(line)![0].length, isAnswer = (line: string): boolean => NUMBERED.test(line) && inset(line) === inset(plain[marked[0]!]);
+  const one = plain.findLastIndex((line) => isAnswer(line) && /^ +1\. /.test(line));
   const column = (line: string): number => line.search(/\S/);
   // rows without numbers begin in one column, and what they answer may stand right over them in another
   const start = one >= 0 ? one : plain.findLastIndex((line, at) => at < marked[0]! && column(line) !== column(plain[marked[0]!]!)) + 1;
@@ -100,7 +102,7 @@ function dialogOn(screen: Screen): Dialog | null {
   const said = above.map((line) => !plan && /^\s*│/.test(line) ? line.replace(/│ ?/, "") : /^\s*[╌─]{8,}$/.test(line) ? "" : line.replace(/ {2,}[↑↓]$/, "")), head = paragraphs(said);
   if (!rows || marked.length !== 1 || marked[0]! < start || head.length === 0) return null;
 
-  const row = (at: number) => body.slice(start, at + 1).filter((line) => NUMBERED.test(line.replace("❯", " ")) || one < 0).length - 1;
+  const row = (at: number) => plain.slice(start, at + 1).filter((line) => isAnswer(line) || one < 0).length - 1;
   const cursorAt = marked[0]!;
   const on = { rows, cursor: row(cursorAt), write: null, submit: null, take: "enter" };
   const title = joined(head[0]!);
