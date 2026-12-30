@@ -28,8 +28,7 @@ const webpChunk = (chunk: string, body: readonly number[]): Uint8Array => {
 
 it("reads WebP dimensions and keeps frame bytes binary until its data URL is read", () => {
   expect(dotsOf(webpChunk("VP8X", [0, 0, 0, 0, 2, 0, 0, 3, 0, 0]))).toEqual({ width: 3, height: 4 });
-  const width = 5 - 1, height = 6 - 1;
-  expect(dotsOf(webpChunk("VP8L", [0x2f, width, width >> 8, (width >> 16) | ((height & 3) << 6), height >> 2, height >> 10]))).toEqual({ width: 5, height: 6 });
+  expect(dotsOf(webpChunk("VP8L", [0x2f, 4, 0x40, 1, 0]))).toEqual({ width: 5, height: 6 });
   expect(dotsOf(webpChunk("VP8 ", [0, 0, 0, 0x9d, 0x01, 0x2a, 7, 0, 8, 0]))).toEqual({ width: 7, height: 8 });
   const frame = frameOf(Uint8Array.from([1, 2, 3]), "image/webp", 10, 20);
   expect([frame.width, frame.height, mimeOf(frame), [...bytesOf(frame)], frame.data]).toEqual([10, 20, "image/webp", [1, 2, 3], "data:image/webp;base64,AQID"]);

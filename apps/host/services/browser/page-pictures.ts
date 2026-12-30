@@ -68,9 +68,9 @@ function webpDots(data: Uint8Array): { readonly width: number; readonly height: 
     if (data[at] === 0x56 && data[at + 1] === 0x50 && data[at + 2] === 0x38 && data[at + 3] === 0x58 && body + 10 <= end) {
       return { width: 1 + little24(data, body + 4), height: 1 + little24(data, body + 7) };
     }
-    if (data[at] === 0x56 && data[at + 1] === 0x50 && data[at + 2] === 0x38 && data[at + 3] === 0x4c && body + 5 <= end && data[body] === 0x2f) {
-      const width = 1 + (data[body + 1]! | data[body + 2]! << 8 | (data[body + 3]! & 0x3f) << 16);
-      const height = 1 + ((data[body + 3]! >> 6) | data[body + 4]! << 2 | (data[body + 5]! & 0x0f) << 10);
+    if (data[at] === 0x56 && data[at + 1] === 0x50 && data[at + 2] === 0x38 && data[at + 3] === 0x4c && body + 4 <= end && data[body] === 0x2f) {
+      const width = 1 + (data[body + 1]! | (data[body + 2]! & 0x3f) << 8);
+      const height = 1 + ((data[body + 2]! >> 6) | data[body + 3]! << 2 | (data[body + 4]! & 0x0f) << 10);
       return { width, height };
     }
     if (data[at] === 0x56 && data[at + 1] === 0x50 && data[at + 2] === 0x38 && data[at + 3] === 0x20 && body + 10 <= end
