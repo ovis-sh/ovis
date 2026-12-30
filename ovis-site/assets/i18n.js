@@ -28,7 +28,8 @@
   const meta = document.querySelector('meta[name="description"]'), head = { title: document.title, desc: meta.content };
   let lang = "en";
 
-  // Chinese and Japanese have no spaces, so a browser may break inside a word: keep each word whole
+  // Chinese and Japanese have no spaces, so a browser may break inside a word: keep each word whole, with the kana
+  // that ends it (来 + たら) and the letter that completes it (工作 + 区)
   const cutter = {}, KATAKANA = /^[\u30a0-\u30ff]+$/;
   const keepWords = (root) => {
     if (!("Segmenter" in Intl) || /flex|grid/.test(getComputedStyle(root).display)) return;
@@ -41,6 +42,7 @@
       let last = null;
       for (const { segment, isWordLike } of words.segment(text.data)) {
         if (last && KATAKANA.test(segment) && KATAKANA.test(last.textContent)) last.textContent += segment; // Safari cuts these in two
+        else if (last && isWordLike && (lang === "ja" ? /^[\u3040-\u309f]+$/.test(segment) && last.textContent.length + segment.length < 8 : segment.length === 1 && last.textContent.length < 4)) last.textContent += segment;
         else if (isWordLike && [...segment].length >= 2) { last = document.createElement("span"); last.className = "wj"; last.textContent = segment; out.append(last); }
         else if (last && /^[、。，．！？；：）」』】,.!?;:)]+$/.test(segment)) last.textContent += segment;
         else { out.append(segment); last = null; }

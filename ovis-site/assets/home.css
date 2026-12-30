@@ -39,10 +39,11 @@ img { height: auto; }
 h1, h2, h3, dt, .clock { font-family: var(--display); font-weight: 800; letter-spacing: -.04em; line-height: 1; text-wrap: balance; }
 :is(h2, h3, dt):is(:lang(ko), :lang(ja), :lang(zh)) { letter-spacing: -.03em; line-height: 1.16; }
 :lang(ko) { word-break: keep-all; overflow-wrap: anywhere; }
+:lang(ja) { word-break: auto-phrase; }
 .wj { white-space: nowrap; }
 a { color: inherit; text-decoration-color: var(--pink); text-decoration-thickness: 2px; text-underline-offset: 4px; }
 button, select { font: inherit; color: inherit; }
-:focus-visible { outline: 3px solid var(--pink); outline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--focus, var(--ink)); outline-offset: 3px; }
 code { font: 500 .88em/1.5 var(--mono); padding: .14em .42em; border-radius: 7px; background: var(--code); overflow-wrap: anywhere; }
 [hidden] { display: none !important; }
 .hush { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -61,7 +62,7 @@ html:not([data-theme="night"]) .night-only, html[data-theme="night"] .day-only {
 .chip svg { flex: none; width: 19px; height: 19px; }
 .chip select { appearance: none; border: 0; background: none; cursor: pointer; outline: none; font-size: 15px; }
 .chip select option { color: #1f2740; background: #fff; }
-.chip:focus-within:has(select:focus-visible) { outline: 3px solid var(--pink); }
+.chip:focus-within:has(select:focus-visible) { outline: 3px solid var(--ink); }
 html:not([data-theme="night"]) .ic-sun, html[data-theme="night"] .ic-moon { display: none; }
 .get { display: inline-flex; align-items: center; height: 44px; margin-left: 4px; padding: 0 20px; border-radius: 22px; background: var(--button); color: var(--on-button); text-decoration: none; white-space: nowrap; }
 .get:hover, .dl-primary:hover { filter: brightness(1.18); }
@@ -132,16 +133,26 @@ html[data-theme="night"] .shot-dark { display: block; }
 .card button b { display: grid; place-items: center; height: 24px; border-radius: 7px; background: var(--app-card); font-size: 13px; font-weight: 600; color: var(--app-dim); }
 .card button small { font-size: 13px; font-weight: 500; color: var(--app-dim); }
 .card button:hover { background: color-mix(in srgb, var(--app-accent) 13%, var(--app-row)); }
-.card button:focus-visible { outline-offset: -4px; }
+.card button:focus-visible { outline-color: var(--app-accent); outline-offset: -4px; }
 .card.told button { pointer-events: none; }
 .card.told button:not(.picked) { opacity: .45; }
 .card .picked { background: color-mix(in srgb, var(--app-accent) 24%, var(--app-row)); }
+
+@media (min-width: 1000px) {
+  html:not(.live) .nudge { position: absolute; right: 7vw; bottom: 9vh; width: min(460px, 34vw); margin: 0; }
+  html:not(.live) .names { max-width: none; gap: 14px 34px; font-size: 24px; }
+  html:not(.live) .names svg { width: 28px; height: 28px; }
+  html:not(.live) :is(#anywhere, #anytime) .pin { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); column-gap: 5vw; align-content: start; }
+  html:not(.live) :is(#anywhere, #anytime) h2 { grid-column: 1 / -1; }
+  html:not(.live) :is(.devices, .card) { grid-column: 2; grid-row: 2 / span 4; margin: 26px 0 0; }
+}
 
 /* ---- the acts over the meadow ---- */
 .live .world { display: block; position: fixed; z-index: 0; inset: 0 0 auto; height: 100vh; height: 100lvh; background: var(--sky); overflow: hidden; }
 .live .world canvas { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; opacity: 0; transition: opacity .5s; }
 .live .world.on canvas { opacity: 1; }
 .live main, .live footer { position: relative; z-index: 1; }
+.live :is(.act, .end) { --focus: var(--tone); }
 .live .act { padding: 0; overflow: clip; background: none; color: var(--tone, var(--ink)); transition: color .35s; }
 .live[data-tone="cream"] { --tone: #fdf3e6; }
 .live[data-tone="ink"] { --tone: #1f2740; }
@@ -216,12 +227,14 @@ html[data-theme="night"] .shot-dark { display: block; }
 .panel.dark { color: var(--cream); }
 .panel .view { position: relative; }
 .panel .window { position: absolute; left: 60px; top: 0; width: 1000px; }
-.panel .phone { position: absolute; left: 0; bottom: -54px; width: 252px; }
+.panel .phone { position: absolute; left: 0; top: max(64px, 100% - 436px); width: 252px; }
+.panel .phone.whole { top: max(64px, 100% - 482px); }
 .panel .phone .screen { aspect-ratio: 390 / 730; }
 
 /* sewn into the wool like the label in a jumper */
 .sewn { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: center; gap: 48px 72px; --ground: #f4ebdf; background: #efe3d4 url("wool-day.webp") center / cover; }
 html[data-theme="night"] .sewn { --ground: #35437f; background: #2b3873 url("wool-night.webp") center / cover; }
+.sewn > h2 { margin-inline: 0; }
 .label { position: relative; justify-self: center; width: min(600px, 100%); padding: 40px 48px 44px; border-radius: 5px; transform: rotate(-1.6deg); color: #1f2740; background: repeating-linear-gradient(90deg, rgba(31, 39, 64, .035) 0 1px, transparent 1px 3px), repeating-linear-gradient(rgba(31, 39, 64, .03) 0 1px, transparent 1px 3px), #fffcf5; box-shadow: 0 1px 0 #d9cbb9, 0 26px 40px -20px rgba(31, 39, 64, .55); }
 .label::before, .label::after { content: ""; position: absolute; left: 14px; right: 14px; height: 0; border-top: 3px dashed #f29ca3; }
 .label::before { top: 13px; } .label::after { bottom: 13px; }
@@ -252,6 +265,7 @@ html[data-theme="night"] .sewn { --ground: #35437f; background: #2b3873 url("woo
 .faq-item[open] .faq-icon { transform: rotate(45deg); }
 .faq-answer { max-width: 40em; padding: 0 48px 28px 0; color: var(--soft); font-size: 18px; line-height: 1.65; }
 .faq-answer :is(strong, a) { color: var(--ink); }
+.faq-answer code { display: block; width: fit-content; max-width: 100%; margin: 10px 0; padding: 10px 16px; border-radius: 14px; color: var(--ink); }
 
 /* ---- the last word, over the meadow again ---- */
 .end { position: relative; padding: clamp(110px, 15vh, 160px) var(--gut) 90px; background: var(--sky); }
@@ -263,7 +277,7 @@ html[data-theme="night"] .sewn { --ground: #35437f; background: #2b3873 url("woo
 .live .end { min-height: 118vh; overflow: clip; background: none; color: var(--tone, var(--ink)); }
 .live .end .rest { display: none; }
 .live[data-tone="cream"] .end { --raised: #1b2444; --ink: #f8efe3; --paper: #111831; --button: #fdf3e6; --on-button: #1b2444; }
-footer { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 24px 40px; padding: 44px var(--gut) 52px; background: var(--navy); color: var(--cream); font-size: 16px; }
+footer { --focus: var(--cream); position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 24px 40px; padding: 44px var(--gut) 52px; background: var(--navy); color: var(--cream); font-size: 16px; }
 html[data-theme="night"] footer { background: #0a0f22; }
 footer img { width: 113px; height: 40px; }
 footer p { flex: 1 1 300px; }
@@ -282,6 +296,7 @@ footer a[aria-current="true"] { text-decoration: underline; text-decoration-colo
   .quotes { columns: 2; }
   .faq { grid-template-columns: minmax(0, 1fr); }
 }
+@media (max-height: 760px) { .panel { position: relative; top: 0; height: 640px; } }
 @media (max-width: 760px) {
   html { font-size: 17px; }
   .top { top: 10px; left: 10px; right: 10px; height: 56px; padding: 0 6px 0 16px; gap: 0; }
@@ -303,7 +318,7 @@ footer a[aria-current="true"] { text-decoration: underline; text-decoration-colo
   .panel h3, .panel p { padding-right: 26px; }
   .panel p { font-size: 18px; }
   .panel .window { display: none; }
-  .panel .phone { left: 0; right: 26px; bottom: auto; top: 0; width: auto; border-radius: 34px 34px 0 0; padding-bottom: 0; }
+  .panel .phone, .panel .phone.whole { left: 0; right: 26px; top: 0; width: auto; border-radius: 34px 34px 0 0; padding-bottom: 0; }
   .panel .phone .screen { aspect-ratio: auto; height: 400px; border-radius: 26px 26px 0 0; }
   .panel .phone .screen img { inset: 0 0 auto; }
   .panel .phone.low .screen img { inset: auto 0 0; }
@@ -323,6 +338,11 @@ footer a[aria-current="true"] { text-decoration: underline; text-decoration-colo
 @media (max-height: 760px) { .narrow .cue { display: none; } }
 @media (max-width: 760px) and (max-height: 640px) {
   .live .clock { display: none; }
+  .act h1, .act h2 { font-size: clamp(40px, 12.6vw, 52px); }
+  .act .lead { margin-top: 12px; font-size: 17px; line-height: 1.35; }
+  .act .small { font-size: 15px; }
+  .say { font-size: 17px; }
+  .hero .dl-row { margin-top: 16px; }
   .live .card { padding: 6px; }
   .live .card h3 { padding: 5px 8px 7px; }
   .live .card code { padding: 8px 12px; }

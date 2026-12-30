@@ -6,7 +6,7 @@ const $ = (query, from = document) => from.querySelector(query), $$ = (query, fr
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), lerp = (a, b, t) => a + (b - a) * t;
 /** 0 before a, 1 after b, and a soft way between. */
 const step = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
-const words = (en) => window.ovisT(en);
+const words = (en) => window.ovisT?.(en) ?? en;
 
 /* ---- controls ---- */
 const themeButton = $(".theme-toggle");
@@ -23,7 +23,7 @@ document.addEventListener("ovis:lang", nameTheme);
 for (const button of $$("[data-copy]")) button.addEventListener("click", async () => {
   let done = true;
   try { await navigator.clipboard.writeText(button.dataset.copy); } catch { done = false; }
-  button.dataset.tip = words(done ? "Copied" : "Copy failed");
+  button.dataset.tip = $(".hush[role=status]").textContent = words(done ? "Copied" : "Copy failed");
   button.classList.add("is-copied");
   setTimeout(() => { button.classList.remove("is-copied"); button.dataset.tip = button.dataset.tipDefault; }, 2000);
 });
@@ -37,6 +37,7 @@ fetch("https://api.github.com/repos/ovis-sh/ovis").then((r) => (r.ok ? r.json() 
 
 /* ---- the card: the question the app shows, answered here ---- */
 const card = $(".card"), sayLine = $(".say");
+const SAYS = ["The herd is at work.", "Codex has a question.", "Answered. Codex goes on.", "Answered. Codex won't push.", "Good morning. It waited for you.", "Good morning. All quiet."];
 let answer = null, answeredAt = -1e9, said = "", wakeMeadow = () => {};
 function says(morning) {
   if (answer === null) return morning ? "Good morning. It waited for you." : "Codex has a question.";
@@ -64,6 +65,20 @@ nudge.addEventListener("click", () => {
   wakeMeadow();
 });
 
+/* ---- where the reader is: kept when the page changes its shape ---- */
+const sections = $$("main > section");
+let reader = null;
+function notePlace() {
+  const at = sections.findLast((el) => el.getBoundingClientRect().top <= innerHeight * .3) ?? sections[0], { top, height } = at.getBoundingClientRect();
+  reader = { at, top, part: clamp(-top / Math.max(1, height - innerHeight)) };
+}
+/** An act is as far along as before; a band stands where it stood. */
+function returnToPlace() {
+  const { at, top, part } = reader, now = at.getBoundingClientRect();
+  scrollBy({ top: at.matches(".act") ? now.top + part * Math.max(0, now.height - innerHeight) : now.top - top, behavior: "instant" });
+}
+addEventListener("scroll", notePlace, { passive: true });
+
 /* ---- the acts ---- */
 const LOW = 540; // pixels: in a lower view the words and the meadow do not fit; the page's head asks for it too
 let broken = false;
@@ -71,6 +86,7 @@ let broken = false;
 async function start() {
   const world = $(".world"), [back, front] = $$("canvas", world), scene = await meadow(back, front);
   if (!scene) throw new Error("no WebGL");
+  if (!root.classList.contains("live")) return; // it took too long: the page's head has given up on it
   const acts = { hero: $(".hero"), harness: $("#harness"), anywhere: $("#anywhere"), anytime: $("#anytime"), end: $(".end") };
   const names = $$(".names li"), herd = names.map((li) => li.dataset.agent), places = $$(".places > div"), clock = $(".clock");
   const count = $(".count"), countNumber = $("b", count), countName = $("span", count);
@@ -102,9 +118,14 @@ async function start() {
     }
     // where the words of each act end: the scenery makes room for them
     const foot = (el) => el.offsetTop + el.offsetHeight;
+    const longest = sayLine.cloneNode(); // what act three says changes: room for the longest of it
+    longest.removeAttribute("role"); longest.style.cssText = "position: absolute; visibility: hidden;"; longest.style.width = `${sayLine.offsetWidth}px`;
+    sayLine.after(longest);
+    const lines = Math.max(...SAYS.map((en) => { longest.textContent = words(en); return longest.offsetHeight; }));
+    longest.remove();
     under = {
       hero: Math.max(...$$(".hero > :is(.dl-row, .dl-note)").map(foot)), names: foot($(".names")),
-      places: foot($(".places")) + 16, say: foot(sayLine) + 14,
+      places: foot($(".places")) + 16, say: sayLine.offsetTop + lines + 14, end: Math.max(...$$(".end > :is(.dl-row, .dl-note)").map(foot)),
     };
     const spoken = document.createRange();
     under.edge = Math.max(...[$("#anytime .lead"), sayLine].map((el) => { spoken.selectNodeContents(el); return spoken.getBoundingClientRect().right; })) + 28; // how far across act three speaks
@@ -121,8 +142,10 @@ async function start() {
     const stand = wide ? { far: .58, mid: .63, near: .70, front: .84 }
       : { far: .56, mid: .61, near: .68, front: .84, sun: below(.50, under.places, .06), cloud: below(.47, under.places, .05), shade: under.places / H };
     const wake = wide ? { far: .56, mid: .61, near: .68, front: .80 }
-      : { far: .62, mid: .66, near: .72, front: .82, sun: .405, cloud: below(.44, under.say, .06), shade: under.say / H };
+      : { far: .62, mid: .66, near: .72, front: .82, sun: below(.405, under.say, .035), cloud: below(.44, under.say, .06), shade: under.say / H };
+    const last = wide ? hero : { ...hero, sun: below(.60, under.end, .05), cloud: below(.60, under.end, .05), shade: under.end / H };
 
+    // `along`: a ridge's picture ends every 20 units; at these places the front one shows no end beside a sheep
     // the story: at a point of the page, the hour of the day look and of the night look, the ridges, how far along
     // the meadow we are, and where the mascot stands
     const stop = (y, day, night, tops, along, x, size) => ({ y, hours: [HOUR[day], HOUR[night]], tops, along, x: x * W, size });
@@ -130,12 +153,12 @@ async function start() {
     const right = wide ? .815 : .5, left = wide ? .16 : .15, off = 1.35, during = (t) => lerp(nightFrom, nightTo, t);
     stops = [
       stop(0, "morning", "night", hero, 0, right, big),
-      stop(herdFrom, "noon", "night", flock, 3.2, off, small), stop(herdTo, "noon", "night", flock, 3.2, off, small),
-      stop(appFrom, "evening", "dusk", stand, 7.4, left, small), stop(appTo, "evening", "dusk", stand, 7.4, left, small),
-      stop(nightFrom, "evening", "dusk", wake, 11.5, right, awake), stop(during(.16), "dusk", "night", wake, 11.5, right, awake),
-      stop(during(.36), "night", "night", wake, 11.5, right, awake), stop(during(.76), "night", "night", wake, 11.5, right, awake),
-      stop(during(.96), "dawn", "dawn", wake, 11.5, right, awake),
-      stop(end - V * .4, "dusk", "night", hero, 15.6, right, big), stop(end + V, "dusk", "night", hero, 15.6, right, big),
+      stop(herdFrom, "noon", "night", flock, 8.2, off, small), stop(herdTo, "noon", "night", flock, 8.2, off, small),
+      stop(appFrom, "evening", "dusk", stand, 10.5, left, small), stop(appTo, "evening", "dusk", stand, 10.5, left, small),
+      stop(nightFrom, "evening", "dusk", wake, 13.5, right, awake), stop(during(.16), "dusk", "night", wake, 13.5, right, awake),
+      stop(during(.36), "night", "night", wake, 13.5, right, awake), stop(during(.76), "night", "night", wake, 13.5, right, awake),
+      stop(during(.96), "dawn", "dawn", wake, 13.5, right, awake),
+      stop(end - V * .4, "dusk", "night", last, 16, right, big), stop(end + V, "dusk", "night", last, 16, right, big),
     ];
 
     // the herd's places on the front ridge: the first to come goes furthest
@@ -159,32 +182,44 @@ async function start() {
     let i = 0;
     while (i < stops.length - 2 && y >= stops[i + 1].y) i++;
     const a = stops[i], b = stops[i + 1], t = clamp((y - a.y) / (b.y - a.y)), soft = step(0, 1, t), run = Math.abs(b.x - a.x);
+    const across = step(0, .62, t); // the mascot is over there before the next words come up to it
     const [day, night] = [0, 1].map((look) => between(a.hours[look], b.hours[look], t));
     const leaps = Math.max(1, Math.round(run / (W * .22))); // the mascot hops where it goes
     return {
       hour: dark <= 0 ? day : dark >= 1 ? night : between(day, night, dark),
       tops: Object.fromEntries(Object.keys(a.tops).map((name) => [name, lerp(a.tops[name], b.tops[name], soft) * H])),
-      along: lerp(a.along, b.along, soft), x: lerp(a.x, b.x, soft), size: lerp(a.size, b.size, soft),
-      leap: run > 4 ? Math.abs(Math.sin(Math.PI * leaps * soft)) : 0,
+      along: lerp(a.along, b.along, soft), x: lerp(a.x, b.x, across), size: lerp(a.size, b.size, soft),
+      leap: run > 4 ? Math.abs(Math.sin(Math.PI * leaps * across)) : 0,
     };
   }
 
   /* ---- what moves ---- */
-  let ratio = Math.min(devicePixelRatio, 2), slow = 0; // sharp where the machine can
+  const finest = Math.min(devicePixelRatio, 2), pace = { frames: 0, sum: 0, before: 0, held: false };
+  let ratio = finest; // pixels of wool a pixel of the page
   let y = scrollY, dark = root.dataset.theme === "night" ? 1 : 0; // both follow the page softly
   let last = 0, frame = 0, following = false, stirredAt = performance.now();
   let pointer = null, pointedAt = -1e9, ovisEyes = 0;
   const eyes = [], away = herd.map(() => ({ x: 0, y: 0, vx: 0, vy: 0 })), gaze = [0, 0], rise = { phone: 0, card: 0, cardSpeed: 0 };
 
-  /** `ms` since the frame before: a machine that cannot keep up gets coarser wool, and in the end the plain page. */
+  /**
+   * `ms` since the frame before. A machine that cannot keep up gets coarser wool, and in the end the plain page.
+   * One that draws at half the rate on purpose, as a phone that saves its battery, is no faster for it: it keeps the fine wool.
+   */
   function keepUp(ms) {
-    slow = clamp(slow + (ms > 26 ? 1 : -.5), 0, 40);
-    if (slow < 24) return;
-    slow = 0;
-    if (ratio > .8) { ratio = Math.max(.75, ratio * .72); scene.size(W, H, ratio); } else if (ms > 70) throw new Error("too slow");
+    pace.sum += ms;
+    if (++pace.frames < 20) return;
+    const mean = pace.sum / pace.frames;
+    pace.sum = pace.frames = 0;
+    if (mean < 26 || (pace.held && mean < 45)) return;
+    if (pace.before && mean > pace.before * .85 && mean < 45) { ratio = finest; pace.held = true; }
+    else if (ratio > .8) { pace.before = mean; ratio = Math.max(.75, ratio * .6); }
+    else if (mean > 70) throw new Error("too slow");
+    else return;
+    scene.size(W, H, ratio);
   }
 
   function draw(now) {
+    if (!live()) { frame = 0; return; }
     try { paint(now); } catch (error) { console.warn("ovis.sh: the meadow stops here", error); broken = true; plain(); }
   }
 
@@ -208,12 +243,12 @@ async function start() {
     // on a narrow page the words of the next act come up from below, and the shade with them
     const coming = Math.max(0, ...["anywhere", "anytime", "end"].map((act) => top[act][0] - scrollY).filter((far) => far < V));
     // towards evening the side of the words darkens first, and they turn from ink to cream where the two read alike
-    const behind = [0, 1, 2].map((i) => (hour.middle[i] + hour.low[i]) / 2 * lerp(1, [.50, .46, .66][i], hour.tone));
+    const falls = step(0, .7, hour.tone), behind = [0, 1, 2].map((i) => (hour.middle[i] + hour.low[i]) / 2 * lerp(1, [.50, .46, .66][i], falls));
     root.dataset.tone = .2126 * behind[0] ** 2.2 + .7152 * behind[1] ** 2.2 + .0722 * behind[2] ** 2.2 < .19 ? "cream" : "ink";
     scene.set(hour, {
       far: { scale: unit * .8, cam: along * .2 + 3, top: tops.far }, mid: { scale: unit * .92, cam: along * .4 + 8, top: tops.mid },
-      near: { scale: unit, cam: along * .7 + 1.2, top: tops.near }, front: { scale: unit * 1.12, cam: along + 12.2, top: tops.front },
-    }, wide ? [W * .30, W * .66, 1, hour.tone] : [tops.shade + coming, tops.shade + coming + H * .16, 0, hour.tone]);
+      near: { scale: unit, cam: along * .4 + 1.2, top: tops.near }, front: { scale: unit * 1.12, cam: along + 12.2, top: tops.front },
+    }, wide ? [W * .30, W * .66, 1, falls] : [tops.shade + coming, tops.shade + coming + H * .16, 0, falls]);
     drawSky(f);
     drawRidges(f);
     const mascot = drawMascot(f), stirring = drawHerd(f, mascot);
@@ -226,8 +261,9 @@ async function start() {
 
   function drawSky({ time, life, story: { hour, tops, along } }) {
     const moonlit = hour.stars, disc = H * (wide ? .125 : .075);
+    const closing = step(top.end[0] - V, top.end[0] - V * .5, y) * .29; // the last headline is long: the moon stands past its end
     const placed = ([px, py]) => wide ? [px, py] : [.86, tops.sun / H + clamp((py - .4) * 1.5) * .7]; // beside the words, not under them
-    const sun = placed(hour.sun), moon = placed(hour.moon);
+    const sun = placed(hour.sun), moon = placed([hour.moon[0] + closing * moonlit, hour.moon[1]]);
     scene.sky(time * life + 3, Math.max(.6, tops.far / H + .12), moonlit > .5 ? moon : sun, wide ? [W * .45, H * .78] : [W, tops.cloud - H * .04]);
     scene.sprite(0, "pompom", "#ffdc9c", { x: sun[0] * W, y: sun[1] * H, w: disc, light: { L: .4, R: .4, B: .2 }, own: [1.75, 1.6, 1.4] });
     scene.sprite(0, "pompom", "#fff1da", { x: moon[0] * W, y: moon[1] * H, w: disc * .86, light: { L: .4, R: .3, B: .2 }, own: [1.45, 1.42, 1.42] });
@@ -254,7 +290,11 @@ async function start() {
 
   /** The mascot, behind the front ridge: asleep, unless something needs you or somebody comes near. */
   function drawMascot({ now, ease, breath, near, part, pointed, story: { x, size, leap, tops } }) {
-    const ground = scene.ground("front", x), feet = ground + size * (wide ? .15 : .2), at = feet - leap * size * .22;
+    // words come up over the hill: it stays behind it until they are past
+    const herdTo = top.harness[1], [appFrom, appTo] = top.anywhere, nightFrom = top.anytime[0];
+    const comes = y > herdTo + V * .02 ? 1 - step(appFrom - V * .1, appFrom + V * .08, y) : 0;
+    const waits = wide ? 0 : step(appTo, appTo + V * .22, y) * (1 - step(nightFrom - V * .24, nightFrom + V * .04, y)), ducks = Math.max(comes, waits);
+    const ground = scene.ground("front", x), feet = ground + size * (wide ? .15 : .2), at = feet - leap * size * .22 * (1 - ducks) + ducks * size;
     const asks = answer === null && near("anytime", .02) && part("anytime") > .2;
     const visited = pointed(1400) && !near("harness") && Math.hypot(pointer[0] - x, pointer[1] - (ground - size * .4)) < size * .75;
     const poke = clamp((now - nudgedAt) / 700), wobble = poke < 1 ? Math.sin(poke * Math.PI * 3) * Math.exp(-poke * 2.7) : 0;
@@ -283,7 +323,7 @@ async function start() {
     let latest = -1, stirring = false;
     if (near("harness", .9)) {
       const [from, to] = top.harness, act = part("harness"), built = step(from - V * .55, from - V * .05, y);
-      const leaving = step(to + V * .05, to + V * .8, y), fall = leaving * H * .5;
+      const leaving = step(to + V * .02, to + V * (wide ? .5 : .34), y), fall = leaving * H * .5;
       const onWool = (x, at) => Math.max(at, scene.ground("front", x) + fleece * .12), gate = onWool(fence.x, H * .80);
       homes.forEach((home, i) => {
         const way = clamp((act - .02 - i * .068) / .15), comes = way < 1;
@@ -355,7 +395,7 @@ async function start() {
     devices.classList.toggle("told", replies);
     if (replies) {
       show(answer === "yes" ? "approved" : "refused");
-      const passed = step(top.anytime[1], top.anytime[1] + V * .5, y) * H * .6;
+      const [dusk, dawn] = top.anytime, passed = (step(dawn, dawn + V * .5, y) * .6 + 1 - step(dusk - V * .38, dusk + V * .02, y)) * H;
       place(phone, wide ? W * .47 : middle, lerp(H, wide ? H * .245 : Math.max(H * .315, under.say), rise.phone) + sway + passed);
     } else if (standing) {
       show(at === 3 ? "workspaces" : "chat"); fetchShot("workspaces");
@@ -384,7 +424,9 @@ async function start() {
       const at = wide ? Math.min(H * .36, V - h - 60) : Math.max(under.say, Math.min(V * .455, V - h - 24));
       card.style.opacity = clamp(rise.card * 1.6);
       place(card, x, at + (1 - rise.card) * 70, .9 + .1 * rise.card);
-    } else hide(card);
+    } else if (answer === null) Object.assign(card.style, { visibility: "visible", opacity: 0 }); // not seen, yet within reach of the keyboard
+    else hide(card);
+    card.style.pointerEvents = rise.card > .5 ? "auto" : "none";
     return Math.abs(wanted - rise.card) > .004 || Math.abs(rise.cardSpeed) > .01 || (rise.phone > 0 && rise.phone < 1);
   }
 
@@ -410,7 +452,7 @@ async function start() {
   };
   let size = "";
   const fit = () => {
-    if (innerHeight < LOW) { plain(); return; }
+    if (innerHeight < LOW) { plain(true); return; }
     const now = `${world.clientWidth} ${world.clientHeight}`;
     if (now !== size) { size = now; again(); }
   };
@@ -422,25 +464,33 @@ async function start() {
   }, { passive: true });
   document.addEventListener("ovis:theme", go);
   document.addEventListener("ovis:lang", again);
-  back.addEventListener("webglcontextlost", () => { broken = true; plain(); });
+  for (const canvas of [back, front]) canvas.addEventListener("webglcontextlost", () => { broken = true; plain(); });
   new ResizeObserver(() => { if (live()) fit(); }).observe(world);
-  addEventListener("resize", () => {
-    if (live()) { if (innerHeight < LOW) plain(); return; }
+  new ResizeObserver(again).observe($("main")); // an opened answer moves what is under it
+  addEventListener("resize", () => { // a phone turned on its side, and back
+    if (live()) {
+      if (innerHeight < LOW) plain(true); else if (size !== `${world.clientWidth} ${world.clientHeight}` && reader) returnToPlace();
+      return;
+    }
     if (broken || innerHeight < LOW) return;
-    root.classList.add("live"); world.insertBefore(devices, front); size = ""; fit(); // a phone turned back upright
+    root.classList.add("live"); world.insertBefore(devices, front); size = "";
+    returnToPlace(); fit();
   });
-  $(".cue").addEventListener("click", (e) => { e.preventDefault(); scrollTo({ top: top.harness[0], behavior: "smooth" }); });
+  card.addEventListener("focusin", () => { if (live() && rise.card < .5) scrollTo({ top: lerp(...top.anytime, .4), behavior: "instant" }); });
+  $(".cue").addEventListener("click", (e) => { e.preventDefault(); scrollTo({ top: lerp(...top.harness, .13), behavior: "smooth" }); }); // where the first one jumps
   fit();
   world.classList.add("on");
   document.fonts.ready.then(again); // the words may end elsewhere in their own font
 }
 
 /** Without the meadow the page is an ordinary one: its acts are sections, its app screens stand still. */
-function plain() {
+function plain(turned = false) {
   if (!root.classList.contains("live")) return;
+  if (!turned || !reader) notePlace(); // a turned view has its new size already: there the place is the one from before
   root.classList.remove("live", "narrow");
   const devices = $(".world .devices");
   if (devices) $("#anywhere .pin").append(devices);
   for (const el of $$(".devices > *, .card, .nudge, .bubble, .count")) el.removeAttribute("style");
+  returnToPlace();
 }
 if (root.classList.contains("live")) start().catch((error) => { console.warn("ovis.sh: the meadow does not draw here", error); broken = true; plain(); });

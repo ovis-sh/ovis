@@ -38,8 +38,12 @@ scene; `assets/world.js` draws it on two WebGL canvases, with the app's windows 
 - `<html class="live">`, set in the head, is what pins the acts. Without WebGL or JavaScript, with
   reduced motion, in a view lower than 540 px, or where drawing cannot keep up, the class is off
   and the acts are plain sections with the same text, screens and card. Check both when you change
-  one. A machine without a graphics card gets the plain page too (`failIfMajorPerformanceCaveat`),
-  and so do most headless browsers.
+  one. A browser that draws without a graphics card gets the plain page too (`world.js` asks for the
+  renderer's name), so a headless one on a server shows only that.
+- The words come first: `measure()` in `home.js` finds where the words of each act end, and the
+  clouds, the sun, the mascot, the app and the card take their places around them. A longer
+  sentence or a new language needs no change there. Towards evening the side of the words darkens,
+  and they turn from ink to cream by the measured lightness of the sky behind them.
 - `assets/sheep-day.webp`, `sheep-night.webp`, `wool-day.webp` and `wool-night.webp` are stills of
   the same scene, for the plain page, the 404 page and the label.
 

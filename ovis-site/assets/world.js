@@ -172,6 +172,8 @@ function drawMarks({ eyes, muzzle }) {
 function painter(canvas, pictures) {
   const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: "low-power", failIfMajorPerformanceCaveat: true });
   if (!gl) return null;
+  const named = gl.getExtension("WEBGL_debug_renderer_info");
+  if (/swiftshader|llvmpipe|softpipe|basic render/i.test(gl.getParameter(named ? named.UNMASKED_RENDERER_WEBGL : gl.RENDERER))) return null; // drawn without a graphics card
   const program = (fragment) => {
     const made = gl.createProgram();
     for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, fragment]]) {
@@ -225,10 +227,10 @@ const PICTURES = ["sheep", "cloud", "fence", "pompom", "far", "mid", "near", "fr
 
 /** Loads the pictures and gives back the two painters; null where the browser cannot draw them. */
 export async function meadow(back, front) {
-  const root = new URL("world/", import.meta.url);
+  const root = new URL("world/", import.meta.url), soon = { signal: AbortSignal.timeout(15000) };
   const [data, ...bitmaps] = await Promise.all([
-    fetch(new URL("world.json", root)).then((r) => r.json()),
-    ...PICTURES.map(async (name) => createImageBitmap(await (await fetch(new URL(`${name}.avif`, root))).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" })),
+    fetch(new URL("world.json", root), soon).then((r) => r.json()),
+    ...PICTURES.map(async (name) => createImageBitmap(await (await fetch(new URL(`${name}.avif`, root), soon)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" })),
   ]);
   const pictures = { ...Object.fromEntries(PICTURES.map((name, i) => [name, bitmaps[i]])), marks: drawMarks(data) };
   const pick = (...names) => Object.fromEntries(names.map((name) => [name, pictures[name]]));
