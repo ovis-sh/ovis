@@ -277,7 +277,11 @@ describe("a field that no click reaches", () => {
   });
 
   it("is told of by each label that does something of its own", () => {
-    expect(reads(`<input id="cv" type="file" hidden><label for="cv" onclick="one()">Upload one</label><label for="cv" onclick="more()">Upload several</label><label for="cv" style="cursor: pointer">Upload</label>`)).toEqual(["Upload one", "Upload several"]);
+    for (const on of ["onclick", "onmousedown", "onmouseup", "onpointerdown", "onpointerup"]) {
+      expect([on, reads(`<input id="cv" type="file" hidden><label for="cv" ${on}="one()">Upload one</label><label for="cv" ${on}="more()">Upload several</label><label for="cv" style="cursor: pointer">Upload</label>`)]).toEqual([on, ["Upload one", "Upload several"]]);
+      // and none is hidden behind another action in it
+      expect([on, reads(`<input id="cv" type="file" hidden><label for="cv" id="its">Choose<i ${on}="clears()" data-on="its"></i></label>`)]).toEqual([on, []]);
+    }
   });
 
   it("is told of by a label that only what stands in it hears the mouse for", () => {
@@ -366,7 +370,7 @@ describe("a field that no click reaches", () => {
           `<label id="cv" for="top">Choose</label><input id="top" type="${type}">`]) expect([html, ...finds(html)]).toEqual([html, 10, 10]);
         for (const html of [
           `<label><input id="cv" type="${type}"><span onclick="showTerms()"><b id="top">terms</b></span></label>`, `<label><input id="cv" type="${type}"><a id="top" href="/terms">terms</a></label>`,
-          `<label><input id="cv" type="${type}" disabled><span id="top">Choose</span></label>`, `<input id="cv" type="${type}"><label for="other" id="top">Other</label>`, `<input id="cv" type="${type}"><div id="top"></div>`, `<input id="cv" type="${type}"><label for="cv" id="top" onclick="goes()">Choose</label>`,
+          `<label><input id="cv" type="${type}" disabled><span id="top">Choose</span></label>`, `<input id="cv" type="${type}"><label for="other" id="top">Other</label>`, `<input id="cv" type="${type}"><div id="top"></div>`, `<input id="cv" type="${type}"><label for="cv" id="top" onclick="goes()">Choose</label>`, `<input id="cv" type="${type}"><label for="cv" id="top" onmousedown="goes()">Choose</label>`,
         ]) expect([html, ...finds(html)]).toEqual([html, "covered", "covered"]);
       }
       // a click on the label of a field for text may lead elsewhere, and what is typed with it

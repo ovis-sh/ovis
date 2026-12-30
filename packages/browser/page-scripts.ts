@@ -101,14 +101,16 @@ const CONTROLS = [
   "[role=option]",
 ];
 
+/** What says itself that it does something as it is pressed. */
+const ACTS = "[onclick], [onmousedown], [onmouseup], [onpointerdown], [onpointerup]";
 /** What lies over a field that a press is all it takes may be a label of its own, which hands the click on to it: but for what does something else there. And a field may lie over its label. */
 const HANDS_ON = String.raw`
   const isPressed = (element) => element?.localName === "input" && /^(?:file|checkbox|radio)$/.test(element.type) && !element.matches(":disabled");
   const handsOn = (element, top) => {
     if (element.localName === "label") return top === element.control && isPressed(top);
     const label = isPressed(element) ? [...element.labels ?? []].find((one) => one.contains(top)) : undefined;
-    for (let at = top; label && at !== label; at = at.parentElement) if (at.matches(${JSON.stringify(`${CONTROLS.join(", ")}, a, [onclick], [tabindex]`)})) return false;
-    return label !== undefined && !label.matches("[onclick]");
+    for (let at = top; label && at !== label; at = at.parentElement) if (at.matches(${JSON.stringify(`${CONTROLS.join(", ")}, a, ${ACTS}, [tabindex]`)})) return false;
+    return label !== undefined && !label.matches(${JSON.stringify(ACTS)});
   };
 `;
 
@@ -233,7 +235,7 @@ const FOUND = (maxElements: number): string => String.raw`
   const othersIn = (label, field) => [...label.querySelectorAll("*")].filter((one) => {
     if (one === field) return false;
     if (listed.has(one)) return true;
-    const acts = one.matches("a, [onclick]");
+    const acts = one.matches(${JSON.stringify(`a, ${ACTS}`)});
     if ((!acts && one.parentElement.closest("svg")) || !shown(one)) return false;
     const style = getComputedStyle(one);
     if (acts || signed(one, style)) return acts || nameOf(one) !== nameOf(label);
@@ -282,8 +284,8 @@ const FOUND = (maxElements: number): string => String.raw`
     // of several one stands for all: one that is a control by itself, and one that is sure to be met. Where none is sure, each may be the one that works
     const own = fit.filter((label) => listed.has(label)), sure = own.find((label) => met.get(label)) ?? fit.find((label) => met.get(label));
     // but one that does something of its own is no other's double
-    if (sure) return [sure, ...fit.filter((label) => label.matches("[onclick]"))];
-    const some = own.length > 0 ? fit.filter((label) => listed.has(label) || label.matches("[onclick]")) : fit;
+    if (sure) return [sure, ...fit.filter((label) => label.matches(${JSON.stringify(ACTS)}))];
+    const some = own.length > 0 ? fit.filter((label) => listed.has(label) || label.matches(${JSON.stringify(ACTS)})) : fit;
     // the field itself is of use where it may be met, or its own label hands the click on; or where nobody knows of any that is covered
     const may = reached ? top === null || (top ? !clear || handsOn(field, top) : false) : !covered;
     if (!may) dead.add(field);
