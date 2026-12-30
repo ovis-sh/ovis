@@ -116,7 +116,7 @@ export const SAYS_OVIS = `(async () => {
     } catch { return says(false); }
   } catch { return says(null); }
 })()`;
-/** What stands there already has so long to show whether it is one before anybody can do something in it. One that is on its way still, or has a dialog open, is let in, and closes as soon as it shows that. */
+/** What stands there already has so long to say or show whether it is one before anybody can do something in it. One that is on its way still, or has a dialog open, is let in, and closes as soon as it does. */
 const SHOWS_MS = 500;
 /** The same by the page itself, whatever its address and however its person has called it: by its icon, or by the mark of these screens, as soon as all of it is read. Another page says nothing. */
 export const SHOWS_OVIS = `(async () => {
@@ -163,8 +163,9 @@ interface Session {
   told: boolean;
   /** they want to hear of the frames in it, too */
   wants: boolean;
-  /** the document that is to come next, by its frame */
+  /** the document that is to come next, by its frame, and the site of the one that stands there */
   readonly next: Map<string, string>;
+  readonly there: Map<string, string>;
 }
 interface Tab extends Session {
   /** the page that has opened it */
@@ -225,8 +226,9 @@ export class Gate {
   private chrome: Cdp;
   private out: (() => Out) | undefined;
   private filling: Promise<void> | undefined;
-  /** the sites that have said whether they are an Ovis */
+  /** the sites that have said whether they are an Ovis, and those that had their time for that and have not: nobody waits for one of these again */
   private readonly asked = new Map<string, boolean>();
+  private readonly silent = new Set<string>();
   /** there is no connection just now */
   private off = false;
   /** all of it goes, and no page is opened there any more */
@@ -429,7 +431,7 @@ export class Gate {
   }
 
   private adds(targetId: string, real: string, opener?: string): Tab {
-    const tab: Tab = { name: crypto.randomUUID(), real, targetId, opener, visit: 0, under: undefined, held: false, told: false, wants: false, next: new Map(), kept: new Map(), passed: new Map(), refused: "", stands: "", away: true, doubts: 0, unheard: [], unasked: [], get tab(): Tab { return tab; } };
+    const tab: Tab = { name: crypto.randomUUID(), real, targetId, opener, visit: 0, under: undefined, held: false, told: false, wants: false, next: new Map(), there: new Map(), kept: new Map(), passed: new Map(), refused: "", stands: "", away: true, doubts: 0, unheard: [], unasked: [], get tab(): Tab { return tab; } };
     this.tabs.set(targetId, tab);
     this.names.set(tab.name, tab);
     this.reals.set(real, tab);
@@ -475,15 +477,16 @@ export class Gate {
   private isOpen(url: string): boolean { return this.sites.near(url) && !this.asked.has(siteOf(url)); }
   /** Whether that document had a yes, for the site that it is of, and would have it still. */
   private isKnown({ passed }: Tab, { loaderId, url }: Pick<Document, "loaderId" | "url">, inPage: boolean): boolean { return passed.get(loaderId) === siteOf(url) && this.may(url, inPage) && !this.isOpen(url); }
-  /** Whether a document may be there, also one for which nobody was asked, as a site's own worker gives it. */
-  private async fits({ tab, real }: Session, its: Document, inPage: boolean): Promise<boolean> {
-    const { id, loaderId, url } = its, { visit } = tab;
+  /** Whether a document may be there, also one for which nobody was asked, as a site's own worker gives it. `ms`: so long its site has to say what it is. */
+  private async fits({ tab, real }: Session, its: Document, inPage: boolean, ms = SAYS_MS): Promise<boolean> {
+    const { id, loaderId, url } = its, { visit } = tab, site = siteOf(url);
     if (this.isKnown(tab, its, inPage)) return true;
     if (this.may(url, inPage) && this.isOpen(url)) {
       // one that does not say so in time, as under a dialog that it opens at once, is let in until it does, and the next document of its site is asked again
       let isLate = false;
-      await inTime(this.learns(real, id, SAYS_OVIS).then((is) => isLate && is && tab.visit === visit ? this.bars(tab, "near") : undefined), SAYS_MS).catch(() => undefined);
+      await inTime(this.learns(real, id, SAYS_OVIS).then((is) => isLate && is && tab.visit === visit ? this.bars(tab, "near") : undefined), this.silent.has(site) ? 0 : ms).catch(() => undefined);
       isLate = true;
+      if (!this.asked.has(site)) this.silent.add(site);
     }
     const may = this.may(url, inPage);
     if (may) this.passes(tab, loaderId, url);
@@ -497,7 +500,7 @@ export class Gate {
     if (typeof is === "boolean" && !this.asked.get(site)) {
       this.asked.set(site, is);
       // it may stand in others that were let in before it was known
-      if (is) for (const tab of [...this.tabs.values()]) if (tab.passed.get(tab.stands) === site) aside(() => this.bars(tab, "near"));
+      if (is) for (const { tab, there } of [...this.names.values()]) if ([...there.values()].includes(site)) aside(() => this.bars(tab, "near"));
     }
     return is === true;
   }
@@ -510,13 +513,16 @@ export class Gate {
   private async stands(session: Session): Promise<Document> {
     const { tab, real } = session, all = ({ frame, childFrames = [] }: Tree): Document[] => [frame, ...childFrames.flatMap(all)];
     const tree = (await this.chrome.call("Page.getFrameTree", {}, real))["frameTree"] as Tree, documents = all(tree);
-    for (const one of documents) {
-      const inPage = session !== tab || one !== tree.frame;
-      // without an address it is on its way still
-      if (one.url !== "" && !await this.fits(session, one, inPage) && (inPage || !await this.isWritten(tab))) throw new Error(KEPT);
-    }
-    await inTime(Promise.all(documents.map((one) => this.looks(session, one))), SHOWS_MS).catch(() => undefined);
-    if (tab.barred) throw new Error(KEPT);
+    for (const { id, url } of documents) session.there.set(id, siteOf(url));
+    const [may] = await Promise.all([
+      Promise.all(documents.map(async (one) => {
+        const inPage = session !== tab || one !== tree.frame;
+        // without an address it is on its way still
+        return one.url === "" || await this.fits(session, one, inPage, SHOWS_MS) || (!inPage && await this.isWritten(tab));
+      })),
+      inTime(Promise.all(documents.map((one) => this.looks(session, one))), SHOWS_MS).catch(() => undefined),
+    ]);
+    if (tab.barred || may.includes(false)) throw new Error(KEPT);
     return tree.frame;
   }
   /** What a page writes into a window that it opens has the address of that page, and was fetched from nowhere: to Chrome itself that window is empty still. */
@@ -556,13 +562,14 @@ export class Gate {
         return;
       case "Page.frameNavigated": {
         const frame = params["frame"] as Document, inPage = frame.parentId !== undefined || session !== tab;
+        session.there.set(frame.id, siteOf(frame.url));
         if (!this.isKnown(tab, frame, inPage)) aside(() => this.doubts(tab, this.fits(session, frame, inPage)));
         aside(() => this.looks(session, frame));
         tells(method, params);
         if (!inPage) this.changed(tab);
         return;
       }
-      case "Page.frameDetached": session.next.delete(params["frameId"] as string); tells(method, params); return;
+      case "Page.frameDetached": for (const its of [session.next, session.there]) its.delete(params["frameId"] as string); tells(method, params); return;
       default: if (TOLD.test(method)) tells(method, params);
     }
   }
@@ -672,6 +679,7 @@ export class Gate {
     // whether what came of it might be there nobody knows by now. That its frames go is told at once
     Object.assign(tab, { visit: visit + 1, away: false, doubts: 0 });
     tab.next.clear();
+    tab.there.clear();
     for (const message of unheard.splice(0)) this.tells(message, tab, visit);
     for (const frame of [...this.names.values()]) if (frame.under === tab) this.leaves(frame.real);
     tab.away = true;
@@ -708,7 +716,7 @@ export class Gate {
 
   /** A frame of another site, which stands still until its documents are held. */
   private async joins(under: Session, { sessionId, targetInfo }: Params): Promise<void> {
-    const real = sessionId as string, { targetId, url } = targetInfo as { targetId: string; url: string }, frame: Session = { name: real, real, targetId, tab: under.tab, under, held: false, told: false, wants: false, next: new Map() };
+    const real = sessionId as string, { targetId, url } = targetInfo as { targetId: string; url: string }, frame: Session = { name: real, real, targetId, tab: under.tab, under, held: false, told: false, wants: false, next: new Map(), there: new Map() };
     this.names.set(real, frame);
     this.reals.set(real, frame);
     const holds = this.holds(frame);

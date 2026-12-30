@@ -591,11 +591,19 @@ describe("an Ovis that nobody has told the gate of", () => {
     jest.useFakeTimers();
     try {
       for (const where of ["the page", "a frame"] as const) {
-        const stand = await new Stand().begins(), { targetId, real } = await stand.opens(), other = await stand.opens(), elsewhere = await stand.opens(), late = Promise.withResolvers<boolean>();
+        const stand = await new Stand().begins(), { targetId, real } = await stand.opens(), other = await stand.opens(), elsewhere = await stand.opens(), framed = await stand.opens(), late = Promise.withResolvers<boolean>();
         await stand.loads(targetId, SITE);
         stand.navigates(elsewhere.targetId, SITE);
+        stand.navigates(framed.targetId, SITE);
         await settles();
         stand.may = (url) => url === NEAR ? late.promise : undefined;
+        // two have it in a frame, which is gone from the one by then
+        for (const tab of [elsewhere, framed]) {
+          stand.urls.set(tab.real, `${NEAR}3`);
+          stand.says("Page.frameNavigated", { frame: { id: "in it", parentId: tab.targetId, loaderId: "three", url: `${NEAR}3` }, type: "Navigation" }, tab.real);
+        }
+        await settles();
+        stand.says("Page.frameDetached", { frameId: "in it", reason: "remove" }, elsewhere.real);
         // one that says nothing at all is let in, too
         stand.navigates(other.targetId, `${NEAR}2`);
         if (where === "the page") stand.navigates(targetId, NEAR);
@@ -609,8 +617,31 @@ describe("an Ovis that nobody has told the gate of", () => {
         expect([where, stand.told.splice(0).some(({ method }) => method === "Target.targetDestroyed")]).toEqual([where, false]);
         late.resolve(false);
         await settles();
-        expect([where, new Set(stand.told.splice(0).flatMap(({ method, params }) => method === "Target.targetDestroyed" ? [params!["targetId"]] : []))]).toEqual([where, new Set([targetId, other.targetId])]);
+        expect([where, new Set(stand.told.splice(0).flatMap(({ method, params }) => method === "Target.targetDestroyed" ? [params!["targetId"]] : []))]).toEqual([where, new Set([targetId, other.targetId, framed.targetId])]);
       }
+    } finally { jest.useRealTimers(); }
+  });
+
+  test("a site that does not answer has its first page alone wait for that, and for a moment only where it stands there already", async () => {
+    jest.useFakeTimers();
+    try {
+      const stand = await new Stand().begins(), { targetId } = await stand.opens(), late = Promise.withResolvers<boolean>();
+      const hears = async (ms: number): Promise<boolean> => { jest.advanceTimersByTime(ms); await settles(); return stand.events().some(([method]) => method === "Page.frameNavigated"); };
+      stand.may = () => late.promise;
+      stand.events();
+      stand.navigates(targetId, NEAR);
+      await settles();
+      expect([await hears(2_900), await hears(200)]).toEqual([false, true]);
+      stand.navigates(targetId, `${NEAR}2`);
+      await settles();
+      expect(await hears(1)).toBe(true);
+      // another one, in a window that is there in whole
+      stand.comes("window", "http://slow.test/", targetId);
+      await settles();
+      expect([await hears(400), await hears(200)]).toEqual([false, true]);
+      late.resolve(false);
+      await settles();
+      expect([closes(stand, targetId), stand.asked.filter(({ method }) => method === "Target.closeTarget").map(({ params }) => params!["targetId"]).toSorted((one, two) => String(one).localeCompare(String(two)))]).toEqual([true, [targetId, "window"]]);
     } finally { jest.useRealTimers(); }
   });
 
@@ -677,16 +708,16 @@ describe("a window that a page opens", () => {
   });
 
   test("one that its page has written has the address of that page, and was fetched from nowhere: it comes, and what is said of it holds for no later one", async () => {
-    for (const [known, comes] of [["about:blank", true], [HOME, false]] as const) {
+    for (const [known, comes] of [["about:blank", true], [NEVER, false]] as const) {
       const stand = await new Stand().begins(), { targetId } = await stand.opens(), closed = (): boolean => stand.heard().includes("Target.closeTarget");
       stand.events(); stand.heard();
       stand.known.set("pw-window", known);
-      stand.comes("window", HOME, targetId);
+      stand.comes("window", NEVER, targetId);
       await settles();
       expect([known, stand.events().map(([method]) => method), closed()]).toEqual([known, comes ? ["Target.attachedToTarget", "Page.frameNavigated", "Target.targetInfoChanged"] : [], !comes]);
       if (!comes) continue;
       stand.known.delete("pw-window");
-      stand.navigates("window", HOME);
+      stand.navigates("window", NEVER);
       await settles();
       expect([stand.events().map(([method]) => method), closed()]).toEqual([["Target.targetDestroyed"], true]);
     }
