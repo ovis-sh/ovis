@@ -2,6 +2,7 @@
  * Files of this PC for a field of a page in the person's own Chrome. That may be on another computer, which has none of them, and an
  * extension may not name a file to Chrome either: so what is in them goes there, in parts, and the field gets files made of that.
  */
+import { constants } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
 import { basename } from "node:path";
 import { filePartScript, giveFilesScript, type Script } from "../../../../packages/browser/page-scripts.ts";
@@ -21,11 +22,14 @@ export async function putFiles(paths: readonly string[], asks: (script: Script) 
   const set = crypto.randomUUID(), files: FileHandle[] = [];
   let begun = false;
   try {
-    const told: [string, string, number, number][] = [];
+    const told: [string, string, number, number][] = [], changed: number[] = [];
     for (const path of paths) {
-      const file = await open(path);
+      // it was looked at before, by where it really stands: a link that has come there since leads elsewhere
+      const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
       files.push(file);
-      const { size, mtimeMs } = await file.stat();
+      const is = await file.stat(), { size, mtimeMs } = is;
+      if (!is.isFile()) throw new Error("it is no ordinary file by now");
+      changed.push(mtimeMs);
       told.push([basename(path), Bun.file(path).type.split(";")[0]!, Math.max(0, Math.trunc(mtimeMs)), size]);
     }
     if (told.reduce((all, [, , , size]) => all + size, 0) > MOST_THERE) throw new TooLarge();
@@ -47,7 +51,12 @@ export async function putFiles(paths: readonly string[], asks: (script: Script) 
         at += had;
       }
     }
+    for (const [nth, file] of files.entries()) {
+      const { size, mtimeMs } = await file.stat();
+      if (size !== told[nth]![3] || mtimeMs !== changed[nth]) throw new Error("a file was written to on its way");
+    }
     may();
+    // it drops what is there by itself. Where a dialog stands in its way it runs once that is closed
     begun = false;
     if (await asks(giveFilesScript(set, told)) === false) throw new Error("the field did not take them");
   } catch (error) {

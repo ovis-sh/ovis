@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Script } from "../../../../packages/browser/page-scripts.ts";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
@@ -56,4 +56,14 @@ it("fails where the field does not take them, and not where a dialog opened as i
   writeFileSync(path, "a");
   await expect(putFiles([path], field((script) => script !== "give-files").asks, may)).rejects.toThrow("did not take");
   await putFiles([path], field(() => undefined).asks, may);
+}));
+
+it.skipIf(process.platform === "win32")("gives none that was written to on its way, nor what a link leads to that has come in its place", () => withTempDir("ovis-parts-", async (dir) => {
+  const path = join(dir, "a"), link = join(dir, "link"), { asks, heard, sets } = field();
+  writeFileSync(path, "a");
+  symlinkSync(path, link);
+  await expect(putFiles([link], asks, may)).rejects.toThrow("ELOOP");
+  expect(heard).toEqual([]);
+  await expect(putFiles([path], (script) => { if (heard.length === 1) appendFileSync(path, "b"); return asks(script); }, may)).rejects.toThrow("written to");
+  expect([heard.includes("give-files"), [...sets.values()].flat().map(({ length }) => length)]).toEqual([false, [0]]);
 }));
