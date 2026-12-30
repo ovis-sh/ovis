@@ -34,8 +34,8 @@ async function processesOf(pids: readonly number[]): Promise<Map<number, { paren
 }
 /** So much later than a mark says its program may seem to have begun, as Kimi itself has it. */
 const SLACK_MS = 5_000;
-/** By process, the mark it was found with last; and until when nobody looks again for one that has none, as each of 2.8. */
-const marked = new Map<number, Mark>(), missed = new Map<number, number>(), MISSED_MS = 2_000;
+/** By process, the mark it was found with last, which counts for so long: its number may be another one's by then. And until when nobody looks again for one that has none, as each of 2.8. */
+const marked = new Map<number, Mark & { until: number }>(), KEPT_MS = 10_000, missed = new Map<number, number>(), MISSED_MS = 2_000;
 
 /**
  * The marks of the program in a pane. After an update Kimi goes on as a child of the one that stands in front there. One that
@@ -43,7 +43,7 @@ const marked = new Map<number, Mark>(), missed = new Map<number, number>(), MISS
  */
 async function openIn(running: Running, fresh: boolean): Promise<Mark[]> {
   const pids = running.processes.map(({ pid }) => pid), known = pids.flatMap((pid) => marked.get(pid) ?? []);
-  if (known.length > 0 && !fresh && (await Promise.all(known.map(({ path }) => stat(path).then(() => true, () => false)))).every(Boolean)) return known;
+  if (known.length > 0 && !fresh && known.every(({ until }) => Date.now() < until) && (await Promise.all(known.map(({ path }) => stat(path).then(() => true, () => false)))).every(Boolean)) return known;
   if (!fresh && pids.every((pid) => (missed.get(pid) ?? 0) > Date.now())) return [];
   const all = (await Promise.all((await homesOf(running)).map(marksIn))).flat(), told = await processesOf([...new Set(all.map(({ pid }) => pid))]);
   const mine = (await Promise.all(all.map(async (mark) => {
@@ -55,7 +55,7 @@ async function openIn(running: Running, fresh: boolean): Promise<Mark[]> {
   if (missed.size > 1_000) missed.clear();
   for (const pid of pids) {
     const [one, ...more] = mine.filter((mark) => mark.of === pid);
-    if (one && more.length === 0) marked.set(pid, one); else marked.delete(pid);
+    if (one && more.length === 0) marked.set(pid, { ...one, until: Date.now() + KEPT_MS }); else marked.delete(pid);
     if (one) missed.delete(pid); else missed.set(pid, Date.now() + MISSED_MS);
   }
   return mine;

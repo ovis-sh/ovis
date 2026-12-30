@@ -174,7 +174,7 @@ function patched({ kind, path }: Json, conversation: unknown): Told[] {
     if (realpathSync(path) !== realpathSync(folder) + path.slice(folder.length)) return [];
     files = statSync(path).size > MOST_PATCH ? [] : jsonOf(readFileSync(path, "utf8"))["files"] as Json[];
   } catch { return []; }
-  return files.length === 0 ? [] : [{ type: "edited", edits: files.map(({ path, hunks }) => ({ [hunks.length === 1 && hunks[0].oldLines === 0 ? "added" : "changed"]: path, patch: hunks })) }];
+  return !Array.isArray(files) || files.length === 0 ? [] : [{ type: "edited", edits: files.map(({ path, hunks }) => ({ [hunks.length === 1 && hunks[0].oldLines === 0 ? "added" : "changed"]: path, patch: hunks })) }];
 }
 
 function tell(line: Json): Told[] {

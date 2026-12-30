@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, it } from "bun:test";
+import { afterAll, beforeAll, expect, it, setSystemTime } from "bun:test";
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -158,4 +158,13 @@ it.skipIf(process.platform === "win32")("offers no conversation that ended befor
   await Bun.sleep(2_100);
   expect((await records.of(pane(pid, folder)))[0]).toBe(old.log);
   expect((await records.of({ ...pane(pid, folder), past: true })).toSorted()).toEqual([old.log, young.log].toSorted());
+});
+
+it.skipIf(process.platform === "win32")("asks again after a while whether a mark is still of its process, whose number another one may have by now", async () => {
+  const pid = program(), one = session(), path = mark(one.at, pid);
+  expect(await records.own!(pane(pid), [], true)).toBe(one.log);
+  writeFileSync(path, JSON.stringify({ pid, hostname: "desk", startedAt: Date.now() - 3_600_000 }));
+  expect(await records.own!(pane(pid), [])).toBe(one.log);
+  setSystemTime(Date.now() + 11_000);
+  try { expect(await records.own!(pane(pid), [])).toBeUndefined(); } finally { setSystemTime(); }
 });
