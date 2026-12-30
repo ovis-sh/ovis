@@ -385,7 +385,7 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, isLooked }: Co
     const takes = () => inTurn(async () => {
       if (dialogs.first() && !waits) throw new DialogOpen();
       const { width, height } = view, params = await asked(), picture = await answered(call("Page.captureScreenshot", params, dialogs.first() && AGENT_CALL_WAIT_MS));
-      if (picture) return { data: picture["data"] as string, mime: params["format"] === "webp" ? "image/webp" as const : "image/jpeg" as const, width, height };
+      if (picture) return { data: typeof picture["data"] === "string" ? picture["data"] : "", mime: params["format"] === "webp" ? "image/webp" as const : "image/jpeg" as const, width, height };
       // Chrome does not set the page back then either
       setView();
       throw new Error("another page came");
@@ -537,7 +537,7 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, isLooked }: Co
     const before = last;
     let had = view, its = document;
     patience = Math.min(2 * patience, MOST_REST_MS);
-    void taken(() => { [had, its] = [view, document]; return CATCH_UP_FRAME; }).then(({ data, mime }) => {
+    void taken(() => { [had, its] = [view, document]; return far ? FRAME : CATCH_UP_FRAME; }).then(({ data, mime }) => {
       if (had !== view || its !== document) return;
       astray = fits(data) ? 0 : astray + 1;
       if (!astray) { if (last === before) show(data, its, had, mime); return; }
