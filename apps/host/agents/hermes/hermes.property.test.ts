@@ -1,21 +1,24 @@
 import { Database } from "bun:sqlite";
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beside, surroundings } from "../../../../packages/agents/homes.fixture.ts";
 import { agentOf } from "../../../../packages/agents/index.ts";
 import { fc } from "../../../../packages/protocol/property.test-helpers.ts";
 import { hermesLauncherArgv } from "../../fixtures/hermes-installed-launcher.ts";
+import { listSessions } from "../../panes/session-history.ts";
 import { defaultHermesHome, hermesDbPath, processHermesHome } from "./hermes.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "hermes-stores-"))), ours = surroundings(["HOME", "USERPROFILE", "HERMES_HOME"]);
 afterAll(() => { ours.done(); rmSync(root, { recursive: true, force: true }); });
 
+const tables = readFileSync(new URL("../../fixtures/hermes-history/state.sql", import.meta.url), "utf8").split("\n").filter((line) => line.startsWith("CREATE TABLE"));
+const says = (store: Database, id: string): void => { store.query("INSERT INTO sessions (id, source, cwd, title, started_at) VALUES (?, 'cli', '/shop', 'The cart', 1798700000)").run(id); };
 const store = ((): Uint8Array => {
   using store = new Database(":memory:");
-  for (const table of readFileSync(new URL("../../fixtures/hermes-history/state.sql", import.meta.url), "utf8").split("\n").filter((line) => line.startsWith("CREATE TABLE"))) store.run(table);
-  store.run("INSERT INTO sessions (id, source, cwd, started_at) VALUES ('one', 'cli', '/shop', 1798700000)");
+  for (const table of tables) store.run(table);
+  says(store, "one");
   return store.serialize();
 })();
 
@@ -33,4 +36,33 @@ test.skipIf(process.platform !== "linux")("the chat reads the store of a Hermes 
       expect((await agentOf("hermes")!.records!.of({ folder: "/shop", session: null, processes: [{ pid, argv }] }))[0]).toBe(`${held}#one`);
     });
   }), { numRuns: 100, examples: [[{ profile: ["-p", "work"] }, [["--cli"]]]] });
+});
+
+test.skipIf(process.platform === "win32")("the list has the conversations that the earlier screens list, and leaves as little beside Hermes's database, however that was left (#1499)", async () => {
+  // Hermes has ended, has it open or was killed; or the index of its log is gone, and neither of the two tells what stands in that log alone
+  const left = fc.constantFrom("ended", "open", "killed", "no index");
+  let runs = 0;
+  await fc.assert(fc.asyncProperty(left, fc.nat({ max: 3 }), fc.nat({ max: 3 }), async (left, before, last) => {
+    const at = join(root, `left-${++runs}`), made = join(at, "made"), homes = ["new", "earlier"].map((name) => join(at, name)), stores = homes.map((home) => join(home, ".hermes/state.db"));
+    mkdirSync(at);
+    const hermes = new Database(made);
+    for (const pragma of ["journal_mode = WAL", "synchronous = OFF", "wal_autocheckpoint = 0"]) hermes.run(`PRAGMA ${pragma}`);
+    for (const table of tables) hermes.run(table);
+    hermes.run("INSERT INTO schema_version (version) VALUES (31)");
+    for (let n = 0; n < before; n++) says(hermes, `before-${n}`);
+    hermes.run("PRAGMA wal_checkpoint(TRUNCATE)");
+    for (let n = 0; n < last; n++) says(hermes, `last-${n}`);
+    if (left === "ended") hermes.close();
+    for (const store of stores) { mkdirSync(join(store, ".."), { recursive: true }); for (const end of ["", ...left === "ended" ? [] : left === "no index" ? ["-wal"] : ["-wal", "-shm"]]) cpSync(made + end, store + end); }
+    if (left !== "ended") hermes.close();
+    const open = left === "open" ? stores.map((store) => { const one = new Database(store); one.query("SELECT count(*) FROM sessions").get(); return one; }) : [];
+    try {
+      ours.give({ HOME: homes[0]!, USERPROFILE: homes[0]! });
+      const listed = (await agentOf("hermes")!.records!.of({ folder: "/shop", session: null, processes: [], past: true })).map((record) => record.slice(record.lastIndexOf("#") + 1)), earlier = listSessions("hermes", "/shop", { home: homes[1]!, env: {} }).map(({ id }) => id);
+      expect(listed.sort()).toEqual(earlier.sort());
+      expect(listed.length).toBe(before + (left === "no index" ? 0 : last));
+      const beside = stores.map((store) => readdirSync(join(store, "..")).sort());
+      expect(beside[0]).toEqual(beside[1]!);
+    } finally { for (const one of open) one.close(); }
+  }), { numRuns: 60, examples: [["no index", 1, 2], ["killed", 1, 2], ["ended", 2, 1]] });
 });
