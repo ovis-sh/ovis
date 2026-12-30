@@ -122,7 +122,7 @@ function OneBox({ pc, pane, workspace, box, busy, tabs, on, order }: { pc: PcVie
   const file = isFile(box), keep = (): void => change(workspace, (all) => all.map((box) => box.id === id ? { ...box, pinned: !pinned } : box));
   const pins = <button type="button" className={`${TOOL} aria-pressed:text-accent`} aria-label={pin} title={pin} aria-pressed={!!pinned} onClick={keep}><Pin size={16} className={pinned ? "fill-current" : ""} /></button>;
   // a file has its cross on its tab, and a pin only where it stands on its own
-  const after = file ? pinned && pins : <>{pins}
+  const after = file ? pinned && pins : <>{!at.startsWith("web/") && pins}
     <button type="button" className={TOOL} aria-label={t.close} title={t.close} onClick={() => { leaves.current?.(); close(workspace, id); }}><X size={18} /></button>
   </>;
   const rail: Ends["rail"] = file ? (shown) => <Tabs workspace={workspace} tabs={tabs ?? [box]} box={box} {...shown && { shown }} /> : undefined;
