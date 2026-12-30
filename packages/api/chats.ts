@@ -20,7 +20,7 @@ export interface Found { disputed?: true; /** The one that the lowest lines spea
 
 interface Shown { records: Records; record: string; check?: () => Promise<boolean> }
 /** How a pane was at a look, and the record that it was in then. */
-interface Known { record: string | undefined; sure: boolean; begun?: string; as?: string; order: number; agent: string; pid: number | undefined; mark: string; busy: boolean; at: number; /** When its program itself proved it last. */ proven?: number }
+interface Known { record: string | undefined; sure: boolean; begun?: string; as?: string; order: number; agent: string; pid: number | undefined; mark: string; busy: boolean; /** Nothing went on there. */ rests: boolean; at: number; /** When its program itself proved it last. */ proven?: number }
 export interface From { conversation?: string | undefined; before?: string | undefined; after?: string | undefined; /** Nobody looks on. */ once?: boolean }
 
 /** So many lines of a terminal a record is looked for in, and are the chat where there is none. */
@@ -102,10 +102,10 @@ export class Chats {
     const same = last?.agent === agent.id && !isOther(last.pid, pid);
     let known = same ? last.record : undefined;
     // herdr says for seconds of an agent at work that it does not know what that does, and so it does of one at rest
-    const { mark, status, background } = state, busy = (status === "working" && !background) || status === "blocked" || (status === "unknown" && same && last.busy);
+    const { mark, status, background } = state, isAtRest = status === "idle" || status === "done" || background === true, busy = (status === "working" && !background) || status === "blocked" || (status === "unknown" && same && last.busy);
     const here = { terminal, folder: running.folder, processes: running.processes, agent, program };
     const newest = (): boolean => (this.#known.get(pane)?.order ?? 0) < order;
-    const now = { pid: pid ?? (same ? last.pid : undefined), agent: agent.id, mark, busy, at, order };
+    const now = { pid: pid ?? (same ? last.pid : undefined), agent: agent.id, mark, busy, rests: isAtRest, at, order };
     const among = proof != null && typeof proof === "object" && "among" in proof ? proof.among : undefined;
     if (proof != null && !(typeof proof === "object" && "among" in proof)) {
       const record = typeof proof === "string" ? proof : "path" in proof ? proof.path : undefined;
@@ -162,9 +162,10 @@ export class Chats {
     if (isNew && display !== undefined) return { ...here, chat: null, unsaid: true };
     if (view && !fresh) return { ...here, chat: among && !among.includes(view.record) ? null : { ...view, records, conversation: nameOf(view.record), sure: true, agrees: true } };
     // One that stays in its conversation at work is in the one that it was in for certain as long as a turn goes on there, whatever
-    // its tools print, it quotes or a dialog covers, and also where the runtime does not know that it works.
-    const certain = view?.record ?? showed?.record ?? (last?.sure && !named ? known : undefined), isAtRest = status === "idle" || status === "done" || background;
-    if (certain && !beside && !isAtRest && agent.staysAtWork && (!among || among.includes(certain)) && await records.inTurn?.(certain).catch(() => false)) {
+    // its tools print, it quotes or a dialog covers, and also where the runtime does not know that it works. A turn that
+    // was open while it rested there goes on only if something was written since.
+    const certain = view?.record ?? showed?.record ?? (last?.sure && !named ? known : undefined), before = view ? undefined : showed ?? last;
+    if (certain && !beside && !isAtRest && agent.staysAtWork && (!among || among.includes(certain)) && await records.inTurn?.(certain, before?.rests ? before.at : 0).catch(() => false)) {
       if (isOvertaken()) return { ...here, disputed: true, chat: null };
       if (certain === last?.record && newest()) this.#known.set(pane, { ...now, record: certain, sure: true });
       return { ...here, chat: { conversation: nameOf(certain), records, record: certain, sure: true, agrees: false } };

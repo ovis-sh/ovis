@@ -94,7 +94,7 @@ it("tells where a turn ends, and that one began since, though nobody has said a 
   expect((await records.read(file, { after: after! }))!.runs).toEqual({ over: false });
 });
 
-it("says that a turn goes on until it ends or is broken off, however much is written after that", async () => {
+it("says that a turn goes on until it ends or is broken off, however much is written after that, and not where its program ended in the midst of it", async () => {
   const output = (at: number): string => lined("response_item", { type: "function_call_output", call_id: "c1", output: "x".repeat(30_000) }, { at }), late = [output(11), output(12), output(13)].join("");
   const told: unknown[] = [];
   for (const [n, lines] of [
@@ -108,9 +108,9 @@ it("says that a turn goes on until it ends or is broken off, however much is wri
     writeFileSync(file, "");
     let on = false;
     for (const line of lines.split(/(?<=\n)/)) { appendFileSync(file, line); on = await records.inTurn!(file); }
-    told.push([on, await records.inTurn!(first)]);
+    told.push([on, await records.inTurn!(first), await records.inTurn!(first, START + 13_000), await records.inTurn!(first, START + 30_000)]);
   }
-  expect(told).toEqual([[true, true], [true, true], [false, false], [false, false], [true, true]]);
+  expect(told).toEqual([[true, true, false, false], [true, true, true, false], [false, false, false, false], [false, false, false, false], [true, true, true, false]]);
 });
 
 it("gives nobody the words that Codex tells the model in their place, and them what they did instead", async () => {

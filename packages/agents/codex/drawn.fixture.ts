@@ -77,8 +77,8 @@ export function lowest({ cols, ruled, status, works, draft, asks, lists }: Drawn
 
 const AT = "2026-12-30T10:00:00.000Z";
 /** The lines of its record for what was said. A call has its answer only once that is there. */
-export const recorded = (said: readonly Said[], first = 0): object[] => said.flatMap((one, at): object[] => {
-  const item = (payload: object): object => ({ timestamp: AT, type: "response_item", payload }), event = (payload: object): object => ({ timestamp: AT, type: "event_msg", payload }), call = `call_${first + at}`;
+export const recorded = (said: readonly Said[], first = 0, timestamp = AT): object[] => said.flatMap((one, at): object[] => {
+  const item = (payload: object): object => ({ timestamp, type: "response_item", payload }), event = (payload: object): object => ({ timestamp, type: "event_msg", payload }), call = `call_${first + at}`;
   if ("user" in one) return [event({ type: "task_started", turn_id: call }), item({ type: "message", role: "user", content: [{ type: "input_text", text: one.user }] })];
   if ("answer" in one) return [item({ type: "message", role: "assistant", content: [{ type: "output_text", text: one.answer }] })];
   if ("over" in one) return [event({ type: "task_complete" })];

@@ -112,7 +112,7 @@ class Pane {
       writeFileSync(thread.path, `${JSON.stringify(head(thread.id, this.cwd, of && { id: of.id, lines: thread.first, bytes: readFileSync(of.path).length }))}\n`);
       thread.written = true;
     }
-    appendFileSync(thread.path, recorded(said, thread.said.length).map((line) => `${JSON.stringify(line)}\n`).join(""));
+    appendFileSync(thread.path, recorded(said, thread.said.length, new Date().toISOString()).map((line) => `${JSON.stringify(line)}\n`).join(""));
     thread.said.push(...said);
     this.list.query("INSERT INTO threads VALUES (?, ?, ?, 0, NULL, 1, ?, 'cli', ?, NULL) ON CONFLICT (id) DO UPDATE SET updated_at = excluded.updated_at").run(thread.id, thread.path, this.cwd, ++this.#written, thread.name);
   }

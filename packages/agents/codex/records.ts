@@ -373,9 +373,9 @@ export const records: Records = {
     return matches[0] ?? { begun: `${(await homeOf(running.processes)).at}#${id}` };
   },
   /** By its last beginning or end, however far up: a command may tell what it printed long after its turn was broken off. Of one that began further up than is looked there is nothing but what it writes. */
-  async inTurn(record) {
-    const { began, ended, wrote } = await standsOf(record) ?? {};
-    return !ended && (began !== undefined || wrote === true);
+  async inTurn(record, since = 0) {
+    const { at = 0, began, ended, wrote } = await standsOf(record) ?? {};
+    return !ended && at >= since && (began !== undefined || wrote === true);
   },
   /** A command says by its number that it runs on, also to a script of Codex's own, which may do so in turn; only what a script prints is here. */
   async leaves(record, since) {
