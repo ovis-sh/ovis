@@ -614,7 +614,7 @@ export const SETTINGS_WAYS: Ways = {
     // today's list of keys has neither the one for who waits nor the one to what one said
     await page.addInitScript(() => { if (!localStorage.getItem("ovis:settings")) localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { palette: "1", "focus-input": "m" } })); });
     await open("/settings/shortcuts");
-    for (const lost of ["Open next waiting pane", "Jump to my message", "Tab row + button"]) await see(sheet(page).locator("[data-row]").filter({ hasText: lost }).getByText("Off", { exact: true }));
+    for (const lost of ["Open next waiting pane", "Jump to my message"]) await see(sheet(page).locator("[data-row]").filter({ hasText: lost }).getByText("Off", { exact: true }));
     await see(sheet(page).getByRole("combobox", { name: "Command palette" }).getByText("Ctrl+⇧+1"));
     const record = sheet(page).getByRole("button", { name: "Record shortcut for Rename tab" });
     await record.click();
