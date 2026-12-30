@@ -43,18 +43,18 @@ describe("the properties of fixed bugs", () => {
 
 describe("how the properties are read", () => {
   const fix = fc.oneof(fc.integer({ min: 1, max: 99_999 }).map((n) => `#${n}`), fc.stringMatching(/^[\da-f]{7,40}$/).map((sha) => `commit ${sha}`));
-  const RUNS = ["test(", "it(", 'it.skipIf(process.platform === "win32")(', "test.each([1, 2])("], RESTS = ["test.skip(", "it.todo(", "it.skip.each([1])("];
+  const RUNS = ["test(", "it(", 'it.skipIf(process.platform === "win32")(', "test.if(true)(", "it.skipIf(false).each([1])(", "test.each([1, 2])("], RESTS = ["test.skip(", "it.todo(", "it.skip.each([1])(", "it.skipIf(true)(", "test.todoIf(true)(", "test.if(false)(", "it.skipIf(true).each([1, 2])("];
   const line = fc.record({ fixes: fc.uniqueArray(fix, { minLength: 1, maxLength: 3 }), way: fc.constantFrom(...RUNS, ...RESTS, "comment", "text", "unlisted"), quote: fc.constantFrom('"', "'", "`"), more: fc.boolean() });
 
   it("takes a fix from the names of tests that run, and from nothing else", () => {
-    fc.assert(fc.property(fc.array(line, { maxLength: 6 }), fc.boolean(), (lines, off) => {
+    fc.assert(fc.property(fc.array(line, { maxLength: 6 }), fc.constantFrom("", ".skip", ".skipIf(true)", ".skipIf(false)", ".if(false)"), (lines, off) => {
       const code = lines.map(({ fixes, way, quote, more }) => {
         const name = `${quote}keeps its word (${fixes.join(", ")})${more ? ", late as well" : ""}${quote}`;
         return way === "comment" ? `// test(${name}, () => {});` : way === "text" ? `const words = ${name};` : way === "unlisted" ? `it(${quote}as in ${fixes[0]}, here${quote}, () => {});` : `${way}${name}, () => {});`;
       }).join("\n");
       const expected = new Set(lines.flatMap(({ fixes, way }) => RUNS.includes(way) ? fixes : []));
       expect(fixesIn(testNames("a.property.test.ts", code))).toEqual(expected);
-      expect(fixesIn(testNames("a.property.test.ts", `describe${off ? ".skip" : ""}("all", () => {\n${code}\n});`))).toEqual(off ? new Set() : expected);
+      expect(fixesIn(testNames("a.property.test.ts", `describe${off}("all", () => {\n${code}\n});`))).toEqual(off === "" || off === ".skipIf(false)" ? expected : new Set());
     }));
   });
 

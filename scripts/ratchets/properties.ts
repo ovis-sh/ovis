@@ -29,11 +29,16 @@ const TEST_SIDE = /(?:[.-](?:test|fixture|fake|test-support|test-helpers)|^test-
 const FIX = /#\d+|commit [\da-f]{7,40}/g;
 const FIXES = /\((?:#\d+|commit [\da-f]{7,40})(?:, (?:#\d+|commit [\da-f]{7,40}))*\)/g;
 
-/** The words of `test.skipIf(…)("…")`: test, skipIf. */
-function wordsOf(callee: ts.Node): string[] {
-  if (ts.isIdentifier(callee)) return [callee.text];
-  if (ts.isPropertyAccessExpression(callee)) return [...wordsOf(callee.expression), callee.name.text];
-  return ts.isCallExpression(callee) ? wordsOf(callee.expression) : [];
+/** Whether these words of a call never let its test run: `skipIf(true)` is `skip` in more letters. */
+const NEVER: Readonly<Record<string, ts.SyntaxKind | null>> = { skip: null, todo: null, skipIf: ts.SyntaxKind.TrueKeyword, todoIf: ts.SyntaxKind.TrueKeyword, if: ts.SyntaxKind.FalseKeyword };
+
+/** What `test.skipIf(…)("…")` calls, and whether it can run at all. */
+function called(callee: ts.Node, given?: ts.Node): { word: string; runs: boolean } | null {
+  if (ts.isIdentifier(callee)) return { word: callee.text, runs: true };
+  if (ts.isCallExpression(callee)) return called(callee.expression, callee.arguments[0]);
+  if (!ts.isPropertyAccessExpression(callee)) return null;
+  const { text } = callee.name, before = called(callee.expression), never = Object.hasOwn(NEVER, text) && (NEVER[text] === null || given?.kind === NEVER[text]);
+  return before && { word: before.word, runs: before.runs && !never };
 }
 
 /** The names of a file's tests as they are written. One that is skipped, or still to be written, tests nothing. */
@@ -41,7 +46,7 @@ export function testNames(file: string, text: string): string[] {
   const source = parseSourceFile(file, text), names: string[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
-      const [word, ...how] = wordsOf(node.expression), runs = !how.includes("skip") && !how.includes("todo");
+      const { word, runs } = called(node.expression) ?? {};
       if (word === "describe" && !runs) return;
       if ((word === "test" || word === "it") && runs && node.arguments[0]) names.push(node.arguments[0].getText(source));
     }
