@@ -160,9 +160,9 @@ export function Whereabouts({ pc, away: isAway, watch }: { pc: PcView; away: boo
   useEffect(() => { setAsked(null); }, [update]);
   const ask = async (pressed: boolean): Promise<void> => {
     setAsked("asks");
-    const taken = await (renew ? renew() : fetch(`/api/machines/${encodeURIComponent(id!)}/update`, { method: "POST", headers: { "x-herdr-machine": "1", "x-herdr-update": "1" } }).then(({ ok }) => ok, () => false));
-    // nobody is told of a try that they did not make: another window may have begun it, or this device may not
-    if (!taken) setAsked(pressed ? "refused" : null);
+    const taken = await (renew ? renew() : fetch(`/api/machines/${encodeURIComponent(id!)}/update`, { method: "POST", headers: { "x-herdr-machine": "1", "x-herdr-update": "1" } }).then(({ ok }) => ok, () => null));
+    // nobody is told that a try they did not make was refused: another window may have begun it, or this device may not. One that did not get there is told
+    if (!taken) setAsked(pressed || taken === null ? "refused" : null);
   };
   // whoever has it before them wants to see it. One this device reaches by itself is looked after on the way there (apps/web/bridge/renewal.ts)
   const begins = away && connection === "update" && !watch && !renew && update === "offered" && brings === true;

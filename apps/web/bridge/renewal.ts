@@ -91,15 +91,17 @@ export class Renewal {
     // one that went wrong before is not begun again by every page that is opened
     if (!pressed && (wrong !== null || this.failures.get() === revision)) return this.#fail(revision);
     this.#wanted = revision;
+    // before it goes out: where no answer comes, the PC may have taken it on all the same, and is not asked twice
+    this.#asked = { at: this.now(), error: wrong };
     const taken = await ask("/api/updates/install", { method: "POST", headers: { "content-type": "application/json", [UPDATE_HEADER]: "1" }, body: JSON.stringify({ expected_revision: revision }), signal: AbortSignal.timeout(ANSWER_MS) });
     const { code } = taken.ok ? {} : (await taken.json().catch(() => null) as { error?: { code?: string } } | null)?.error ?? {};
-    if (taken.ok || code === "update_busy") {
-      this.#asked = { at: this.now(), error: wrong };
-      return this.#say("runs");
-    }
+    if (taken.ok || code === "update_busy") return this.#say("runs");
     // this device may not have it updated, and nobody is told of a try that they did not make
-    if (taken.status === 403) this.#idle = this.now() + IDLE_MS;
-    if (taken.status === 403) return this.#say(undefined);
+    if (taken.status === 403) {
+      this.#asked = undefined;
+      this.#idle = this.now() + IDLE_MS;
+      return this.#say(undefined);
+    }
     this.#asked = { at: -Infinity, error: wrong };
     this.#fail(revision);
   }

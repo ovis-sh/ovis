@@ -86,6 +86,22 @@ it("begins none again after the PC has forgotten what went wrong, nor on a page 
   expect(failed).toBeNull();
 });
 
+it("asks no second time where no answer came, and still sees that the PC took it on", async () => {
+  const lost = there({}, () => { throw new Error("the line broke"); });
+  await lost.look();
+  await lost.look();
+  expect([lost.installs.length, lost.states]).toEqual([1, []]);
+  lost.pc.told = { ...offer, phase: "building" };
+  await lost.look();
+  expect(lost.states).toEqual(["runs"]);
+  lost.renewal.close();
+  const never = there({}, () => { throw new Error("the line broke"); });
+  await never.look();
+  never.pc.at += 61_000;
+  await never.look();
+  expect([never.installs.length, never.states]).toEqual([1, ["failed"]]);
+});
+
 it("says nothing of a device that may not have it updated, and joins an update that runs already", async () => {
   const refused = there({}, () => Response.json({ error: { code: "forbidden" } }, { status: 403 }));
   await refused.look();

@@ -15816,6 +15816,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(asked.length, 3);
   } },
 
+  "an old Ovis on another PC whose update could not be asked for says so, and is asked again by a press": { async walk({ page, pc, pcs, open }) {
+    const hatch = pcs.get("hatch")!, desk = pc.entities.get("pc") as Pc;
+    hatch.old = true;
+    pc.put({ ...desk, others: desk.others!.map((other) => other.id === "hatch" ? { ...other, update: "offered", brings: true } : other) });
+    await page.addInitScript("const asks = fetch; let lost = 0; globalThis.fetch = (of, how) => String(of?.url ?? of).endsWith('/update') && ++lost === 1 ? Promise.reject(new TypeError('lost')) : asks(of, how);");
+    await open("/");
+    const row = page.getByRole("region", { name: "호스트해치" });
+    await see(row.getByText("Ovis there could not be updated."));
+    equal(hatch.updates, 0);
+    await row.getByRole("button", { name: "Update Ovis", exact: true }).tap();
+    await until(() => hatch.updates === 1);
+  } },
+
   "an old Ovis on another PC is updated by itself once it can be seen then, and only once": { async walk({ page, pc, pcs, open }) {
     const hatch = pcs.get("hatch")!, desk = pc.entities.get("pc") as Pc;
     hatch.old = true;
