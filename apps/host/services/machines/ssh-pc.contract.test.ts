@@ -217,8 +217,8 @@ describe.skipIf(!HAS_SSHD)("a PC over SSH", () => {
     // long after the last try, when any other PC would be tried at once
     machines["machines"].get(machine!.id)!.triedAt = -Infinity;
     machines.retryNow(machine!.id);
-    await Bun.sleep(1_000);
-    expect((await until(here, () => true)).retry_in_ms).toBeGreaterThan(9 * 60_000);
+    // a try begins at once, and takes the wait for the next one away
+    expect(machines.list().find(({ id }) => id === machine!.id)!.retry_in_ms).toBeGreaterThan(9 * 60_000);
     await patch(here, machine!.id, { enabled: true });
     await until(here, isOn);
   }, 90_000);
