@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fc } from "../protocol/property.test-helpers.ts";
-import { COLLIE } from "../wire/v1.ts";
+import { type Allows, COLLIE } from "../wire/v1.ts";
 import { runtimeOf } from "./collie.fixture.ts";
 import { Collies } from "./collie.ts";
 import { core } from "./core.ts";
-import { Disk, isDocument } from "./disk.fixture.ts";
+import { Disk, isDocument, type Refusal } from "./disk.fixture.ts";
 import { herdr } from "./herdr.ts";
 import type { Host, Next } from "./index.ts";
 import { type Agent, asks, played } from "./played.fixture.ts";
@@ -115,11 +115,12 @@ function damaged(name: string, whole: string, how: Damage): { text: string; lost
   if (isLines) return how.is === "cut" ? { text, lost: null } : { text: `${text}\n${whole}`, lost: text.split("\n").some(Boolean) ? partsOf(text) : null };
   return { text, lost: how.is === "empty" ? [] : text === whole ? null : partsOf(text) };
 }
-/** Checks that the log names the document, and that what nobody can read is there still. */
-function saysAndKeeps(name: string, lost: string[] | null, disk: Disk): void {
-  expect(warned.mock.calls.flat().map(String).some((said) => said.includes(name)), `The log says: ${warned.mock.calls.flat().join("\n")}`).toBe(lost !== null);
+/** Checks that the log names the document. */
+function says(name: string, isLost: boolean): void { expect(warned.mock.calls.flat().map(String).some((said) => said.includes(name)), `The log says: ${warned.mock.calls.flat().join("\n")}`).toBe(isLost); }
+/** Checks that what nobody can read is there still. */
+function keeps(lost: readonly string[], disk: Disk): void {
   const left = [...disk.files().values()];
-  for (const part of lost ?? []) expect(left.some((one) => one.includes(part)), `${part} is gone`).toBe(true);
+  for (const part of lost) expect(left.some((one) => one.includes(part)), `${part} is gone`).toBe(true);
 }
 
 it("starts and goes on whatever is in one of its documents, says which it could not read, and loses nothing of that (#3438)", async () => {
@@ -135,7 +136,8 @@ it("starts and goes on whatever is in one of its documents, says which it could 
       const wasCalled = await minute(ovis);
       // without a key no device can be called, nor where nobody can say which there are
       if ((how.is !== "other" && how.is !== "part") || (name !== "vapid.json" && name !== "next-alerts.json")) expect(wasCalled).toBe(true);
-      saysAndKeeps(name, lost, disk);
+      says(name, lost !== null);
+      keeps(lost ?? [], disk);
     } finally { await ovis.next.stop(); }
   }), { numRuns: 90, examples: each(names) });
 });
@@ -182,23 +184,52 @@ const COLLIES = {
   "collies.json": '{"others":[{"id":"collie-0a0a0a0a","name":"Shop","about":"Orders","face":"tan","at":1,"state":"there","request":"shop"}]}',
 };
 
-it.skipIf(platform === "win32")("has Collie whatever is in what is kept of it, which asks before each thing where nobody can say what was chosen (#3438)", async () => {
+/** Ovis is started: where the disk refuses what is written then, and what somebody chooses there that Collie may do. */
+interface Start { refuses: Refusal | null; chooses: Allows | null }
+const start: fc.Arbitrary<Start> = fc.record({ refuses: fc.constantFrom(null, null, "open", "write", "flush", "rename"), chooses: fc.constantFrom(null, null, "ask", "small", "all") });
+
+it.skipIf(platform === "win32")("has Collie whatever is in what is kept of it, which asks before each thing where nobody can say what was chosen, until somebody chooses anew, however often Ovis starts (#3438)", async () => {
   const names = Object.keys(COLLIES);
-  await fc.assert(fc.asyncProperty(fc.constantFrom(...names), damage, async (name, how) => {
-    const { text, lost } = damaged(name, COLLIES[name as keyof typeof COLLIES], how), isOwn = name === "session.json", hasParts = isOwn && how.is === "other" && how.text.startsWith("{");
-    warned.mockClear();
-    const folder = folderOf(new Map([...Object.entries(COLLIES), [name, text]])), homes = folderOf([]), place = (id: string) => ({ folder: id === COLLIE ? folder : join(homes, `notes-${id}`), home: join(homes, id) });
-    using disk = new Disk(folder);
-    const collies = new Collies(runtimeOf(), { ...place(COLLIE), closed: [], born: () => null }, () => {}, { list: join(folder, "collies.json"), homes, home: (id) => place(id).home, make: place });
-    const { panes } = await collies.runtime.read();
-    expect(panes.map(({ id, allows }) => [id, allows!.now])).toEqual([[COLLIE, isOwn && lost ? "ask" : "all"], ...!isOwn && lost ? [] : [["collie-0a0a0a0a", "small"]]]);
-    // the person chooses anew. Each of its parts may be missing, so an object without any is never another version's
-    const talk = collies.talk(collies.runtime, collies.questions, collies.chats, new Receipts(null), new Turns()), { result } = await talk.allow(COLLIE, { request: "one", allows: "small", turn: panes[0]!.allows!.turn });
-    expect(result).toBe(isOwn && (how.is === "other" || how.is === "part") && !hasParts ? "refused" : "delivered");
-    expect(await collies.change(COLLIE, { name: "Bori", about: "", face: "tan" }).then(() => true, () => false)).toBe(isOwn || !lost);
-    saysAndKeeps(name, hasParts ? null : lost, disk);
-    await collies.stop();
-  }), { numRuns: 60, examples: each(names) });
+  await fc.assert(fc.asyncProperty(fc.constantFrom(...names), damage, fc.array(start, { minLength: 1, maxLength: 4 }), async (name, how, starts) => {
+    const { text, lost } = damaged(name, COLLIES[name as keyof typeof COLLIES], how), isOwn = name === "session.json";
+    // each of its parts may be missing, so an object without any is never another version's
+    const hasParts = isOwn && how.is === "other" && how.text.startsWith("{"), stays = (how.is === "other" || how.is === "part") && !hasParts;
+    const folder = folderOf(new Map([...Object.entries(COLLIES), [name, text]])), homes = folderOf([]);
+    const begin = (at: string): Collies => {
+      const place = (id: string) => ({ folder: id === COLLIE ? at : join(homes, `notes-${id}`), home: join(homes, id) });
+      return new Collies(runtimeOf(), { ...place(COLLIE), closed: [], born: () => null }, () => {}, { list: join(at, "collies.json"), homes, home: (id) => place(id).home, make: place });
+    };
+    using disk = new Disk(folder, true);
+    let allows: Allows = isOwn && lost ? "ask" : "all";
+    /** What it may be allowed after each step of the disk. */
+    const may: string[][] = [[allows]];
+    for (const [before, { refuses, chooses }] of starts.entries()) {
+      warned.mockClear();
+      disk.refuses = refuses;
+      const collies = begin(folder), { panes } = await collies.runtime.read(), was = allows;
+      expect(panes.map(({ id, allows }) => [id, allows!.now])).toEqual([[COLLIE, allows], ...!isOwn && lost ? [] : [["collie-0a0a0a0a", "small"]]]);
+      if (before === 0) says(name, lost !== null && !hasParts);
+      if (chooses) {
+        const talk = collies.talk(collies.runtime, collies.questions, collies.chats, new Receipts(null), new Turns()), { result } = await talk.allow(COLLIE, { request: "one", allows: chooses, turn: panes[0]!.allows!.turn });
+        expect(result).toBe(refuses || (isOwn && stays) ? "refused" : "delivered");
+        if (result === "delivered") allows = chooses;
+      }
+      expect(await collies.change(COLLIE, { name: "Bori", about: "", face: "tan" }).then(() => true, () => false)).toBe(!refuses && (isOwn || !lost));
+      await collies.stop();
+      while (may.length < disk.left.length) may.push([was, allows]);
+    }
+    if (!hasParts) keeps(lost ?? [], disk);
+    // nor is it another one's choice after a power cut at any of them
+    let last = "";
+    for (const [step, left] of disk.left.entries()) {
+      const there = [...left].filter(([file]) => !file.endsWith(".tmp")), now = JSON.stringify(there);
+      if (now === last) continue;
+      last = now;
+      const collies = begin(folderOf(there));
+      expect(may[step]).toContain((await collies.runtime.read()).panes[0]!.allows!.now);
+      await collies.stop();
+    }
+  }), { numRuns: 80, examples: each(names).map(([name, how]): [string, Damage, Start[]] => [name, how, [{ refuses: null, chooses: null }, { refuses: null, chooses: "small" }]]) });
 });
 
 /** The runtimes that keep something themselves, each with what stands in for its program and what it had written. */
@@ -239,7 +270,8 @@ it("tells the panes of herdr and of herdr-core whatever is in what it keeps of t
       went = true;
       // it is told by the id that it had
       expect(await told(runtime)).toEqual([[id, "claude", name === "next-widths.json" ? "idle" : "done"]]);
-      saysAndKeeps(name, lost, disk);
+      says(name, lost !== null);
+      keeps(lost ?? [], disk);
     }), { numRuns: 60, examples: each(names) });
   }
 });
