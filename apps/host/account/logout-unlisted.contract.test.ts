@@ -80,6 +80,18 @@ test("a list put back while the new one is on its way to the disk stays too", as
   expect([readFileSync(path, "utf8"), devices.failsClosed, intent(dir)]).toEqual([saved, true, true]);
 });
 
+test("a list restored between the last check and publication stays too", async () => {
+  const { dir, restarted, saved } = await unlistedPc();
+  const { devices } = restarted.app.context.services, path = join(dir, ACCOUNT_DEVICES_FILE), link = privateStateFs.linkSync;
+  await logOut(dir);
+  const raced = spyOn(privateStateFs, "linkSync").mockImplementation((from, to) => {
+    writeFileSync(path, saved, { mode: 0o600 });
+    link(from, to);
+  });
+  try { devices.startOver(); } finally { raced.mockRestore(); }
+  expect([readFileSync(path, "utf8"), devices.failsClosed, intent(dir)]).toEqual([saved, true, true]);
+});
+
 test("where the disk takes the new list but not the end of the logout, the next pairing at the PC ends it", async () => {
   const { dir, restarted } = await unlistedPc();
   const { devices } = restarted.app.context.services, rename = privateStateFs.renameSync;
