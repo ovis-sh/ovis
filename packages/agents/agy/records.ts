@@ -207,7 +207,7 @@ function activity(line: Json): Told[] {
   return [];
 }
 
-const readRecords = (): Records => jsonlRecords({
+const readRecords = () => jsonlRecords({
   of, tell: (line) => [...tell(line), ...activity(line)], about, steers: true,
   // going back to an earlier message counts on from its step
   place: (line) => ({ id: String(line["step_index"]), parent: line["step_index"] > 0 ? String(line["step_index"] - 1) : null, prompt: line["type"] === "USER_INPUT" }),

@@ -1,4 +1,4 @@
-import { expect, it } from "bun:test";
+import { expect, it, spyOn } from "bun:test";
 import { appendFileSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Chats, nameOf } from "../../../packages/api/chats.ts";
@@ -60,15 +60,16 @@ it.skipIf(process.platform !== "linux")("displays the resumed AGY record without
       process.env["ANTIGRAVITY_APP_DATA_DIR"] = root;
       expect(await recovered.hasLeft("p", result.conversation)).toBe(true);
       await command("close");
-      const idleStart = performance.now(), firstIdle = await recovered.read("p");
+      const firstIdle = await recovered.read("p");
       expect(firstIdle).toMatchObject({ conversation: result.conversation, entries: result.entries });
       expect(await recovered.marks(["p"])).toEqual(new Map([["p", `held.${result.conversation}`]]));
-      await Bun.sleep(3_100);
+      const later = Date.now() + 3_100;
+      using clock = spyOn(Date, "now").mockReturnValue(later);
       expect(await recovered.read("p")).toMatchObject({ conversation: result.conversation, entries: result.entries });
       expect(await recovered.read("p", { conversation: result.conversation!, after: result.after! })).toMatchObject({ fresh: false, entries: [] });
       expect((await new Chats(proving(runtime)).read("p")).from).toBe("screen");
       expect(await recovered.hasLeft("p", result.conversation)).toBe(true);
-      console.log(`Kept the same read-only page across ${(performance.now() - idleStart).toFixed(0)}ms with SQLite closed`);
+      clock.mockRestore();
       await command("initial");
       appendFileSync(path, line(2, "USER_INPUT", "What is new?") + line(3, "PLANNER_RESPONSE", "The newer answer."));
       expect((await recovered.read("p", { conversation: result.conversation!, after: result.after! })).entries.at(-1)).toMatchObject({ text: "The newer answer." });
