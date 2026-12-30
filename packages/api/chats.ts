@@ -106,7 +106,7 @@ export class Chats {
     const here = { terminal, folder: running.folder, processes: running.processes, agent, program };
     const newest = (): boolean => (this.#known.get(pane)?.order ?? 0) < order;
     const now = { pid: pid ?? (same ? last.pid : undefined), agent: agent.id, mark, busy, rests: isAtRest, at, order };
-    const among = proof != null && typeof proof === "object" && "among" in proof ? proof.among : undefined;
+    const several = proof != null && typeof proof === "object" && "among" in proof ? proof : undefined, among = several?.among;
     const hint = proof != null && typeof proof === "object" && "hint" in proof ? proof.hint : undefined;
     if (proof != null && !(typeof proof === "object" && ("among" in proof || "hint" in proof))) {
       const record = typeof proof === "string" ? proof : "path" in proof ? proof.path : undefined;
@@ -165,8 +165,8 @@ export class Chats {
     // One that stays in its conversation at work is in the one that it was in for certain as long as a turn goes on there, whatever
     // its tools print, it quotes or a dialog covers, and also where the runtime does not know that it works. A turn that
     // was open while it rested there goes on only if something was written since.
-    const certain = view?.record ?? showed?.record ?? (last?.sure && !named ? known : undefined), before = view ? undefined : showed ?? last;
-    if (certain && !beside && !isAtRest && agent.staysAtWork && (!among || among.includes(certain)) && await records.inTurn?.(certain, before?.rests ? before.at : 0).catch(() => false)) {
+    const certain = view?.record ?? showed?.record ?? (last?.sure && !named ? known : undefined), before = view ? undefined : showed ?? last, stays = agent.staysAtWork === true && !several?.moves;
+    if (certain && !beside && !isAtRest && stays && (!among || among.includes(certain)) && await records.inTurn?.(certain, before?.rests ? before.at : 0).catch(() => false)) {
       if (isOvertaken()) return { ...here, disputed: true, chat: null };
       // what was known of another one before is over. What its display alone names is never put in its place
       if (newest()) { if (certain === last?.record) this.#known.set(pane, { ...now, record: certain, sure: true }); else this.#known.delete(pane); }
@@ -176,7 +176,7 @@ export class Chats {
     // to look through all that an agent has written is much work, and most panes stand still. A record may come later than what the
     // screen shows of it, so each second counts after a change, and before something is typed. A clock that was put back counts as one.
     // One that stays in its conversation while it works changes all the time: once it is in a turn, one look at each change is enough
-    const isKept = known !== undefined && !said && !fresh && !beside, inTurn = busy && agent.staysAtWork === true;
+    const isKept = known !== undefined && !said && !fresh && !beside, inTurn = busy && stays;
     const shows = isKept && known !== undefined ? [await records.mark(known).catch(() => at), this.writes.get(known), inTurn ? agent.steady?.(terminal) ?? terminal : terminal].join("\0") : "";
     const stands = isKept ? [known, state.agent, mark, status, background, JSON.stringify(running), inTurn || shows].join("\0") : undefined;
     const still = this.#still.get(pane), stood = still && still.stands === stands && still.at <= at ? still.from : at;

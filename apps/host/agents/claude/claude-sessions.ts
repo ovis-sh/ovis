@@ -981,6 +981,17 @@ export async function claudeMovedSession(configDir: string, pid: number, record:
 }
 
 /**
+ * The jobs of which the terminal of this Claude shows one now, once its conversation moved to `job`: all that are watched,
+ * as nothing says which of several terminals shows which. Null where it shows none, but its list of agents; undefined
+ * where no file tells, as of a Claude Code that keeps none of who looks at a job.
+ */
+export async function claudeShownJobs(configDir: string, pid: number, job: string): Promise<readonly JobWorker[] | null | undefined> {
+  const terminals = await attachedTerminals(configDir, pid).catch(() => undefined);
+  if (!terminals?.own) return terminals && null;
+  return (await jobWorkers(configDir, job).catch(() => undefined))?.filter(({ unwatched }) => !unwatched);
+}
+
+/**
  * The session a pane's one Claude process names in its own PID record, which Claude rewrites when
  * /clear or /resume switches it to another session in the same process, or, for a `claude attach`
  * client, the session of the job it opened (claudeAttachSession), or, for one whose conversation moved to a

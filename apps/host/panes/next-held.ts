@@ -8,7 +8,7 @@ import { isReadable } from "../../../packages/agents/grok/store.ts";
 import { selected as opencodeRecord } from "../../../packages/agents/opencode/records.ts";
 import type { Running, Runtime } from "../../../packages/api/runtime.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
-import { claudeForegroundSession, claudeProcessRecord, defaultClaudeConfigDir, ownedClaudeFile, processClaudeConfigDir } from "../agents/claude/claude-sessions.ts";
+import { claudeForegroundSession, claudeMovedSession, claudeProcessRecord, claudeShownJobs, defaultClaudeConfigDir, ownedClaudeFile, processClaudeConfigDir } from "../agents/claude/claude-sessions.ts";
 import { claudeProjectDir, claudeTranscriptFile, processClaudeProjectName } from "../agents/claude/claude-store.ts";
 import { claudeProcesses } from "../agents/claude/transcript-claude.ts";
 import { resumedAgyRecord } from "../agents/agy/agy-resume-evidence.ts";
@@ -148,7 +148,18 @@ const readers: Readonly<Record<string, Reader>> = {
     const written = async (id: string): Promise<string | null> => await ownedClaudeFile(at(id)).catch(() => false) ? at(id) : claudeTranscriptFile(home, id, [folder], dir, { selected: id }, undefined, project);
     const id = await claudeForegroundSession([only]), path = id && await written(id);
     if (path) return path;
-    return id ? { begun: at(id, (await claudeProcessRecord(home, pid, dir))?.cwd ?? folder) } : undefined;
+    const note = await claudeProcessRecord(home, pid, dir), begun = id ? { begun: at(id, note?.cwd ?? folder) } : undefined;
+    if (!note?.parkedJobId) return begun;
+    // It moved to the background: the note stays on the one before, whatever its terminal shows since. That one holds all
+    // that was said until the job writes something of its own.
+    const moved = await claudeMovedSession(dir, pid, note);
+    if (begun) return moved?.begun && await written(note.sessionId) || begun;
+    const jobs = await claudeShownJobs(dir, pid, note.parkedJobId);
+    if (jobs === null) return null;
+    const shown = jobs?.map(({ sessionId }) => sessionId) ?? (moved ? [moved.session] : []);
+    const found = await Promise.all([...shown.map(written), claudeTranscriptFile(home, note.sessionId, [folder], dir, null, undefined, project)].map((path) => path.catch(() => null)));
+    const among = [...new Set(found.filter((path) => path !== null))];
+    return among.length ? { among, moves: true } : null;
   },
   async pi(pane, running, _kind, fresh) {
     const session = await piTranscriptPath(pane, undefined, { processInfo: foreground(pane, running), confirmExtensionSession: fresh, allowFresh: true });

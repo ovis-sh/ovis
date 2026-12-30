@@ -270,8 +270,8 @@ export type Press = { at: string } & ({ key: string; last?: true } | { text: str
 export interface Picture { type: string; data: string }
 
 /** One file or database row, an identified but unwritten conversation, several files of which its program has each open
- * and the screen tells one (`among`), a conflict (null), or no evidence (undefined). */
-export type Claim = string | { path: string; as: string } | { begun: string } | { among: readonly string[] } | null | undefined;
+ * and the screen tells one (`among`; `moves`: it goes from one to another at work as well), a conflict (null), or no evidence (undefined). */
+export type Claim = string | { path: string; as: string } | { begun: string } | { among: readonly string[]; moves?: true } | null | undefined;
 
 export interface Records {
   /** Records that may be the pane's, likeliest first. Which one it is, the screen decides: `read` it and compare, or ask what it is `known` by. */

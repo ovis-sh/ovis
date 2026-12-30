@@ -4,7 +4,7 @@
  * processes run; only the runtime, and the process table of Windows, are stand-ins.
  */
 import { afterAll, afterEach, beforeAll, expect, it, mock, setSystemTime, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Chats, nameOf } from "../../../packages/api/chats.ts";
@@ -21,7 +21,7 @@ interface Process { pid: number; argv: string[] }
 const isLinux = process.platform === "linux", NAMES = ["HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR"], before = NAMES.map((name) => process.env[name]), running: number[] = [];
 let root = "", count = 0;
 /** Programs that stand in for a Claude, for what starts one, and for the `hc attach` of another terminal. Of a script also the number of its Claude. */
-let front = 0, beside = 0, wrapper = 0, viewer = 0, script: number[] = [], ownStore: number[] = [];
+let front = 0, beside = 0, wrapper = 0, viewer = 0, workers: number[] = [], script: number[] = [], ownStore: number[] = [];
 
 const start = (pid: number): string => readFileSync(`/proc/${pid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19]!;
 /** One that waits, once it stands there with what it was given: its number, and the one that it says first. */
@@ -45,6 +45,7 @@ beforeAll(async () => {
     waits(), waits(), waits({ HERDR_AGENT: "claude" }), waits({ XDG_RUNTIME_DIR: "/run/user/1000", XDG_CONFIG_HOME: "/nonexistent/config" }),
     waits({}, launches("", "(exec -a claude bash -c 'read -r line' -p 'Name this session' <&3) &")), waits({}, launches(`CLAUDE_CONFIG_DIR='${join(root, "stores", "of the script")}'`)),
   ]);
+  workers = (await Promise.all([waits(), waits()])).map(([pid]) => pid);
 });
 afterEach(() => { mock.restore(); setSystemTime(); });
 afterAll(() => {
@@ -96,7 +97,7 @@ type Shown = Awaited<ReturnType<typeof shown>>;
 async function refuses(chats: Chats, step: number, page: string | null, own: string | null): Promise<void> {
   if (step % 2 === 1 && page !== null && page !== own) expect([step, page, await chats.hasLeft("p", page)]).toEqual([step, page, true]);
 }
-const certain = (conversation: string, isEmpty = false): Shown => ({ from: "record", conversation, isEmpty, takes: true });
+const certain = (conversation: string, isEmpty = false): Shown => ({ from: "record", conversation, isEmpty, takes: true }), TERMINAL: Shown = { from: "screen", conversation: null, isEmpty: false, takes: false };
 
 const SHELL: Process = { pid: 73_244, argv: ["C:\\Program Files\\PowerShell\\7\\pwsh.exe"] }, EXE = "C:\\Users\\demo\\.local\\bin\\claude.exe", BEGAN = 1_793_000_000_000;
 const row = (pid: number, parent: number, path: string, more = "") => ({ pid, parent, path, commandLine: `"${path}"${more}`, started: BEGAN + pid });
@@ -202,4 +203,96 @@ it.skipIf(!isLinux)("takes what herdr tells of a Claude that hides itself for th
       if (unseen) { setSystemTime(Date.now() + 4_000); borne = ""; } else if (!isLong || alone.length > 0 || report !== own) borne = alone.length === 0 && printed.length === 0 && report === own ? own : "";
     }
   }), { numRuns: 60, examples: [["herdr", false, [{ ...plain, what: "runs `claude -p`" }]], ["herdr", false, [{ ...plain, what: "branches" }]], ["herdr", true, [{ ...plain, what: "fills the screen" }]], ["herdr", false, [{ ...plain, what: "reads an earlier one", prints: "alone" }]], ["herdr-core", false, [{ ...plain, what: "runs `claude -p`", prints: "alone" }]], ["herdr", false, [{ ...plain, what: "branches", unseen: true }, { ...plain, what: "fills the screen" }]]] });
+});
+
+/**
+ * What becomes of a conversation that `←` moved to a job in the background, as Claude Code 2.1.345 to 2.1.355 writes it down (claude-shown-job.ts):
+ * the note of the pane's own Claude stays on the one before, and its terminal shows its list of agents, that job or another one.
+ */
+const goes = fc.record({
+  what: fc.constantFrom("leaves it", "opens its own", "opens another", "opens another", "says", "says", "clears", "fills the screen", "goes back to the one before", "a second terminal opens the same", "a second terminal opens another", "the second one leaves"),
+  /** A terminal came or left just now, and the jobs' workers still say of that what they said before. */
+  late: fc.boolean(), /** For the runtime it is at work all the while, and nothing has changed. */ same: fc.boolean(),
+});
+
+it.skipIf(!isLinux)("shows of a Claude whose conversation went on in the background what its terminal shows, or nothing, and never the one it left (#7507, #1057)", async () => {
+  const scene = fc.record({ /** herdr goes on naming the one before. */ told: fc.boolean(), /** An older Claude Code keeps no files of who looks at a job. */ keeps: fc.boolean(), /** The job begins with all that was said before. */ copies: fc.boolean(), begins: fc.constantFrom("in its own conversation", "at its list of agents", "with one in the background, by `/resume`") });
+  const seen = { told: true, keeps: true, copies: false, begins: "at its list of agents" } as const, settled = (...all: ("opens its own" | "opens another" | "says" | "a second terminal opens another")[]) => all.map((what) => ({ what, late: false, same: false }));
+  const clock = performance.now.bind(performance);
+  let later = 0;
+  spyOn(performance, "now").mockImplementation(() => clock() + later);
+  await fc.assert(fc.asyncProperty(scene, fc.array(goes, { maxLength: 4 }), async ({ told, keeps, copies, begins }, events) => {
+    const cwd = `/work/${count}`, home = join(root, ".claude"), claude = store(home, cwd), journals = join(home, "daemon", "attach-journal"), old = talk(), phantom = talk(), lines = words("the first talk", 1), resumes = begins.endsWith("`/resume`");
+    rmSync(join(home, "daemon"), { recursive: true, force: true });
+    const job = (of: string, said: string[], isWritten: boolean) => { const first = talk(); return { of, first, session: first, said, isWritten }; }, own = job("its own job", lines, false), other = job("another job", words("another job", 1), true);
+    const link = (to: string): object => ({ type: "continued-in", sessionId: old, continuedInSessionId: to });
+    /** What the terminal shows: the conversation of its own process, its list of agents, or a job. */
+    let shows: "itself" | "agents" | typeof own = "itself", second: typeof own | undefined, parked: string | undefined, isLong = false, looked: (typeof own | undefined)[] = [];
+    claude.write(other.first, other.said);
+    if (resumes) {
+      claude.write(old, ["<command-name>/resume</command-name>", `<local-command-stdout>Opening "What does it say", running in the background (${other.first.slice(0, 8)})</local-command-stdout>`], "cli", link(phantom));
+      [shows, parked] = [other, phantom];
+    } else claude.write(old, lines);
+    const now: Now = { folder: cwd, processes: [{ pid: front, argv: ["claude"] }], terminal: "", turn: 0, report: told ? old : undefined }, runtime = over("herdr", now), chats = new Chats(runtime);
+    let page: string | null = null;
+    for (const [n, { what, late, same }] of [{ what: begins === "at its list of agents" ? "leaves it" as const : "", late: false, same: false }, ...events].entries()) {
+      // what was certain a moment ago stays on the page for three seconds
+      later += 4_000;
+      setSystemTime(Date.now() + 4_000);
+      const at = shows;
+      switch (what) {
+        case "leaves it":
+          if (at === "itself") { claude.write(old, lines, "cli", link(own.first)); parked = own.first; }
+          [shows, isLong] = ["agents", false];
+          break;
+        case "opens its own": if (at === "agents" && parked === own.first) shows = own; break;
+        case "opens another": if (at === "agents") shows = other; break;
+        case "says":
+          if (typeof at !== "object") break;
+          [at.said, isLong] = [[...at.said, ...words(at.of, at.said.length / 2 + 2).slice(-2)], false];
+          claude.write(at.session, copies || at === other ? at.said : at.said.slice(at.session === own.first ? lines.length : 0));
+          at.isWritten = true;
+          break;
+        case "clears": if (typeof at === "object") { Object.assign(at, { session: talk(), said: [], isWritten: false }); isLong = false; } break;
+        case "fills the screen": isLong = typeof at === "object" && at.said.length > 0; break;
+        case "goes back to the one before": if (at === "agents" && !resumes) [shows, parked] = ["itself", undefined]; break;
+        case "a second terminal opens the same": if (parked === own.first) second = own; break;
+        case "a second terminal opens another": second = other; break;
+        case "the second one leaves": second = undefined; break;
+      }
+      const looks = [typeof shows === "object" ? shows : undefined, second], isLate = late && keeps, watched = isLate ? looked : looks;
+      looked = looks;
+      claude.note(front, start(front), { sessionId: old, ...parked && { parkedJobId: parked.slice(0, 8) } });
+      for (const [n, one] of [own, other].entries()) {
+        const id = one.first.slice(0, 8), pid = workers[n]!;
+        if (one === own && parked !== own.first) { rmSync(join(home, "sessions", `${pid}.json`), { force: true }); continue; }
+        claude.note(pid, start(pid), { kind: "bg", sessionId: one.session, jobId: id, startedAt: Date.now() - 60_000, status: "idle", ...keeps && !watched.includes(one) && { unwatched: true } });
+        mkdirSync(join(home, "jobs", id), { recursive: true });
+        writeFileSync(join(home, "jobs", id, "state.json"), JSON.stringify({ state: "working", sessionId: one.first, resumeSessionId: one.session }));
+      }
+      if (keeps) {
+        rmSync(journals, { recursive: true, force: true });
+        mkdirSync(journals, { recursive: true });
+        for (const [n, pid] of [front, beside].entries()) if (looks[n]) writeFileSync(join(journals, `${pid}.json`), JSON.stringify({ surface: "fleet", pid, procStart: start(pid) }));
+        utimesSync(journals, new Date(), new Date(Date.now() - (isLate ? 0 : 60_000)));
+      }
+      const agents = ["  Claude Code v2.1.357", "", "  Working", ...[own, other].map(({ of, said }) => `  ✻ ${keeps ? said.join("  ") : of}`), "", ...box].join("\n");
+      Object.assign(now, { turn: now.turn + Number(!same), busy: isLong || same || (events[0]?.same ?? false), terminal: shows === "itself" ? screen(lines) : shows === "agents" ? agents : isLong ? filled : screen(shows.said) });
+      // until a job has written something of its own, the one before holds all that was said
+      const truth = shows === "itself" ? old : shows === "agents" ? null : shows.isWritten || shows.said.length === 0 ? shows.session : old;
+      // its words stand there, and the files say between which jobs they choose
+      const isTold = shows === "itself" || (typeof shows === "object" && shows.said.length > 0 && !isLong && !isLate && (keeps || (shows === own ? parked === own.first : resumes)));
+      await refuses(chats, n, page, truth && claude.name(truth));
+      for (const look of [chats, new Chats(runtime)]) {
+        const found = await shown(look), step = `${what}, ${isLate ? "just now" : "a while ago"}`;
+        if (look === chats) page = found.conversation;
+        if (truth === null) expect([step, found]).toEqual([step, TERMINAL]);
+        else if (isTold) expect([step, found]).toEqual([step, certain(claude.name(truth))]);
+        else if (found.conversation !== null) expect([step, found.conversation]).toEqual([step, claude.name(truth)]);
+      }
+    }
+  }), { numRuns: 16, examples: [
+    [seen, settled("opens its own", "says", "a second terminal opens another")], [seen, []], [seen, settled("opens another")], [{ ...seen, keeps: false, begins: "with one in the background, by `/resume`" }, []],
+    [{ ...seen, keeps: false, begins: "in its own conversation" }, [{ what: "leaves it", late: false, same: true }]],
+  ] });
 });
