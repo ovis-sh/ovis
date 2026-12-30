@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { fc } from "../../protocol/property.test-helpers.ts";
 import { agentOf } from "../index.ts";
+import { UNREADABLE } from "../screen.ts";
 import { shows, wrapped } from "../shown.fixture.ts";
 
 const omp = agentOf("omp")!;
@@ -109,7 +110,7 @@ test("omp's approval card has each line of what it is to do, or says that omp le
   ] });
 });
 
-test("whatever keys omp was given, an answer on its approval card does what it says, or there is no card (#2106)", () => {
+test("whatever keys omp was given, an answer on its approval card does what it says, or the terminal's screen stands there with none (#2106)", () => {
   const key = fc.constantFrom("up", "down", "enter", "escape", "ctrl+enter", "ctrl+q", "ctrl+y", "ctrl+p", "ctrl+n", "space", "tab", "y", "alt+enter");
   const usually = (one: string): fc.Arbitrary<string> => fc.oneof({ weight: 5, arbitrary: fc.constant(one) }, { weight: 1, arbitrary: key });
   const approve = fc.oneof({ weight: 2, arbitrary: fc.constant(USUAL.approve) }, { weight: 3, arbitrary: fc.uniqueArray(key, { minLength: 1, maxLength: 3 }) });
@@ -120,7 +121,7 @@ test("whatever keys omp was given, an answer on its approval card does what it s
     const { screen } = drawn(now), asked = omp.question!(screen) || null, { up, down, select, deny, approve } = first.bound, isUsual = Object.entries(USUAL).every(([name, key]) => String(first.bound[name as keyof Bound]) === String(key));
     // a card is there wherever the row of the keys has room for those that approve
     if (isUsual && screen.includes(`${approve.map((key) => keyed(key, first.signs)).join("/")} a`)) expect(asked?.options).toHaveLength(choices.length);
-    if (!asked) return;
+    if (!asked?.options.length) return expect(asked).toEqual(UNREADABLE);
     let took: Choice | undefined;
     for (let presses = 0; presses < 9 && !took; presses++) {
       const press = omp.press!(drawn(now).screen, { options: [String(choices.indexOf(wanted) + 1)], text: null });

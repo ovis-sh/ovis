@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { asProse, type Cell, cells, joined, linesOf, paragraphs, SENDS, showsText, unwrapped } from "../screen.ts";
+import { asProse, type Cell, cells, joined, linesOf, paragraphs, SENDS, showsText, UNREADABLE, unwrapped } from "../screen.ts";
 import { answersIn, type Box, boxOn, POINTER, type Row } from "./box.ts";
 
 /** A question, and how it stands. */
@@ -27,7 +27,8 @@ const one = { many: false, write: false, ticks: [], own: null };
 function dialogOn(screen: Screen): Dialog | null {
   const box = boxOn(linesOf(screen));
   if (!box) return null;
-  if (box.title.startsWith("Allow tool: ")) return approval(box);
+  // it waits all the same where the pane has no room for all of its keys, or one of them does two things
+  if (box.title.startsWith("Allow tool: ")) return approval(box) ?? (/^\S+\/\S+ choose\b/.test(joined(box.parts.at(-1)!)) ? { ...one, asked: UNREADABLE, cursor: 0 } : null);
   if (box.title.startsWith("Custom answer: ")) return words(box);
   return /^Ask\b/.test(box.title) ? box.parts.length === 1 ? form(box) : ask(box) : null;
 }
