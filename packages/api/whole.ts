@@ -2,8 +2,9 @@ import { readFile, stat } from "node:fs/promises";
 import type { Asked, Records } from "../agents/agent.ts";
 import { legible } from "../agents/legible.ts";
 import { asksWithin } from "../agents/work.ts";
+import { asksIn } from "../wire/asks.ts";
 import type { Detail, Entry, Task } from "../wire/v1.ts";
-import { askedOf, changeOf, holds, isOdd, namedOf } from "./belongs.ts";
+import { askedOf, changeOf, holds, isOdd, namedOf, wholeOf } from "./belongs.ts";
 
 /** What the record says of the call that a dialog asks for. */
 export type Whole = { /** What that was given. */ text: string; /** Its one piece of text. */ only?: string | undefined; /** It has a sign that nobody sees. */ odd?: boolean; /** The file of a plan is another one since. */ changed?: boolean; isAll?: undefined }
@@ -41,6 +42,12 @@ export async function wholeIn({ records, record }: { records: Records; record: s
   const words = Object.entries(one.given).flatMap(([key, value]) => key === "description" || typeof value === "number" || typeof value === "boolean" ? [] : [value]), [only] = words;
   // each by itself: a carriage return at the end of one is no part of a line break
   return { text: givenOf(Object.fromEntries(Object.entries(one.given).map(([key, value]) => [key, typeof value === "string" ? legible(value) : value]))), odd: oddIn(one), ...words.length === 1 && typeof only === "string" && { only } };
+}
+
+/** The words of a question, with its answers, as the call that asks it has them, where a dialog shows only a part of these; null where nobody can tell which question it is. */
+export async function wordingIn({ records, record }: { records: Records; record: string }, shown: Asked): Promise<Pick<Asked, "text" | "options"> | null> {
+  const asks = (await opensIn(records, record)).flatMap(({ given }) => asksIn(given)), [one, ...others] = new Map(asks.flatMap((one) => wholeOf(shown, one) ?? []).map((one) => [JSON.stringify(one), one])).values();
+  return others.length === 0 ? one ?? null : null;
 }
 
 /** A plan's file, which somebody may have changed since: what stands there a yes goes to, also where the dialog still draws the plan of before. */

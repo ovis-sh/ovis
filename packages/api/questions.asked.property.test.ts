@@ -1,0 +1,105 @@
+import { expect, spyOn, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { agentOf } from "../agents/index.ts";
+import { type Ask, askDrawn } from "../agents/omp/drawn.fixture.ts";
+import { fc } from "../protocol/property.test-helpers.ts";
+import type { Question } from "../wire/v1.ts";
+import { Chats } from "./chats.ts";
+import { Questions } from "./questions.ts";
+import type { Runtime } from "./runtime.ts";
+
+const none = (): never => { throw new Error("Only looks and types"); };
+
+/** Words in Markdown: as an agent writes them, and as omp draws them, in a question with the address behind the words of a link and under an answer without it. */
+const written = (most: number): fc.Arbitrary<{ raw: string; asked: string; under: string }> => {
+  const word = fc.string({ unit: fc.constantFrom("a", "e", "r", "7", "한", "é", "…"), minLength: 1, maxLength: 9 }).map((word) => `x${word}`), path = fc.string({ unit: fc.constantFrom("a", "7", "-"), minLength: 1, maxLength: 40 });
+  return fc.array(fc.tuple(word, fc.constantFrom("", "", "", "**", "*", "`"), fc.option(path, { freq: 9 })), { minLength: 1, maxLength: most }).map((all) => ({
+    raw: all.map(([one, sign, to]) => to === null ? sign + one + sign : `[${one}](https://example.com/${to})`).join(" "),
+    asked: all.map(([one, , to]) => to === null ? one : `${one} (https://example.com/${to})`).join(" "), under: all.map(([one]) => one).join(" "),
+  }));
+};
+const asks: fc.Arbitrary<Ask> = (() => {
+  const line = fc.string({ unit: fc.constantFrom("a", "e", "7", " "), minLength: 1, maxLength: 24 }).map((text) => `x${text.trimEnd()}`);
+  const block = fc.oneof(
+    { weight: 3, arbitrary: written(16).map(({ raw, asked }) => ({ raw, lines: [{ sign: "", text: asked }] })) },
+    { weight: 2, arbitrary: fc.array(written(6), { minLength: 1, maxLength: 5 }).map((points) => ({ raw: points.map(({ raw }) => `- ${raw}`).join("\n"), lines: points.map(({ asked }) => ({ sign: "- ", text: asked })) })) },
+    { weight: 1, arbitrary: fc.tuple(fc.constantFrom("", "sh", "mermaid"), fc.array(line, { minLength: 1, maxLength: 3 })).map(([language, code]) => ({ raw: ["```" + language, ...code, "```"].join("\n"), lines: code.map((text) => ({ sign: "", text })) })) },
+  );
+  const option = fc.record({ name: written(9), description: fc.option(written(36), { nil: undefined, freq: 2 }), preview: fc.option(line, { nil: undefined, freq: 9 }) })
+    .map(({ name, description, preview }) => ({ raw: name.raw, label: name.under, description: description && { raw: description.raw, text: description.under }, preview }));
+  return fc.record({ header: fc.constantFrom("Route", "Targets", "Where to"), blocks: fc.array(block, { minLength: 1, maxLength: 4 }), many: fc.boolean(), options: fc.uniqueArray(option, { selector: ({ label }) => label, minLength: 1, maxLength: 4 }) })
+    .map(({ header, blocks, many, options }) => ({ header, many, options, raw: blocks.map(({ raw }) => raw).join("\n\n"), lines: blocks.flatMap(({ lines }, i) => [...i > 0 ? [{ sign: "", text: "" }] : [], ...lines]) }));
+})();
+
+/** The call and what omp draws of it, as `omp/recordings/18.13.2-ask-cut*.txt` were recorded. */
+const RECORDED: Ask[] = [
+  { header: "Route", many: false, raw: "Which **route** should carry the `fixture` session?", lines: [{ sign: "", text: "Which route should carry the fixture session?" }], options: [{ label: "Remote relay", raw: "Remote relay" }] },
+  {
+    header: "Targets", many: true, raw: "Pick the **targets**:\n\n- Desktop *first*\n- Phone `390px`\n\n```sh\nbun run qa\n```", options: [{ label: "Desktop", raw: "Desktop", description: { raw: "~~Old~~ wide layout.", text: "Old wide layout." } }, { label: "Phone", raw: "`Phone`", description: { raw: "Narrow **layout**.", text: "Narrow layout." } }],
+    lines: [{ sign: "", text: "Pick the targets:" }, { sign: "", text: "" }, { sign: "- ", text: "Desktop first" }, { sign: "- ", text: "Phone 390px" }, { sign: "", text: "" }, { sign: "", text: "bun run qa" }],
+  },
+  { header: "Preview", many: false, raw: "Which config reads better?", lines: [{ sign: "", text: "Which config reads better?" }], options: [{ label: "JSON", raw: "JSON" }] },
+];
+
+type How = "begins" | "ends" | "name" | "under" | "one more" | "one fewer";
+/** Another question that is nearly the same, and other where one sees it: what ends with dots may go on. */
+function near(one: Ask, how: How, at: number): Ask {
+  const word = { sign: "", text: "yy" }, gap = { sign: "", text: "" };
+  const options = one.options.map((option, i): Ask["options"][number] => {
+    const { raw, label, description = { raw: "", text: "" } } = option;
+    if (i !== at % one.options.length) return option;
+    if (how === "under") return { ...option, description: { raw: `yy ${description.raw}`, text: `yy ${description.text}` } };
+    return how !== "name" ? option : label.endsWith("…") ? { ...option, raw: `yy ${raw}`, label: `yy ${label}` } : { ...option, raw: `${raw} yy`, label: `${label} yy` };
+  });
+  return how === "begins" ? { ...one, raw: `yy\n\n${one.raw}`, lines: [word, gap, ...one.lines] } : how === "ends" ? { ...one, raw: `${one.raw}\n\nyy`, lines: [...one.lines, gap, word] }
+    : { ...one, options: how === "one more" ? [...options, { raw: "yy", label: "yy" }] : how === "one fewer" ? options.slice(0, -1) : options };
+}
+
+test("the card of a question that omp cuts has all that its agent wrote, with each of its answers and nothing of another one, or says that there is more where nobody can tell which it is (#2220)", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "asks-")), letters = (text: string): string => text.normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, ""), wordsOf = ({ lines }: Ask): string => letters(lines.map(({ text }) => text).join("")), namesOf = ({ options }: Ask): string => String(options.map(({ label }) => letters(label)));
+  const boxOf = (screen: string): string => /[^]*(╭─ Ask [^]*?╯)/.exec(Bun.stripANSI(screen))![1]!;
+  for (const [name, pane] of [["", 120], ["-60", 60]] as const) expect(boxOf(askDrawn(RECORDED, 1, pane, "unicode").screen)).toBe(boxOf(readFileSync(join(import.meta.dir, `../agents/omp/recordings/18.13.2-ask-cut${name}.txt`), "utf8")));
+  let record = "", files = 0;
+  using _of = spyOn(agentOf("omp")!.records!, "of").mockImplementation(async () => [record]);
+  const said = "Please ask me about the shop.";
+  /** The card of this screen while a call that asks `all` waits, beside one that waits for something else and one that was answered. */
+  const cardOf = async (screen: string, all: readonly Ask[]): Promise<Question> => {
+    const input = { questions: all.map(({ header, raw, many, options }) => ({ header, question: raw, multi: many, options: options.map(({ raw, description, preview }) => ({ label: raw, ...description && { description: description.raw }, ...preview && { preview } })) })) };
+    const line = (id: string, parentId: string, message: object): string => JSON.stringify({ type: "message", id, parentId, timestamp: "2026-12-01T00:00:00.000Z", message }), ask = (id: string): object => ({ type: "toolCall", id, name: "ask", arguments: input });
+    writeFileSync(record = join(folder, `${files++}.jsonl`), `${[
+      JSON.stringify({ type: "session", version: 3, id: "s", cwd: folder }), line("1", "", { role: "user", content: [{ type: "text", text: said }] }),
+      line("2", "1", { role: "assistant", content: [ask("before")] }), line("3", "2", { role: "toolResult", toolCallId: "before", toolName: "ask", content: [{ type: "text", text: "User selected: a" }], isError: false }),
+      line("4", "3", { role: "assistant", content: [...all.length > 0 ? [ask("now")] : [], { type: "toolCall", id: "other", name: "bash", arguments: { command: "ls -la" } }] }),
+    ].join("\n")}\n`);
+    const runtime: Runtime = {
+      kind: "herdr", read: none, open: none, change: none, watched: none, seen: none, type: none, state: async () => ({ agent: "omp", status: "blocked", mark: "a.1", since: 1 }), screen: async () => screen, history: async () => `${said}\n${screen}`,
+      running: async () => ({ folder, processes: [{ pid: 2 ** 30, argv: ["omp"] }], session: record, held: () => record }),
+    };
+    const { screen: keyed, ...card } = (await new Questions(runtime, new Chats(runtime)).look("a"))!.question!;
+    return { ...card, ...keyed && { screen: { id: "", text: keyed.text } } };
+  };
+  const some = fc.uniqueArray(asks, { selector: namesOf, minLength: 1, maxLength: 3 }), /** One that goes on where the first of them ends, with the same answers. */ longer = fc.option(written(9), { nil: undefined, freq: 3 });
+  const other = fc.option(fc.tuple(fc.constantFrom<How>("begins", "ends", "name", "under", "one more", "one fewer"), fc.nat()), { nil: undefined, freq: 2 });
+  try {
+    await fc.assert(fc.asyncProperty(some, longer, other, fc.nat(), fc.nat(), fc.integer({ min: 36, max: 130 }), fc.constantFrom("unicode", "nerd"), async (some, more, other, which, pointer, pane, signs) => {
+      const [first] = some as [Ask], all = more && !other ? [...some, { ...first, raw: `${first.raw}\n\n${more.raw}`, lines: [...first.lines, { sign: "", text: "" }, { sign: "", text: more.asked }] }] : some, at = which % all.length, asked = all[at]!;
+      const { screen, shown } = askDrawn(all, at, pane, signs, pointer % (asked.options.length + 1));
+      if (other) {
+        if (other[0] !== "ends" || !shown.endsWith("…")) expect(await cardOf(screen, all.with(at, near(asked, ...other)))).toEqual(await cardOf(screen, []));
+        return;
+      }
+      const card = await cardOf(screen, all), isCut = letters(shown) !== wordsOf(asked);
+      if (isCut && all.some((one) => one !== asked && namesOf(one) === namesOf(asked) && wordsOf(one).startsWith(letters(shown)))) {
+        // one whose name is cut is for the terminal, and by the screen alone that may be so where a name ends with dots
+        const isKeyed = asked.options.some(({ label }) => label.endsWith("…"));
+        return expect([card.text.slice(-1), card.options.length > 0, card.screen !== undefined]).toEqual(isKeyed ? ["", false, true] : ["…", true, false]);
+      }
+      const [own, ...answers] = card.options.toReversed(), either = (told: string | null, ...ways: string[]): boolean | string | null => ways.some((way) => letters(way) === letters(told ?? "")) || told;
+      expect([own?.label, ...answers.reverse().map(({ label }, i) => either(label, asked.options[i]?.raw ?? "", asked.options[i]?.label ?? ""))]).toEqual(["Other (type your own)", ...asked.options.map(() => true)]);
+      expect([asked.raw, ...isCut ? [] : [wordsOf(asked)]]).toContain(card.text === asked.raw ? card.text : letters(card.text));
+      expect(answers.map(({ detail }, i) => { const { description: { raw, text } = { raw: "", text: "" }, preview = "" } = asked.options[i]!; return either(detail, raw + preview, text + preview); })).toEqual(asked.options.map(() => true));
+    }), { examples: [[RECORDED, undefined, undefined, 1, 0, 120, "unicode"], [RECORDED, undefined, undefined, 1, 0, 60, "unicode"]] });
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+});

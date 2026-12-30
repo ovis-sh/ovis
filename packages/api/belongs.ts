@@ -1,5 +1,7 @@
 import { legible } from "../agents/legible.ts";
+import type { Asked } from "../agents/agent.ts";
 import { literalIn } from "../agents/work.ts";
+import type { Asks } from "../wire/asks.ts";
 
 /** Of a line only its letters and digits: a terminal wraps, marks and colours it, and leaves out what Markdown says with signs, or draws `a^2` as `a²`. */
 const bare = (line: string): string => line.normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "");
@@ -258,4 +260,28 @@ export function changeOf({ name, given }: { name: string; given: Readonly<Record
   if (!one) return undefined;
   const rows = bare(drawn), lines = one.lines.filter(Boolean), long = lines.filter((line) => line.length > 3);
   return { isMore: all.length > 1 || one.files.length > 1, isThere: lines.length === 0 || (long.length > 0 ? long : lines).some((line) => rows.includes(line)) };
+}
+
+const FENCE = /^\s*(?:`{3,}|~{3,}).*$/gm, dotted = (text: string): string => text.split("…").map(bare).join("…");
+/** What a terminal may draw of Markdown, by its letters: of a link its words alone, or where it leads too, and of a block of code its language, or not. */
+const drawings = (text: string): string[] => [text, text.replace(FENCE, "")].flatMap((one) => [one.replace(LINK, (all, words?: string) => words ?? all), one.replace(LINK, (all, words: string | undefined, to: string) => words === undefined ? all : words === to ? to : `${words} ${to}`)]).map(dotted);
+/** Whether `shown` may be what a terminal draws of `whole`: all of it, or where dots stand at an end what is before or behind these. Others are of whoever wrote it. */
+function draws(shown: string, whole: string): boolean {
+  const all = dotted(shown), above = all.startsWith("…"), below = all.endsWith("…"), part = all.slice(above ? 1 : 0, below ? -1 : undefined);
+  return drawings(whole).some((one) => one === all || (above && below ? one.includes(part) : above ? one.endsWith(part) : below && one.startsWith(part)));
+}
+
+const PICK = " (Recommended)";
+/**
+ * A question of which a dialog shows only a part, in the words of the call that `asks` it, and its answers whole. null where it
+ * is not that one: something else is shown, or other answers are. Behind these a program may have one of its own, for other words.
+ */
+export function wholeOf({ text, options }: Asked, { question, options: answers, recommended }: Asks): Pick<Asked, "text" | "options"> | null {
+  const whole = answers.map(({ label, description, preview }) => ({ label, detail: [description.trim(), preview.replace(FENCE, "").trim()].filter(Boolean).join(" │ ") }));
+  const isIt = draws(text, question) && [0, 1].includes(options.length - whole.length)
+    && whole.every(({ label, detail }, at) => { const shown = options[at]!; return [label, label + PICK].some((own) => draws(shown.label, own)) && draws(shown.detail ?? "", detail); });
+  return !isIt ? null : { text: question, options: options.map((option, at) => {
+    const { label, detail } = whole[at] ?? option;
+    return { ...option, ...option.label.endsWith("…") && { label: at === recommended ? label + PICK : label }, ...option.detail?.endsWith("…") && { detail } };
+  }) };
 }

@@ -1,7 +1,8 @@
-import { expect, it, setSystemTime } from "bun:test";
+import { expect, it, setSystemTime, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { agentOf } from "../agents/index.ts";
 import { KEYS, type Question } from "../wire/v1.ts";
 import { Chats } from "./chats.ts";
 import { Questions } from "./questions.ts";
@@ -52,6 +53,40 @@ it("shows the whole command of a dialog higher than its pane from the record, of
     meanwhile = () => { screen = recorded("fetch"); };
     expect((await question()).text).toBe("Do you want to allow Claude to fetch this content?");
   } finally { rmSync(home, { recursive: true, force: true }); if (before === undefined) delete process.env["CLAUDE_CONFIG_DIR"]; else process.env["CLAUDE_CONFIG_DIR"] = before; }
+});
+
+it("tells a long question of Gajae Code in all its words, and as the same one wherever somebody has scrolled it to", async () => {
+  const none = (): never => { throw new Error("Only looks"); }, folder = mkdtempSync(join(tmpdir(), "questions-")), record = join(folder, "a.jsonl"), said = "Please ask me whether to go on.";
+  const recorded = readFileSync(join(import.meta.dir, "../agents/gjc/recordings/0.23.4-ask-long.ansi"), "utf8"), rows = recorded.split("\n"), at = (words: string): number => rows.findLastIndex((row) => Bun.stripANSI(row).startsWith(words));
+  const parts = Array.from({ length: 9 }, (_, i) => `Paragraph ${i + 1} of a long question that wants to be read before anybody answers it, line by line and word by word, as it says a lot.`), question = [...parts, "```sh\nbun run qa\n```", "**Go on?**"].join("\n\n");
+  const labels = ["Yes", "Not today, as there is much more to look at before anybody can say so with a good conscience, and it is late", "Never"];
+  // all its rows, and the screen from one of them on
+  const all = [...parts.flatMap((part) => [part.slice(0, 104), part.slice(105), ""]), "```sh", "  bun run qa", "```", "", "Go on?"], top = at(" Paragraph 1"), size = at("▼ more") - top, end = all.length - size;
+  const from = (first: number): string => rows.toSpliced(top, size + 1, ...[...first > 0 ? ["▲ more"] : [], ...all.slice(first, first + size).map((row) => ` ${row}`), ...first < end ? ["▼ more"] : []].map((row) => row.padEnd(110))).join("\n");
+  expect(Bun.stripANSI(from(0))).toBe(Bun.stripANSI(recorded));
+  using _of = spyOn(agentOf("gjc")!.records!, "of").mockResolvedValue([record]);
+  try {
+    const look = async (first: number, ...asks: string[]): Promise<Question> => {
+      const line = (id: string, parentId: string | null, message: object): string => JSON.stringify({ type: "message", id, parentId, timestamp: "2026-12-30T00:00:00.000Z", message }), screen = from(first);
+      writeFileSync(record, `${[
+        JSON.stringify({ type: "session", version: 3, id: "s", cwd: folder }), line("1", null, { role: "user", content: [{ type: "text", text: said }] }),
+        line("2", "1", { role: "assistant", content: [{ type: "toolCall", id: "c", name: "ask", arguments: { questions: asks.map((question) => ({ id: "go", question, recommended: 1, options: labels.map((label) => ({ label })) })) } }] }),
+      ].join("\n")}\n`);
+      const runtime: Runtime = {
+        kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, state: async () => ({ agent: "gjc", status: "blocked", mark: "1", since: 1 }), screen: async () => screen,
+        // it draws the whole call further up
+        history: async () => `${said}\n\n Ask 1 questions\n  └─ [go] · options:3\n${parts.map((part) => `    ${part}`).join("\n\n")}\n${screen}`,
+        running: async () => ({ folder, processes: [{ pid: 2 ** 30, argv: ["gjc"] }], session: record, held: () => record }),
+      };
+      return (await new Questions(runtime, new Chats(runtime)).look("a"))!.question!;
+    };
+    const whole = await look(0, question);
+    expect(whole).toMatchObject({ text: question, about: null, prose: true, options: [{ label: "Yes" }, { label: `${labels[1]} (Recommended)` }, { label: "Never" }] });
+    for (let first = 1; first <= end; first++) expect(await look(first, question)).toEqual(whole);
+    // another one of the same call goes on where this one ends: until that is in sight nobody can tell which it is, and one of its answers is cut
+    const longer = `${question}\n\nOr stop?`;
+    expect([(await look(0, question, longer)).screen !== undefined, await look(end, question, longer)]).toEqual([true, whole]);
+  } finally { rmSync(folder, { recursive: true, force: true }); }
 });
 
 it("tells a plan as it was written, and as the terminal draws it until its record has it, also where no key names its file", async () => {

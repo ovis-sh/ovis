@@ -26,6 +26,8 @@ function known(state: State, agent: Agent | undefined, screen: Screen): State {
   const does = state.status === "unknown" ? agent?.activity?.(screen) : null;
   return does ? { ...state, status: does.working ? "working" : "idle" } : state;
 }
+/** What an agent asks in its own words allows nothing. So where nobody has the rest of it, it can stand there as it is drawn, with dots, but for an answer whose name is cut. */
+const standsAsDrawn = ({ prose, options }: Asked): boolean => prose === true && !options.some(({ label }) => label.endsWith("…"));
 
 /** herdr does not know every dialog, and calls an agent now one and now the other of these while it waits in one. */
 const OVERLOOKED: ReadonlySet<Status> = new Set(["idle", "unknown"]);
@@ -152,9 +154,10 @@ export class Questions {
       const stands = last && (last.mark === state.mark || (Date.now() < last.until && goesOn(last, state, any)));
       // with its answers cut short it is still the question of the last look, whole as it was. Where anything else may be cut, another one can read the same so far
       const said = shown && saidIn(shown), same = shown && said && stands && (shown.cut ? last.asked.cut || isShort(shown) : !last.asked.cut) && (sameQuestion(last.asked, shown) || (shown.command !== undefined && goesOnly(last.said, said))), told = same ? { ...last.asked, back: shown.back, given: shown.given, left: shown.left } : shown;
-      let whole: Awaited<ReturnType<Chats["whole"]>> = null;
+      let whole: Awaited<ReturnType<Chats["whole"]>> = null, words: Awaited<ReturnType<Chats["wording"]>> = null;
       if (told && (told.cut || told.plan || told.called || (!told.prose && asksToAllow(told)))) {
-        whole = await this.chats.whole(pane, told.called?.part ?? told.command ?? told.about ?? "", told).catch(() => null);
+        if (told.prose) words = await this.chats.wording(pane, told).catch(() => null);
+        else whole = await this.chats.whole(pane, told.called?.part ?? told.command ?? told.about ?? "", told).catch(() => null);
         // that takes long enough for another question to come up, or for somebody to move in this one
         screen = await this.runtime.screen(pane);
         if (JSON.stringify({ ...agent?.question?.(screen), left: null }) !== JSON.stringify({ ...shown, left: null })) continue;
@@ -182,7 +185,7 @@ export class Questions {
       const { cut, plan, called, alone, left: _left, writing: _writing, ...drawn } = read, asked = alone ? { ...drawn, options: drawn.options.map((option) => ({ ...option, detail: null })) } : drawn, { command, ...rest } = asked, has = whole && typeof whole.text === "string" ? whole : null;
       // nobody may answer the whole who saw only a part of it, or another whole. A plan is the same one as the terminal draws it, until somebody changes its file
       // What a program leaves out without a sign only the record tells, and where that says nothing for certain the card has what the screen shows
-      const isLost = whole?.text === null || (!has && cut), question = this.#question(pane, { ...first, ends }, has && (cut || alone || has.changed || has.odd || (called && has.only !== (command ?? rest.about))) ? { ...rest, about: [called?.beside, has.text].filter(Boolean).join("\n") || null } : asked), shows = this.#last.get(pane);
+      const isLost = whole?.text === null || (cut && !has && !words && !standsAsDrawn(read)), question = this.#question(pane, { ...first, ends }, words ? { ...asked, ...words } : has && (cut || alone || has.changed || has.odd || (called && has.only !== (command ?? rest.about))) ? { ...rest, about: [called?.beside, has.text].filter(Boolean).join("\n") || null } : asked), shows = this.#last.get(pane);
       if (told && shows) shows.id = question.id;
       // nobody allows a change from the lock screen that may be of more files than stand there: what stands under an answer keeps it from being a plain yes
       const its = alone && !has && !whole?.isAll ? { ...question, options: read.options } : question;

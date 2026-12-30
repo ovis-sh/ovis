@@ -1,7 +1,7 @@
 import { agy } from "../agents/agy/agent.ts";
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
-import type { Agent, Claim, Picture, Records } from "../agents/agent.ts";
+import type { Agent, Asked, Claim, Picture, Records } from "../agents/agent.ts";
 import { displayRecords, mainAgyRecord } from "../agents/agy/records.ts";
 import { agentOf } from "../agents/index.ts";
 import { typedByCore } from "../agents/core-notes.ts";
@@ -12,7 +12,7 @@ import { belongs, standsIn, without } from "./belongs.ts";
 import { besideFiles } from "./names.ts";
 import type { AgyDisplay, Running, Runtime } from "./runtime.ts";
 import { search } from "./search.ts";
-import { type Shows, type Whole, wholeIn } from "./whole.ts";
+import { type Shows, type Whole, wholeIn, wordingIn } from "./whole.ts";
 
 /**
  * A pane's terminal, and the record that agrees with it, where one does; `sure` unless it only did a
@@ -654,6 +654,12 @@ export class Chats {
   async whole(pane: string, part: string, asked: Shows = {}): Promise<Whole | null> {
     const { chat, processes } = await this.find(pane, "", true);
     return chat?.sure ? wholeIn(chat, part, asked, (far) => this.#tasksOf(pane, processes, chat, far)) : null;
+  }
+
+  /** `wordingIn` it, likewise. */
+  async wording(pane: string, shown: Asked): ReturnType<typeof wordingIn> {
+    const { chat } = await this.find(pane, "", true);
+    return chat?.sure ? wordingIn(chat, shown) : null;
   }
 
   async #linesOf(records: Records, path: string): Promise<string[]> {
