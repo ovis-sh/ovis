@@ -142,3 +142,20 @@ test("a time that runs on in the title of omp's approval makes no other question
     expect(omp.question!(drawn({ ...now, left }).screen)).toEqual(omp.question!(drawn(now).screen));
   }));
 });
+
+test("omp's question has none of the names of its tabs in it, however many rows they take (#1184)", () => {
+  const name = fc.array(fc.string({ unit: fc.constantFrom("a", "e", "N", "7", "한"), minLength: 1, maxLength: 7 }), { minLength: 1, maxLength: 2 }).map((words) => within(words.join(" "), 16));
+  const label = fc.oneof({ weight: 6, arbitrary: name }, { weight: 1, arbitrary: fc.constantFrom("Submit", "Review") });
+  const words = fc.array(fc.string({ unit: fc.constantFrom("a", "e", "r", "7", "한"), minLength: 1, maxLength: 9 }), { minLength: 1, maxLength: 12 }).map((all) => `${all.join(" ")}?`);
+  fc.assert(fc.property(fc.array(label, { minLength: 2, maxLength: 7 }), words, preset, fc.integer({ min: 32, max: 120 }), (labels, text, signs, pane) => {
+    const inner = pane - 4, rows = [""], room = (chunk: string): boolean => !rows.at(-1) || Bun.stringWidth(rows.at(-1)! + chunk) <= inner;
+    // packages/tui/src/components/tab-bar.ts: a row begins with a tab, or with what stands before one
+    for (const chunk of [...labels, "Submit"].flatMap((one, at) => [...at > 0 ? ["  "] : [], ` ${one} `])) if (room(chunk)) rows[rows.length - 1] += chunk; else rows.push(chunk);
+    const head = wrapped(text, inner), { pointer, radio, keys: { enter, up, down, escape, tab } } = PRESETS[signs];
+    fc.pre(head.length <= 4);
+    const answers = ["Local socket", "Other (type your own)"].map((one, at) => `${at === 0 ? pointer : " "} ${radio} ${one}`), hint = within(`${enter} select · n note · ${up}/${down} move · ${tab}/←/→ question · ${escape} cancel · Alt+H hide`, inner);
+    const asked = omp.question!(boxed("Ask", [[...rows, ...head], answers, [hint]], pane, signs)) || null;
+    expect(asked?.text.replace(/\s+/g, " ")).toBe(text);
+    expect(asked?.options[0]?.label).toBe("Local socket");
+  }), { examples: [[["Transport", "Targets", "Notes", "Narrow view"], "Which fictional answer should remain readable when this question wraps across a narrow terminal?", "unicode", 47]] });
+});
