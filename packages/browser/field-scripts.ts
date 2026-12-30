@@ -137,6 +137,7 @@ export const replaceFieldScript = script("replace-field", z.tuple([z.nullable(wo
   const host = written ? element : focused(), plain = (text) => text.replace(/\\r\\n?/g, "\\n").replace(/\\xa0/g, " ");
   // spaces count, but not the break that an editor ends with
   const own = () => written ? element.value : plain(element.innerText).replace(/\\n+$/, "");
+  const flat = (text) => text.replace(/\\n+/g, "\\n").replace(/^\\n|\\n$/g, "");
   const around = () => plain(host.innerText).replace(/[ \\t]*\\n\\s*/g, "\\n"), times = (text) => { const sought = text.replace(/[ \\t]*\\n\\s*/g, "\\n").trim(); return sought === "" ? 0 : around().split(sought).length - 1; };
   let had = own(), wanted, stood = 0;
   // what has changed before the text came says nothing of it
@@ -156,8 +157,9 @@ export const replaceFieldScript = script("replace-field", z.tuple([z.nullable(wo
   kept.isTaken = () => {
     if (written || element.isConnected) {
       const now = own();
-      // an editor with a caret of its own may have put the text beside what it had
-      return now === wanted || (now !== had && (!had || !wanted || (now !== had + wanted && now !== wanted + had)));
+      // an editor with a caret of its own may have put the text beside what it had, in the middle of that, or in a paragraph of its own. A field may draw something around any text
+      const stays = () => now === had + wanted || now === wanted + had || (!written && flat(now.replace(wanted, "")) === flat(had));
+      return now === wanted || (now !== had && (!had || !wanted || !stays()));
     }
     return host.isConnected && wanted !== undefined && times(wanted) >= Math.max(1, stood + (had === wanted ? 0 : 1));
   };
