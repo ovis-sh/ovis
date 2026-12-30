@@ -119,7 +119,7 @@ export function terminalFileLinks(buffer: ScreenRows, lineNumber: number, open: 
     if (/^sandbox:/i.test(uri) && before) {
       // An assignment may begin a file address, but a query parameter of a URL cannot.
       if (before === "=") {
-        if (!/(?:^|[\s([{])[\w.-]+=$/.test(text.slice(0, match.index))) continue;
+        if (!/(?:^|\s)[([{]*[\w.-]+=$/.test(text.slice(0, match.index))) continue;
       } else if (!/[\s(<[{"'`]/.test(before)) continue;
       const close = before === "[" ? "]" : before === "{" ? "}" : null;
       if (close && uri.endsWith(close) && uri.split(close).length > uri.split(before).length) uri = uri.slice(0, -1);

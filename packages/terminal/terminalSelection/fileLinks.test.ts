@@ -26,10 +26,11 @@ describe("terminal file links", () => {
   });
   it("keeps filename brackets and excludes surrounding punctuation and URL queries", async () => {
     const term = await testTerminal({ cols: 200 });
-    await written(term, "[sandbox:/mnt/[a].pdf] {sandbox:/mnt/b.pdf} path=sandbox:/mnt/c.pdf https://far/?q=sandbox:/mnt/d.pdf");
+    await written(term, "[sandbox:/mnt/[a].pdf] {sandbox:/mnt/b.pdf} path=sandbox:/mnt/c.pdf https://far/?q=sandbox:/mnt/d.pdf sandbox://far?x=(path=sandbox:/mnt/a.pdf) (path=sandbox:/mnt/e.pdf)");
     const paths: string[] = [];
     for (const link of terminalFileLinks(term.buffer.active, 1, path => paths.push(path)).filter(link => link.text.startsWith("sandbox:"))) link.activate(click);
-    expect(paths).toEqual(["/mnt/[a].pdf", "/mnt/b.pdf", "/mnt/c.pdf"]);
+    expect(paths).toEqual(["/mnt/[a].pdf", "/mnt/b.pdf", "/mnt/c.pdf", "/mnt/e.pdf"]);
+    expect(fileUriPath("sandbox:/mnt/a%23l12")).toBe("/mnt/a#l12");
     for (const suffix of ["%3A12", "%23L12", "%3A12%3A5"]) expect(fileUriPath("sandbox:/mnt/data/a.md" + suffix)).toBeNull();
     term.dispose();
   });
