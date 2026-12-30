@@ -7,14 +7,14 @@ import { tellClosed } from "../closed.ts";
 import type { Drafts } from "../drafts.ts";
 import { go } from "../go.ts";
 import { useNeedsList } from "../list-live.ts";
-import { callOff, composes, press, written } from "../keys.ts";
+import { composes, press, written } from "../keys.ts";
 import { later } from "../later.ts";
-import { bringKeys, CLOSES_MS, isPassed, leadTo, letGo, typeAhead } from "../keys-ahead.ts";
+import { bringKeys, isPassed, leadTo, letGo, typeAhead } from "../keys-ahead.ts";
 import { change as ask, type Outcome } from "../layout.ts";
 import type { ScreenProps } from "../main.tsx";
 import { type Choice, More, useKept } from "../more.tsx";
 import { joins } from "../moves.ts";
-import { uuid, within } from "../outbox.ts";
+import { uuid } from "../outbox.ts";
 import { Mark, SMALL, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import { isLocked, lock, lockedBy, useLocks } from "../locks.ts";
 import type { PcView } from "../pc.ts";
@@ -264,7 +264,7 @@ export function Strip({ pcs, pc, away, workspace, pane, read, layout, asks }: { 
     addEventListener("pointerdown", ({ target }) => {
       const isHere = row.current?.contains(target as Node);
       // the list of a phone is a dialog too
-      if (isHere || !(target as Element).closest("[role=dialog]:not(:has(.list))")) wrote.current = isHere && document.activeElement?.matches("[data-pane] :is(textarea, input)") ? pane.id : undefined;
+      if (isHere || !(target as Element).closest("[role=menu], [role=dialog]:not(:has(.list))")) wrote.current = isHere && document.activeElement?.matches("[data-pane] :is(textarea, input)") ? pane.id : undefined;
     }, { capture: true, signal: over.signal });
     return () => over.abort();
   }, [narrow, pane.id]);
@@ -273,14 +273,17 @@ export function Strip({ pcs, pc, away, workspace, pane, read, layout, asks }: { 
     const goesOn = wrote.current !== pane.id && tabs.some(({ on, ids }) => on && ids.includes(wrote.current!));
     wrote.current = undefined;
     if (!goesOn) return;
-    const over = new AbortController(), end = (): void => { over.abort(); callOff("write"); };
+    const over = new AbortController(), { signal } = over, had = document.activeElement;
+    // it may have no place to write yet, and by the time it has one something else may have the keyboard, as what a key has opened: that keeps it then
+    const goOn = (): boolean => press("write", () => !signal.aborted && [document.body, had].includes(document.activeElement));
     // as it comes, for a moment later the phone has taken its keyboard away
-    press("write", true);
-    // what it was chosen in may still hand the keyboard back to its button
-    row.current!.addEventListener("focusin", () => press("write", true), { signal: within(CLOSES_MS, over.signal) });
-    // it may have no place to write, and that of another one is not meant
-    addEventListener("pointerdown", end, { capture: true, signal: over.signal });
-    return end;
+    goOn();
+    // what it was chosen in may still hand the keyboard back to its button, late on a slow phone, and the next space would press that
+    row.current!.addEventListener("focusin", ({ target }) => { if ((target as Element).matches("button") && !goOn()) (target as HTMLElement).blur(); }, { signal });
+    // whoever goes on to something else is not brought back, and whoever types there has arrived
+    window.addEventListener("pointerdown", () => over.abort(), { capture: true, signal });
+    window.addEventListener("keydown", ({ key, target }) => { if (key === "Tab" || target !== document.body) over.abort(); }, { capture: true, signal });
+    return () => over.abort();
   }, [pane.id]);
   /** The tab that the middle button closes, which took the focus, and those beside it, the next one first: that has it once this one is gone. */
   const leaves = useRef<{ tab: string; to: readonly string[] } | null>(null);
