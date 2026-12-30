@@ -202,11 +202,11 @@ function waits(screen: Screen): boolean {
   const found = bottomOf(screen);
   return found !== null && found.keys.some((key) => /^esc to cancel$/i.test(key)) && (found.low || found.folded || ASKS.test(found.body.find(Boolean) ?? ""));
 }
-/** Somebody has scrolled up in it while it asks. That stands on the last row alone, over what is there, with the key that leads back as this PC calls it. A named session's rule may follow. */
+/** Somebody has scrolled up in it while it asks. That stands on the last row alone, over what is there, with the key that leads back as this PC calls it; under it only a named session's rule. */
 const AWAY = /Waiting for your answer (?:· \S+ to scroll|\(\S+\) ↓)/;
 function isAway(screen: Screen): boolean {
   const lines = linesOf(screen).filter(Boolean);
-  return AWAY.test(lines.at(/^─.*─$/.test(lines.at(-1) ?? "") ? -2 : -1) ?? "");
+  return AWAY.test(lines.at(/^──/.test(lines.at(-1) ?? "") ? -2 : -1) ?? "");
 }
 const UNSEEN: Asked = { text: "The question is out of view in the terminal.", away: true, about: null, options: [{ id: "1", label: "Show the question", detail: null }], many: false, write: false };
 export const question = (screen: Screen): Asked | null => isAway(screen) ? UNSEEN : dialogOn(screen)?.asked ?? (waits(screen) ? UNREADABLE : null);

@@ -54,7 +54,7 @@ test("a question of Claude's that is out of sight has one answer, which brings i
   const key = fc.constantFrom("fn+↓", "ctrl+end", "ctrl+End", "end", "pgdn"), sign = fc.tuple(key, fc.boolean()).map(([key, isShort]) => `Waiting for your answer ${isShort ? `(${key}) ↓` : `· ${key} to scroll`}`);
   // what stands there is any part of the conversation: lists, rules, and what looks like a dialog or its keys
   const row = fc.oneof(line, fc.constantFrom("", "  ❯ 1. Yes", "    2. No", "❯ go on", "─".repeat(60), "  enter to select · esc to cancel", "  Ask · Database", "● Done", "  waiting for your answer"));
-  const under = fc.constantFrom("", "", `${"─".repeat(50)} my-session ─`, "─".repeat(60));
+  const under = fc.constantFrom("", "", `${"─".repeat(50)} my-session ─`, `${"─".repeat(50)} my-session ─ │ beside it`, "─".repeat(60));
   fc.assert(fc.property(fc.array(row, { maxLength: 12 }), words, sign, fc.constantFrom("", "   more of the row"), under, (rows, before, sign, after, under) => {
     const screen = [...rows, `  ${before}          ${sign}${after}`, under, ""].join("\n");
     expect(claude.question!(screen)).toMatchObject({ away: true, about: null, options: [{ id: "1" }], many: false, write: false });
