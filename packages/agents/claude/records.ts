@@ -8,6 +8,7 @@ import { type Home, homedir, homesFor, readJson } from "../homes.ts";
 import { projectOf, recordsIn, saidIn } from "./projects.ts";
 import { modelOf, runsAfter } from "./models.ts";
 import { pagesIn } from "./pages.ts";
+import { restOf, stopOf, teamOf, workersOf } from "./team.ts";
 import { endedOf, type Json, jsonlRecords, newestOf, type NoteKind, picturesOf, planOf, shortenedBy, stepIs, type Told } from "../jsonl.ts";
 
 const homesOf = (running: Parameters<typeof homesFor>[0]): Promise<Home[]> =>
@@ -167,10 +168,11 @@ function tell(line: Json): Told[] {
     // in a message of the person's own, pasted, they are the person's words
     const team = !origin && during && line["type"] === "user" ? fromTeam(text) : null;
     // who leads the team says what to do, and the others only tell something
-    if (team) return team.flatMap(({ who, words }): Told[] => {
-      const program = toldByProgram(words);
-      return program ? note(program.text, { of: "task", title: who, ...program.ended && { ended: program.ended } }) : who === "team-lead" ? user(words) : note(words, { of: "session", title: who });
-    });
+    if (team) {
+      const all = team.map(({ who, words }) => ({ who, words, program: toldByProgram(words) }));
+      return [...all.flatMap(({ who, words, program }): Told[] => program ? note(program.text, { of: "task", title: who, ...program.ended && { ended: program.ended } }) : who === "team-lead" ? user(words) : note(words, { of: "session", title: who })),
+        ...all.flatMap(({ who, program }) => program?.rests ? over(restOf(who), program.rests.at ?? at, program.ended) : [])];
+    }
     if (/^\s*<command-(?:name|message)>/.test(text)) return user(`${tagged("command-name")} ${tagged("command-args") ?? ""}`);
     if (!origin && /^\s*<bash-input>/.test(text)) return user(`! ${tagged("bash-input")}`);
     if (!origin && /^\s*<(?:bash|local-command)-std(?:out|err)>/.test(text)) return answered(text);
@@ -207,7 +209,7 @@ function tell(line: Json): Told[] {
       return [{ type: "queued", at, text: told.find((one) => one.type === "user")?.text ?? null, ...line["operation"] !== "enqueue" && { out: true } }, ...waits.startsWith("<task-notification>") ? told : []];
     }
     case "assistant": return [...blocks.flatMap((block): Told[] => {
-      if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {}, hands: block["name"] === "SendUserFile" ? handedOver(block["input"] ?? {}, String(line["cwd"] ?? "")) : undefined }];
+      if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {}, hands: block["name"] === "SendUserFile" ? handedOver(block["input"] ?? {}, String(line["cwd"] ?? "")) : undefined, stops: block["name"] === "TaskStop" ? stoppedBy(block["input"]) : undefined }];
       const text: string = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";
       if (!text.trim()) return [];
       // what the API refused, and what Claude Code says in the model's place
@@ -279,6 +281,8 @@ function editedBy(result: Json | undefined): unknown[] | undefined {
   return staged ? [] : patch ? [{ [type === "create" ? "added" : "changed"]: path, before, patch, all, took, put, each }] : updated_file ? [{ changed: notebook, before: original_file, all: updated_file }] : undefined;
 }
 const over = (background: unknown, at: number | null, how: "failed" | "cancelled" | undefined): Told[] => typeof background === "string" ? [{ type: "ended", background, at, how }] : [];
+/** A helper that has a name may be stopped by that, and the answer then tells an id that stands nowhere else. */
+const stoppedBy = (input: Json | undefined): string[] => typeof input?.["task_id"] === "string" ? [input["task_id"], stopOf(input["task_id"])] : [];
 /** What a tool stopped, what it changed of the plan, or when it lets Claude go on by itself: 0 where no more. */
 const changedBy = (result: Json | undefined, at: number | null): Told[] =>
   [...over(result?.["task_id"] ?? result?.["shell_id"], at, "cancelled"), ...planOf(at, result?.["newTodos"], "content"), ...stepBy(result, at), ...typeof result?.["scheduledFor"] === "number" ? [{ type: "wakes" as const, at: result["scheduledFor"] }] : []];
@@ -302,6 +306,8 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
 const printed = (text: string): string | null =>
   /^\s*<(?:bash|local-command)-std/.test(text) ? text.replace(/<\/?(?:bash|local-command)-std(?:out|err)>/g, "\n") : null;
 
+/** What a line of a helper tells of its own, and whether its model is asked by it. */
+const tellsOwn = (line: Json): Told[] => { const own = { ...line, isSidechain: false }, told = tell(own); return [...told, ...asked(own, told)]; };
 /** A helper's conversation lies in a file of its own beside that of the agent that started it, and each line of it says that it is one. */
 const helpers = jsonlRecords({ of: () => Promise.resolve([]), leans, tell: (line) => tell({ ...line, isSidechain: false }).map((told) => told.type === "user" ? { ...told, text: told.text.replace(/^<fork-boilerplate>[^]*?<\/fork-boilerplate>\s*/, "") } : told) });
 const TEAM = /^(?:Another Claude session sent a message[^\n:]*:\s*)?(<teammate-message teammate_id="[^]*)<\/teammate-message>\s*(?:This came from another Claude session\b[^]*)?$/;
@@ -310,12 +316,12 @@ function fromTeam(text: string): { who: string; words: string }[] | null {
   const all = TEAM.exec(text)?.[1]?.split(/<\/teammate-message>\s*(?=<teammate-message teammate_id=")/).map((one) => /^<teammate-message teammate_id="([^"]*)"(?: [\w-]+="[^"]*")*\s*>([^]*)$/.exec(one));
   return all?.every((one) => one !== null) ? all.map(([, who, words]) => ({ who: who!, words: words!.trim() })) : null;
 }
-/** What their programs tell each other: of that a person reads the last answer of one that rests, and why it failed, is to stop or does not. */
-function toldByProgram(words: string): { text: string; ended?: "failed" } | null {
+/** What their programs tell each other: of that a person reads the last answer of one that rests, and why it failed, is to stop or does not. `rests`: since when, which may be long before that is told. */
+function toldByProgram(words: string): { text: string; ended?: "failed"; rests?: { at: number | null } } | null {
   if (!words.startsWith("{")) return null;
   let told: Json;
   try { told = JSON.parse(words); } catch { return null; }
-  return /^(?:idle_notification|teammate_terminated|shutdown_(?:request|approved|rejected))$/.test(told["type"]) ? { text: [told["result"], told["failureReason"], told["reason"]].filter(Boolean).join("\n\n"), ...told["failureReason"] && { ended: "failed" } } : null;
+  return /^(?:idle_notification|teammate_terminated|shutdown_(?:request|approved|rejected))$/.test(told["type"]) ? { text: [told["result"], told["failureReason"], told["reason"]].filter(Boolean).join("\n\n"), ...told["failureReason"] && { ended: "failed" }, ...told["type"] === "idle_notification" && { rests: { at: Date.parse(told["timestamp"]) || null } } } : null;
 }
 const isHelper = (record: string): boolean => basename(dirname(record)) === "subagents";
 const kept = jsonlRecords({
@@ -343,6 +349,12 @@ export const records: Records = {
   ...kept, fed,
   pages: pagesIn,
   mark: async (record) => `${await kept.mark(record)} ${(await contextOf(record))?.window ?? ""}`,
+  async work(record, far) {
+    const { team, whole } = await teamOf(record, tellsOwn);
+    // that somebody has stopped one stands here alone, and may be long ago
+    const work = await kept.work(record, far || team.some(({ view }) => view.state === "runs" || view.open.size > 0));
+    return Object.assign(work, { workers: workersOf(team, work.ends), unread: !whole });
+  },
   async helper(record, task) {
     const path = join(record.slice(0, -".jsonl".length), "subagents", `agent-${task}.jsonl`);
     return /^[\w-]+$/.test(task) && await stat(path).then((file) => file.isFile(), () => false) ? path : null;

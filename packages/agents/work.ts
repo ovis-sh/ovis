@@ -13,8 +13,8 @@ export interface GoesOn {
   over?: true;
 }
 
-/** So many steps of a plan are kept, and so many things that have ended. */
-const STEPS = 100, ENDED = 10;
+/** So many steps of a plan are kept, and so many things that have ended; and of so many others it is known that they have. */
+const STEPS = 100, ENDED = 10, ENDS = 1_000;
 
 type Call = Extract<Told, { type: "call" }>;
 type Kind = Pick<Call, "apart" | "until"> & Pick<Task, "kind" | "model">;
@@ -32,7 +32,7 @@ export class Work {
   /** By its name, with the turn that started it. The one that began or ended last stands last. */
   readonly #tasks = new Map<string, Task & Kind & { turn: number; lives?: number }>();
   /** By a call that has no answer yet, what it is about, and what it says of what it starts. */
-  readonly #calls = new Map<string, { title: string } & Pick<Call, "at" | "name"> & Kind>();
+  readonly #calls = new Map<string, { title: string } & Pick<Call, "at" | "name" | "stops"> & Kind>();
   /** What a person said that it has not read yet. */
   #queue: { text: string; began: number | null }[] = [];
   /** How many wait there in all. */
@@ -43,6 +43,8 @@ export class Work {
   readonly titles = new Map<string, string>();
   /** What it runs, as each kind of that was told last. */
   runs: Runs | undefined;
+  /** Each time that something was told to have ended of which nothing here told before, and how: it may be known elsewhere. */
+  readonly ends = new Map<string, { at: number; how: Exclude<Task["state"], "runs"> }[]>();
   /** Who else works for it, as they stood when it was last asked for. Each says itself when it goes on, so none stands in what this record tells. */
   workers: readonly Worker[] = [];
   /** Not all that they wrote could be read just now, so that nobody can say that none is at work. */
@@ -108,7 +110,7 @@ export class Work {
     if (item.type === "ended" && item.background === null) this.#stopped = item.at ?? 0;
     if (item.type === "call") {
       this.#over = false;
-      this.#calls.set(item.call, { title: summaryOf(item), at: item.at, name: item.name, apart: item.apart, until: item.until });
+      this.#calls.set(item.call, { title: summaryOf(item), at: item.at, name: item.name, apart: item.apart, until: item.until, stops: item.stops });
     } else if (item.type === "over") this.#over = true;
     else if (item.type === "answer") this.#answered(item);
     else if (item.type === "began") { if (!item.by || this.#calls.get(item.by.call)?.name === item.by.name) for (const { id, title, ...kind } of item.tasks) this.#began(id, title, item.at, kind); }
@@ -164,9 +166,10 @@ export class Work {
     return at >= 0;
   }
 
-  #answered({ call, background, makes, waits }: Extract<Told, { type: "answer" }>): void {
-    const { title, at = null, name = "", ...kind } = this.#calls.get(call) ?? {};
+  #answered({ call, at: answered, ok, background, makes, waits }: Extract<Told, { type: "answer" }>): void {
+    const { title, at = null, name = "", stops = [], ...kind } = this.#calls.get(call) ?? {};
     this.#calls.delete(call);
+    if (ok) for (const id of stops) this.#ended(id, { type: "ended", background: id, at: answered ?? at, how: "cancelled" });
     if (waits) this.#waits = { began: at };
     if (background && makes) this.made.add(background);
     if (background) this.#began(background, title ?? background, at, { ...kind, ...kindOf(name) });
@@ -194,6 +197,10 @@ export class Work {
 
   #ended(id: string, { how = "done", at = null, rang }: Extract<Told, { type: "ended" }>): void {
     const task = this.#tasks.get(id);
+    if (!task) {
+      this.ends.set(id, [...(this.ends.get(id) ?? []).slice(1 - ENDED), { at: at ?? 0, how }]);
+      if (this.ends.size > ENDS) this.ends.delete(this.ends.keys().next().value!);
+    }
     if (task?.state !== "runs" || (rang && task.apart)) return;
     this.#tasks.delete(id);
     this.#tasks.set(id, { ...task, state: how, ended: at });
