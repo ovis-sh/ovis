@@ -226,9 +226,9 @@ it("asks a person in the pane that is meant whether its agent may work in their 
   expect(told.shown()).toEqual([{ ...chrome, panes: ["w1:p1", "w3:p1"] }]);
   told.forbids("c", "w1:p1"); told.answers("q", true); told.again("c"); told.withdraws("c"); told.leaves("c");
   const { signal } = new AbortController();
-  expect([await told.computers(), await told.begins("ssh macbook", signal)]).toEqual([[], "c"]);
+  expect([await told.computers(), await told.begins("ssh macbook", signal), await told.begins("ssh macbook", signal, "aside")]).toEqual([[], "c", "c"]);
   expect([told.extension, await told.offers()]).toEqual([true, offer]);
-  expect(did).toEqual([["forbids", "c", "w2:p5"], ["answers", "q", true], ["again", "c"], ["withdraws", "c"], ["leaves", "c"], ["begins", "ssh macbook", signal], ["offers"]]);
+  expect(did).toEqual([["forbids", "c", "w2:p5"], ["answers", "q", true], ["again", "c"], ["withdraws", "c"], ["leaves", "c"], ["begins", "ssh macbook", signal], ["begins", "ssh macbook", signal, "aside"], ["offers"]]);
 });
 
 it("tells of the dialog that a page has open, and answers it for whoever has the page and for nobody else", () => withTempDir("ovis-pages-", async (dir) => {

@@ -43,7 +43,7 @@ export function Opened({ pc, pane, page: { url, at, driven, chrome, browser } }:
   const isThere = useBesideIt(pc, pane);
   if (past || (driven && isThere) || !/^https?:\/\//i.test(url)) return null;
   return <Line sign={chrome ? <AppWindow size={14} className="flex-none text-accent" aria-hidden /> : <Globe size={14} className="flex-none" aria-hidden />}>
-    <span className={driven ? "min-w-0 shrink-[99] truncate" : "flex-none"}>{driven ? chrome ? named(more.usesOwn(chrome), browser) : more.usesBrowser : more.openedPage}</span>
+    <span className={driven ? "min-w-0 shrink-[99] truncate" : "flex-none"}>{driven ? chrome ? named(browser, (keep) => more.usesOwn(keep(chrome))) : more.usesBrowser : more.openedPage}</span>
     {/* what it presses and types there is shown beside the pane, and not to who only watches; on a PC with an older Ovis by the earlier screens alone, which an app brings along. The line stays for whoever comes back while it does so */}
     {driven && !pc.watch && (shown || (beside && !SERVED)) ? <a className="mr-auto min-w-0 truncate py-1.5 text-accent touch:py-3" title={url} href={shown ? linkTo(pc, pane, BROWSER) : today(pc.address, driven, "chat")}>{shown ? t.showIt : more.showInOld}</a>
       // a site goes to the browser of this device: what the agent has of it is in one of its own
