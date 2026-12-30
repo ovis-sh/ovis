@@ -12,7 +12,7 @@ const RECORDED: Runs = { model: { id: "gpt-5", name: "GPT-5" }, effort: "low" };
 /** Words of the conversation that look like that line. */
 const alike = "Its line said this:\n  gpt-5.4 low · /srv/old\n  gpt-5.4 low fast · /srv/old";
 
-it("a Codex is known by the model and the effort that stand under its box before its first answer, in Fast mode too and at every width, and by no other row that looks so (#3265, #NEW)", () => {
+it("a Codex is known by the model and the effort that stand under its box before its first answer, in Fast mode too and at every width, and by no other row that looks so (#3265, #8892)", () => {
   fc.assert(fc.property(fc.record({
     name: model, effort: fc.constantFrom(...EFFORTS), speed: fc.constantFrom("", " fast", " Fast"), items, cols: fc.integer({ min: 30, max: 130 }), ruled: fc.boolean(), works: fc.boolean(),
     said: fc.boolean(), draft: fc.constantFrom(undefined, "Go on", "gpt-5.4 low · /srv/old"), covers: fc.constantFrom(undefined, undefined, undefined, "asks", "lists"), beside: fc.boolean(), recorded: fc.constantFrom(null, RECORDED),
