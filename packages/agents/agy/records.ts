@@ -3,11 +3,10 @@ import { open, readdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Entry } from "../../wire/v1.ts";
-import type { Claim, Picture, Records, Running, Stretch } from "../agent.ts";
+import type { Claim, Picture, Records, Running } from "../agent.ts";
 import { homedir } from "../homes.ts";
-import { type Json, jsonlRecords, type Named, newestOf, type NoteKind, pictureOf, planOf, type Told } from "../jsonl.ts";
+import { type Json, jsonlRecords, KNOWN, type Named, newestOf, type NoteKind, pictureOf, planOf, type Told } from "../jsonl.ts";
 import { readStore } from "../stores.ts";
-import type { Work } from "../work.ts";
 import { chosenIn, modelOf } from "./models.ts";
 import { ownedLock } from "./presence.ts";
 import { isWorker, swarmOf } from "./swarm.ts";
@@ -176,7 +175,7 @@ const timeless = (words: string): string => words.replace(/^(?:(?:Created|Comple
 const HELPER = /^(?:Subagent (?:([\da-f-]{36}) has gone idle\b(?:\. This was the subagent's most recent response:)?|"?([\da-f-]{36})"? (?:was |has been )?(?:explicitly )?(?:killed|terminated|cancell?ed)\b|([\da-f-]{36}) (?:has )?(?:failed|errored)\b)|The subagent .{0,200}? with id "([\da-f-]{36})" encountered an error\b)/;
 /**
  * What a message of its own to the model says has ended, all of it after a new start, and what came of it. That says of a task
- * only its name, which is the title here until `filled` puts there what the task was about.
+ * only its name, which is the title here until `whole` puts there what the task was about.
  */
 function endedBy(words: string, at: number | null): Told[] {
   const [, sender, told = ""] = /\[Message\][ \t]+(?:timestamp=\S+[ \t]+)?sender=(\S+)[ \t]+(?:priority=\S+[ \t]+)?content=([^]*)/.exec(words) ?? [], text = told.replace(/\s*<\/SYSTEM_MESSAGE>\s*$/, "");
@@ -232,16 +231,30 @@ const readRecords = () => jsonlRecords({
   // going back to an earlier message counts on from its step
   place: (line) => ({ id: String(line["step_index"]), parent: line["step_index"] > 0 ? String(line["step_index"] - 1) : null, prompt: line["type"] === "USER_INPUT" }),
 });
+const isEnded = (entry: Entry): entry is Extract<Entry, { type: "note" }> => entry.type === "note" && entry.of === "task";
+/** What a line cannot say of itself, as it stands pages before or beside the record: what a task was about that has ended, what runs now, and a picture. It is the same whichever way a record is read. */
+function whole(kept: ReturnType<typeof readRecords>): Required<Pick<Records, "known" | "read" | "picture">> {
+  return {
+    // whoever only compares many with a screen needs none of that
+    known: async (record) => (await kept.read(record))?.shown.slice(-KNOWN) ?? [],
+    async read(record, from = {}) {
+      const page = await kept.read(record, from), { titles, runs } = await kept.work(record, true), isOlder = !("after" in from) && from.before !== undefined;
+      const entries = page?.entries.map((entry) => { if (!isEnded(entry)) return entry; const { title: task, ...told } = entry, title = titles.get(task!); return { ...told, ...title && { title } }; });
+      return page && { ...page, entries: entries!, ...runs && !isOlder && (page.runs || !("after" in from)) && { runs } };
+    },
+    async picture(record, entry, n) {
+      const told = await kept.picture!(record, entry, n), path = told && fileURLToPath(told.data);
+      // the record is taken at its word only for a file of its own, which no link leads to
+      if (!path || await realpath(dirname(path)) !== join(dirname(await realpath(record)), "media")) return null;
+      await using file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      const about = await file.stat();
+      return about.isFile() && about.size <= MOST ? pictureOf((await file.readFile()).toString("base64")).pictures?.[0] ?? null : null;
+    },
+  };
+}
 const kept = readRecords();
 /** A separately pinned descriptor has its own cache and is never used as the pane's resumable record. */
-export const displayRecords = (): Records => { const kept = readRecords(); return { ...kept, read: async (record, from) => filled(await kept.read(record, from)) }; };
-
-const isEnded = (entry: Entry): entry is Extract<Entry, { type: "note" }> => entry.type === "note" && entry.of === "task";
-/** What a line cannot say of itself: what a task was about that has ended, and what runs now. Both may stand pages before. */
-function filled(page: Stretch | null, work?: Work, fresh = false): Stretch | null {
-  const entries = page?.entries.map((entry) => { if (!isEnded(entry)) return entry; const { title: task, ...told } = entry, title = work?.titles.get(task!); return { ...told, ...title && { title } }; });
-  return page && { ...page, entries: entries!, ...work?.runs && (fresh || page.runs) && { runs: work.runs } };
-}
+export const displayRecords = (): Records => { const kept = readRecords(); return { ...kept, ...whole(kept) }; };
 
 /** An answer that somebody stopped, and the failure of the agent itself, as where the model's service cannot be reached. */
 const STOPPED = 6, FAILURE = 17;
@@ -258,20 +271,7 @@ async function endIn(record: string): Promise<{ failed: boolean } | undefined> {
 }
 
 export const records: Records = {
-  ...kept, anywhere: true, holds: true, own: ownRecord,
-  async read(record, from = {}) {
-    const page = await kept.read(record, from);
-    // whoever only compares it with a screen needs none of that
-    return filled(page, from.files ? await kept.work(record, true) : undefined, !("after" in from));
-  },
-  async picture(record, entry, n) {
-    const told = await kept.picture!(record, entry, n), path = told && fileURLToPath(told.data);
-    // the record is taken at its word only for a file of its own, which no link leads to
-    if (!path || await realpath(dirname(path)) !== join(await realpath(dirname(record)), "media")) return null;
-    await using file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-    const about = await file.stat();
-    return about.isFile() && about.size <= MOST ? pictureOf((await file.readFile()).toString("base64")).pictures?.[0] ?? null : null;
-  },
+  ...kept, ...whole(kept), anywhere: true, holds: true, own: ownRecord,
   async work(record, far) {
     const work = await kept.work(record, far), { workers, complete } = swarmOf(record), end = work.activity?.working ? await endIn(record) : undefined;
     // the next line of the record says anew whether it works

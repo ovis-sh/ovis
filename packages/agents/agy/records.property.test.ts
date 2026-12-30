@@ -5,11 +5,15 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { fc } from "../../protocol/property.test-helpers.ts";
 import type { Entry } from "../../wire/v1.ts";
+import type { Stretch } from "../agent.ts";
 import { agentOf } from "../index.ts";
-import type { Json } from "../jsonl.ts";
+import { type Json, KNOWN } from "../jsonl.ts";
+import { displayRecords } from "./records.ts";
 
 const agy = agentOf("agy")!, records = agy.records!, root = mkdtempSync(join(tmpdir(), "agy-records-"));
 afterAll(() => rmSync(root, { recursive: true }));
+/** Each way in which somebody asks for the newest page: for a chat, for what an agent said last or runs, and where a conversation is only displayed. */
+const newest = async (file: string): Promise<Stretch[]> => [await records.read(file, { files: true }), await records.read(file), await displayRecords().read(file, { files: true })].map((page) => page!);
 
 let made = 0;
 /** The record of a new conversation, in a folder as Antigravity lays it out. */
@@ -114,10 +118,12 @@ it("shows all that Antigravity wrote down, by its kind and in its order: what wa
     write(lines.slice(0, at));
     const first = at > 0 ? (await records.read(file, { files: true }))! : { entries: [], after: "0" };
     write(lines.slice(at));
-    const later = (await records.read(file, { files: true }))!, since = (await records.read(file, { after: first.after, files: true }))!;
+    const [later, ...others] = (await newest(file)).map(({ entries }) => entries), since = (await records.read(file, { after: first.after, files: true }))!;
     const met = new Map([...first.entries, ...since.entries].map((entry) => [entry.id, entry]));
-    expect(seenIn(later.entries)).toEqual(seen);
+    expect(seenIn(later!)).toEqual(seen);
     expect(seenIn([...met.values()])).toEqual(seen);
+    // the times too are the same, whoever asks
+    for (const entries of others) expect(entries).toEqual(later!);
   }), { examples: [
     [[{ asks: "Run the tests", steps: [{ does: "starts", about: "make test", end: { says: (task) => ({ sender: task, content: `Task id "${task}" finished with result:\n\nThe command completed successfully.\nOutput:\n42 tests passed` }), card: { text: "The command completed successfully.\nOutput:\n42 tests passed" } } }, { does: "says", text: "The tests run in the background." }, { does: "hears", of: 0 }, { does: "calls", calls: [{ about: "/shop/a.png", media: [["image/png", true]] }] }] }], 0],
   ] });
@@ -155,30 +161,38 @@ const turn = fc.record({
   ran: fc.option(fc.record({ model, level: fc.option(level) }), { nil: undefined }),
   /** A message may quote what Antigravity says of itself. */
   quotes: fc.boolean(),
-  /** So much is said in it that it fills a page and more. */
+  /** So much is said in it that it fills the newest page, and more than is read for that. */
   long: fc.boolean(),
+  /** Somebody goes back to before this one of the messages that stand by then, and writes another one. */
+  back: fc.option(fc.nat({ max: 3 }), { nil: undefined }),
 });
 const chosen = (name: string, level: string | null): string => `<USER_SETTINGS_CHANGE>\nThe user changed setting \`Model Selection\` from None to ${name}${level ? ` (${level[0]!.toUpperCase()}${level.slice(1)})` : ""}. No need to comment on this change if the user doesn't ask about it.\n</USER_SETTINGS_CHANGE>`;
 
-it("names the model and the effort that its record said last, however long ago, where a line of the person's own stands in the place of Antigravity's (#4468)", async () => {
+it("names the model and the effort that its record said last, however long ago, whichever way it is read and without what somebody went back from, where a line of the person's own stands in the place of Antigravity's (#4468, #8886)", async () => {
   await fc.assert(fc.asyncProperty(fc.array(turn, { minLength: 1, maxLength: 4 }), fc.constantFrom("READY | ~/shop | main", "main · clean    CPU · 82%", ""), async (turns, row) => {
     const { file, write } = conversation(), rule = "─".repeat(80), screen = (status: string): string => ["  Hi", "", rule, ">", rule, status].join("\n");
     let step = 0, last: { names: string[]; effort: string | undefined } | undefined;
-    const seen = new Set<string>(), line = (rest: Json): void => write([{ step_index: step++, status: "DONE", created_at: "2026-12-30T10:00:00Z", ...rest }]);
-    for (const { chose, ran, quotes, long } of turns) {
+    const seen = new Set<string>(), stands: { step: number; last: typeof last }[] = [], line = (rest: Json): void => write([{ step_index: step++, status: "DONE", created_at: "2026-12-30T10:00:00Z", ...rest }]);
+    for (const { chose, ran, quotes, long, back } of turns) {
+      if (back !== undefined && stands.length > 0) [{ step, last }] = stands.splice(back % stands.length) as [typeof stands[number]];
+      stands.push({ step, last });
       line({ type: "USER_INPUT", content: `<USER_REQUEST>\nGo on${quotes ? ` ${chosen("Another 1", "max")}` : ""}\n</USER_REQUEST>${chose ? `\n${chosen(chose.model[0]!, chose.level)}` : ""}` });
       if (chose) { seen.add(chose.model[1]!); last = { names: [chose.model[0]!], effort: chose.level ?? undefined }; }
       line({ type: "PLANNER_RESPONSE", content: "Hi", ...ran && { model: `${ran.model[1]}${ran.level ? `-${ran.level}` : ""}` } });
       // only what somebody chose tells how a person reads that name
       if (ran) last = { names: seen.has(ran.model[1]!) ? [ran.model[0]!] : [...ran.model], effort: ran.level ?? undefined };
-      if (long) for (let n = 0; n < 45; n++) line({ type: "PLANNER_RESPONSE", content: `${n} ${"long ".repeat(1_500)}` });
+      if (long) for (let n = 0; n < 60; n++) line({ type: "PLANNER_RESPONSE", content: `${n} ${"long ".repeat(1_000)}` });
     }
-    const now = agy.runs!(screen(row), (await records.read(file, { files: true }))!.runs ?? null);
-    expect([last && now.model ? last.names.includes(now.model.name) : now.model, now.effort ?? undefined]).toEqual([last ? true : undefined, last?.effort]);
-    // its own row says it at once
-    expect(agy.runs!(screen("? for shortcuts                    Gemini 4 Carbon · high"), now)).toMatchObject({ model: { name: "Gemini 4 Carbon" }, effort: "high" });
-  }), { numRuns: 100, examples: [
-    [[{ chose: { model: ["Gemini 4 Neon", "gemini-4-neon"], level: "medium" }, ran: { model: ["Gemini 4 Neon", "gemini-4-neon"], level: "medium" }, quotes: false, long: false }], "READY | ~/shop | main"],
-    [[{ chose: { model: ["Gemini 4 Neon", "gemini-4-neon"], level: "medium" }, ran: undefined, quotes: false, long: true }], "READY | ~/shop | main"],
+    for (const { runs, shown } of await newest(file)) {
+      expect(await records.known!(file)).toEqual(shown.slice(-KNOWN));
+      const now = agy.runs!(screen(row), runs ?? null);
+      expect([last && now.model ? last.names.includes(now.model.name) : now.model, now.effort ?? undefined]).toEqual([last ? true : undefined, last?.effort]);
+      // its own row says it at once
+      expect(agy.runs!(screen("? for shortcuts                    Gemini 4 Carbon · high"), now)).toMatchObject({ model: { name: "Gemini 4 Carbon" }, effort: "high" });
+    }
+  }), { numRuns: 60, examples: [
+    [[{ chose: { model: ["Gemini 4 Neon", "gemini-4-neon"], level: "medium" }, ran: { model: ["Gemini 4 Neon", "gemini-4-neon"], level: "medium" }, quotes: false, long: false, back: undefined }], "READY | ~/shop | main"],
+    [[{ chose: { model: ["Gemini 4 Neon", "gemini-4-neon"], level: "medium" }, ran: undefined, quotes: false, long: true, back: undefined }], "READY | ~/shop | main"],
+    [[{ chose: { model: ["Gemini 4 Neon", "gemini-4-neon"], level: "medium" }, ran: undefined, quotes: false, long: true, back: undefined }, { chose: { model: ["GPT-OSS 120B", "gpt-oss-120b"], level: null }, ran: undefined, quotes: false, long: false, back: undefined }, { chose: undefined, ran: undefined, quotes: false, long: false, back: 1 }], "READY | ~/shop | main"],
   ] });
 });
