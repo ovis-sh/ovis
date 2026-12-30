@@ -59,8 +59,9 @@ function dialogOn(screen: Screen): Dialog | null {
   const pointer = folder > rule ? POINTER : NUMBERED;
   const marked = list.findLastIndex((line) => pointer.test(line));
   const plain = list.map((line) => line.replace(pointer, "$1  "));
-  // the answers begin under what it asks: they may name a command that has numbers too
-  const first = folder > rule ? list.findLastIndex((line) => !line) + 1 : plain.findLastIndex((line, at) => /^ +1\. /.test(line) && isOwn(top + plain.slice(0, at).findLastIndex(Boolean)));
+  // the answers begin under what it asks. Those of an approval may name a command, which has numbers of its own
+  const asksItself = rule > folder && lines[rule - 1] === "Question";
+  const first = folder > rule ? list.findLastIndex((line) => !line) + 1 : plain.findLastIndex((line, at) => /^ +1\. /.test(line) && (asksItself || isOwn(top + plain.slice(0, at).findLastIndex(Boolean))));
   // a long answer goes on at the left edge, parted at a space or behind a hyphen, and what it names of a command stands as it does there
   const answers = plain.slice(first).flatMap((line) => folder > rule || /^ {2}\d+\. /.test(line) ? line : line.trimStart() || []);
   const block = answers.join("\n").replace(/(\w-)?\n(?=\S)/g, (_, hyphen?: string) => hyphen ?? " ").split("\n");
@@ -70,7 +71,7 @@ function dialogOn(screen: Screen): Dialog | null {
   const labels = rows.map(({ label, more, indent }) => joined([label, ...more], pane - indent));
   const head = list.slice(0, first);
 
-  if (rule > folder && lines[rule - 1] === "Question") {
+  if (asksItself) {
     const [, at, all, text] = /^Question (\d+)\/(\d+): ([^]*)$/.exec(asProse(paragraphs(head), pane)) ?? [];
     const ticks = labels.slice(0, -1).flatMap((label) => /^\[[x ]\] /.test(label) ? [label.startsWith("[x]")] : []);
     if (!text || labels.at(-1) !== WRITE || (ticks.length > 0 && ticks.length !== labels.length - 1)) return null;
