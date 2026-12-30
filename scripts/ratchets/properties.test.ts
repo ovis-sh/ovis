@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { withTempDir } from "../../packages/protocol/fs-test-helpers.ts";
 import { fc } from "../../packages/protocol/property.test-helpers.ts";
+import { BUILD } from "../build-cache.ts";
 import { HOME, repo } from "../source-scan.ts";
 import { atBase, ratchetBase } from "./count-moves.ts";
 import written from "./properties.json";
@@ -18,6 +19,10 @@ describe("the properties of fixed bugs", () => {
     const base = ratchetBase();
     if (base === null) return;
     expect(gone(heldBy(texts), heldBy(propertiesAt(base)), record.over), `${RULE} Bring it along to where the code went, with the fix in its name. Where what it was about is gone, say so under "over" in ${PROPERTIES}.`).toEqual([]);
+  });
+
+  it("are judged by the page that is built", () => {
+    expect(record.screens, `${PROPERTIES} names the pages that ship: whoever moves one moves its entry, and all properties are judged by it.`).toContain(`${BUILD[2]}/index.html`);
   });
 
   it("test what the screens use", () => {
@@ -83,7 +88,8 @@ describe("how the properties are read", () => {
 
   it("takes an address only while the page asks it and the code answers there", () => withTempDir("properties-", (root) => {
     const write = (file: string, text: string): void => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text); };
-    const { host } = HOME, test = `${host}/a.property.test.ts`, told = (address: string | null): string[] => idle([test], { screens: ["apps/web/client/main.tsx", `${host}/next.ts`], others: { [test]: address }, over: {} }, root);
+    const { host } = HOME, test = `${host}/a.property.test.ts`, told = (address: string | null): string[] => idle([test], { screens: ["apps/web/client/index.html", `${host}/next.ts`], others: { [test]: address }, over: {} }, root);
+    write("apps/web/client/index.html", '<div id="root"></div>\n<script type="module" src="./main.tsx"></script>');
     write("apps/web/client/main.tsx", 'void fetch("/api/list"); void fetch(`/api/names/${1}`);');
     write(`${host}/next.ts`, "export const next = 1;");
     write(`${host}/a.ts`, "export const a = 1;");

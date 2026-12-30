@@ -15,7 +15,7 @@ import { atBase, gitIn } from "./count-moves.ts";
 export const PROPERTIES = `${HOME.scripts}/ratchets/properties.json`;
 
 export type PropertyRecord = {
-  /** What the shipped page loads first, and what answers it under /v1. */
+  /** The pages that ship, what their build puts in front of them, and what answers them under /v1. */
   screens: readonly string[];
   /** Properties of code that the screens do not load: the address under /api that the page asks and that this code answers, or null where nothing that the page asks comes to it. */
   others: Readonly<Record<string, string | null>>;
@@ -95,10 +95,18 @@ export function subjects(test: string, root: string = repo): string[] {
   return [...found];
 }
 
+/** What an entry loads first: a page its module scripts, any other file itself. */
+function first(entry: string, root: string): string[] {
+  if (!entry.endsWith(".html")) return [entry];
+  const scripts = [...textOf(entry, root).matchAll(/<script type="module" src="([^"]+)"/g)].map(([, src]) => posix.join(posix.dirname(entry), src!));
+  if (scripts.length === 0) throw new Error(`${entry} loads no script of its own: ${PROPERTIES} has to name the page that ships.`);
+  return scripts;
+}
+
 /** Follows what files load, and reads each once. */
 export function loader(root: string = repo): (entries: readonly string[]) => Set<string> {
   const known = new Map<string, FileImports>();
-  return (entries) => new Set(entries.flatMap((entry) => [...importClosure(root, entry, known).files]));
+  return (entries) => new Set(entries.flatMap((entry) => first(entry, root)).flatMap((file) => [...importClosure(root, file, known).files]));
 }
 
 /** The properties that test nothing of what the screens load, or of what answers the page at the address that the record gives for them. */
