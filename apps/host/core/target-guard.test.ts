@@ -1781,7 +1781,7 @@ describe("the Claude generation a message arrives with (#7020)", () => {
   });
 });
 
-describe("Codex's own box as the last check on Windows", () => {
+describe("Codex's own box as the last check", () => {
   const BOX = "› Ask Codex to do anything\n\n  stub default · C:\\work\n  ← for agents · ? for shortcuts";
   const VIM = `hello\n~\n~\n"/c/work/.tmpLlsj99.md" 0 lines, 0 bytes`;
   const gate = (platform: NodeJS.Platform, screen: string | Error, text?: string) => {
@@ -1810,6 +1810,15 @@ describe("Codex's own box as the last check on Windows", () => {
     expect(refusal()).toMatchObject({ code: "agent_blocked", check: "own-box-not-shown" });
   });
 
+  it.each(["linux", "darwin", "win32"] as const)("refuses on %s over the box while Codex says that its editor is open", async (platform) => {
+    const open = BOX.replace("← for agents · ? for shortcuts", "Save and close external editor to continue.");
+    const { confirm, refusal } = gate(platform, open, "Save and close external editor to continue.");
+    expect(await confirm()).toBe(false);
+    expect(refusal()).toMatchObject({ code: "agent_blocked", check: "own-box-not-shown" });
+    // that a message says so itself is no editor
+    expect(await gate(platform, BOX.replace("Ask Codex to do anything", "Save and close external editor to continue.")).confirm()).toBe(true);
+  });
+
   it("knows the box by the message in it when that starts like a row of a list", async () => {
     const holds = (box: string, footer = "  stub default · C:\\work") => `• ok\n\n› ${box}\n\n${footer}`;
     expect(await gate("win32", holds("1. do this"), "1. do this").confirm()).toBe(true);
@@ -1824,9 +1833,9 @@ describe("Codex's own box as the last check on Windows", () => {
     }
   });
 
-  it("asks nothing more where the foreground process group tells", async () => {
+  it("asks the screen for the editor alone where the foreground process group tells the rest", async () => {
     const { read, confirm } = gate("linux", VIM);
     expect(await confirm()).toBe(true);
-    expect(read).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledTimes(1);
   });
 });

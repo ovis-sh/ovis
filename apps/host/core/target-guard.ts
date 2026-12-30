@@ -352,13 +352,19 @@ export function createTargetWriter(
     }
     // Windows names no foreground process group: herdr-core keeps Codex in front while the editor its Ctrl+G opens in the
     // same console takes every key, a message's Enter too. Only Codex's own box on the screen read now tells them apart
+    // herdr-core names the first program of a terminal alone, and herdr 1 the editor beside a Codex that is still in front:
+    // elsewhere the screen is asked for that editor only
     const ownBox = boxOnScreen(identity.agent);
-    if (ownBox && ((deps.platform ?? process.platform) === "win32" || identity.farPid !== undefined)) {
+    if (ownBox) {
       const screen = await paneRead({ paneId, source: "detection", format: "text" }).then((read) => read.text, () => "");
-      const other = otherChatFault(identity, screen);
-      if (other) return fail(other);
-      const holds = () => options.text !== undefined && queueBoxHolds(identity.agent, screen, options.text);
-      if (!ownBox.shown(screen, holds)) return fail(withCheck(new HerdrError("agent_blocked", ownBox.refusal), "own-box-not-shown"));
+      const covered = () => fail(withCheck(new HerdrError("agent_blocked", ownBox.refusal), "own-box-not-shown"));
+      if (ownBox.editing(screen)) return covered();
+      if ((deps.platform ?? process.platform) === "win32" || identity.farPid !== undefined) {
+        const other = otherChatFault(identity, screen);
+        if (other) return fail(other);
+        const holds = () => options.text !== undefined && queueBoxHolds(identity.agent, screen, options.text);
+        if (!ownBox.shown(screen, holds)) return covered();
+      }
     }
     if (identity.agent === null
       && !await windowsShellIdle(identity.processPid, undefined, deps.platform, deps.processTable)) {
