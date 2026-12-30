@@ -64,3 +64,14 @@ test("An agent stands at work, and since the same time, through each rest of les
     [[step(0, WORKS), step(5_000, RESTS), step(2_000, { status: "done" })]],
   ] });
 });
+
+test("No pause goes on for more than 15 seconds after the list was drawn last, however far somebody has set the clock of the device back meanwhile (#8891)", () => {
+  const pane = (is: Partial<Pane>): Pane => ({ kind: "pane", id: "p", term: "t", title: "A", folder: "/", agent: { id: "claude", name: "claude" }, status: "idle", ...is });
+  fc.assert(fc.property(fc.array(fc.record({ goes: fc.integer({ min: 0, max: PAUSE_MS }), back: fc.oneof(fc.constant(0), fc.integer({ min: 0, max: 1e11 })) }), { maxLength: 5 }), (all) => {
+    let now = 1_700_000_000_000, stood = standing(standing(undefined, pane(WORKS), now), pane(RESTS), now);
+    for (const { goes, back } of all) stood = standing(stood, pane(RESTS), now += goes - back);
+    // so long at most the list waits until it is drawn again
+    expect((stood.until ?? now) - now).toBeLessThanOrEqual(PAUSE_MS);
+    expect(standing(stood, pane(RESTS), now + PAUSE_MS).shown.status).toBe("idle");
+  }), { examples: [[[{ goes: 2_000, back: 3_600_000 }]]] });
+});

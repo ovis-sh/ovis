@@ -16,8 +16,8 @@ export function standing(was: Stood | undefined, pane: Pane, now: number): Stood
   const before = was && was.told.agent?.id === pane.agent?.id && was.told.term === pane.term ? was : undefined, isPaused = before?.until !== undefined && now < before.until;
   if (before && works(pane) && (isPaused || (before.goesOn && works(before.told)))) return { told: pane, shown: { ...pane, since: before.shown.since }, goesOn: true };
   if (before && pane.status === "idle" && !pane.failed && !pane.backgroundCount && (isPaused || works(before.told))) {
-    // one that rests for longer than that already has been away from here meanwhile
-    const until = before.until ?? Math.min(now, pane.since ?? now) + PAUSE_MS;
+    // one that rests for longer than that already has been away from here meanwhile. And no pause takes longer for a clock that somebody has set back
+    const until = Math.min(before.until ?? (pane.since ?? now) + PAUSE_MS, now + PAUSE_MS);
     if (now < until) return { told: pane, shown: { ...pane, status: "working", since: before.shown.since }, until };
   }
   return { told: pane, shown: pane };
@@ -31,7 +31,7 @@ export function useStanding(pcs: readonly PcView[]): Standing {
   const all = new Map(pcs.flatMap(({ address, entities }) => [...entities.values()].flatMap((one) => { const key = `${address}|${one.kind === "pane" && one.id}`; return one.kind === "pane" ? [[key, standing(before.current.get(key), one, now)] as const] : []; })));
   before.current = all;
   const end = Math.min(...[...all.values()].map(({ until = Infinity }) => until));
-  // a timer may come a moment before its time
-  useEffect(() => { const timer = end < Infinity ? setTimeout(() => again(end), end - Date.now() + 50) : undefined; return () => clearTimeout(timer); }, [end]);
+  // a timer may come a moment before its time, or long before it by a clock that was set back: then another one follows
+  useEffect(() => { const timer = end < Infinity ? setTimeout(() => again((times) => times + 1), end - Date.now() + 50) : undefined; return () => clearTimeout(timer); });
   return all;
 }
