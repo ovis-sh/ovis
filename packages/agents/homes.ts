@@ -109,12 +109,28 @@ export async function settingsOf(pid: number | string, argv: readonly string[]):
   const told = await Bun.$`/bin/ps -E -ww -p ${pid} -o command=`.env({ LC_ALL: "en_US.UTF-8" }).quiet().nothrow().text().catch(() => "");
   return told ? (name) => toldBy(told, argv, name) : undefined;
 }
-async function givenTo(pid: number | string, argv: readonly string[], name: string): Promise<string | null | undefined> {
-  const read = await settingsOf(pid, argv);
-  return read ? read(name) : read;
-}
 /** It never changes while the process runs, but its number may be another one's later; a pane is looked at every second. */
-const kept = new Map<string, { at: number; given: ReturnType<typeof givenTo> }>(), KEPT_MS = 30_000;
+const kept = new Map<string, { at: number; settings: ReturnType<typeof settingsOf> }>(), KEPT_MS = 30_000;
+async function keptOf({ pid, argv }: Running["processes"][number]): ReturnType<typeof settingsOf> {
+  const key = [pid, ...argv].join(" ");
+  let before = kept.get(key);
+  if (!before || Date.now() - before.at >= KEPT_MS) {
+    if (kept.size > 1_000) kept.clear();
+    kept.set(key, before = { at: Date.now(), settings: settingsOf(pid, argv) });
+  }
+  const settings = await before.settings;
+  // one that starts just now tells no more than one that has ended
+  if (settings === undefined) kept.delete(key);
+  return settings;
+}
+
+/** By its name what a process was given, "" for nothing; what we were where there is none to ask, or it shows nobody. */
+export async function toldTo(one: Running["processes"][number] | undefined): Promise<(name: string) => string> {
+  const settings = one && await keptOf(one);
+  return (name) => settings?.(name) ?? process.env[name] ?? "";
+}
+/** The person's own folder as a program finds it that was told this. */
+export const homeIn = (told: (name: string) => string): string => (process.platform === "win32" ? "" : told("HOME")) || homedir();
 
 const SHELL = /(?:^|[\\/])-?(?:ba|z|da|k|fi)?sh$/;
 
@@ -129,16 +145,8 @@ export async function homesFor({ processes, past }: { processes: Running["proces
   if (past) return [ours];
   // a script that starts the program, and gives this to it alone, was given nothing itself
   const told = await Promise.all([...processes].sort((a, b) => Number(isShell(a)) - Number(isShell(b))).map(async (one) => {
-    const key = [name, one.pid, ...one.argv].join(" ");
-    let before = kept.get(key);
-    if (!before || Date.now() - before.at >= KEPT_MS) {
-      if (kept.size > 1_000) kept.clear();
-      kept.set(key, before = { at: Date.now(), given: givenTo(one.pid, one.argv, name) });
-    }
-    const given = await before.given;
-    // one that starts just now tells no more than one that has ended
-    if (given === undefined) kept.delete(key);
-    return { ...one, given };
+    const settings = await keptOf(one);
+    return { ...one, given: settings ? settings(name) : settings };
   }));
   const homes: Home[] = [], look = async (): Promise<{ all: Home[]; traced: Home[] }> => {
     const all = [ours, ...(await homesOf(usual, set)).map((at) => at === own.at ? own : { at, given: at })];
@@ -152,7 +160,7 @@ export async function homesFor({ processes, past }: { processes: Running["proces
       const parent = process.platform === "linux" ? Number(/^.*\) \S+ (\d+)/s.exec(await readFile(`/proc/${pid}/stat`, "utf8").catch(() => ""))?.[1]) : NaN;
       // the `codex` of npm starts one of the same name that hides it, and gives it what it has itself
       if (told.some((one) => one.pid === parent && one.argv[1] !== undefined && basename(one.argv[1]) === basename(argv[0] ?? ""))) continue;
-      const same = parent ? await givenTo(parent, [], name) : null;
+      const same = parent ? (await settingsOf(parent, []))?.(name) : null;
       if (same && isAbsolute(same)) homes.push({ at: same, given: same });
       homes.push(...(await (known ??= look())).traced);
       open = true;

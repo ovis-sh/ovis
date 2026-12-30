@@ -6,6 +6,7 @@ import type { Records } from "../agent.ts";
 import { endedOf, type Json, reading, type Told } from "../jsonl.ts";
 import { ended, piRecords, tell, timeOf, untagged } from "../pi/records.ts";
 import { sides } from "./sides.ts";
+import { storeOf } from "./store.ts";
 
 /** What omp wakes itself with is written for the model. How each job ended is told of it, with its result, and what another agent wrote. */
 function own(line: Json): Told[] {
@@ -69,7 +70,7 @@ async function runsOf(record: string): Promise<Runs> {
   return (await now).runs;
 }
 
-const pi = piRecords(".omp", own);
+const pi = piRecords(".omp", own, storeOf);
 const MOST = 16 * 1024 * 1024;
 
 /** As pi's, but for what it runs, and it keeps a picture beside its sessions, named by what its bytes add up to. */
