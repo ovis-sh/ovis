@@ -65,6 +65,7 @@ it("keeps an encoded line suffix in the filename and a real line outside it (#89
     const path = `${prefix.replace("file://", "")}${stem}.txt${end}`, href = prefix + encodeURIComponent(stem + ".txt" + end);
     expect(drawn(`[read](${href})`).links).toEqual([{ words: "read", to: path, line: 1 }]);
     expect(drawn(`[read](${href}#L7)`).links).toEqual([{ words: "read", to: path, line: 7 }]);
+    expect(drawn(`[read](${href}:5)`).links).toEqual([{ words: "read", to: path, line: 5 }]);
   }), { examples: [["file:///tmp/", "report", "#L2"], ["", "log", ":2026"]] });
 });
 
@@ -76,6 +77,8 @@ it("reads character references once in Markdown destinations, including referenc
   }), { examples: [["A", "&amp;"]] });
   expect(drawn("[read](&#54620;&#44544;.txt)").links[0]?.to).toBe("한글.txt");
   expect(drawn("[read](A&amp;amp;B.txt)").links[0]?.to).toBe("A&amp;B.txt");
+  expect(drawn("[read](A\\&amp;B.txt)").links[0]?.to).toBe("A&amp;B.txt");
+  expect(drawn("[read][doc]\n\n[doc]: A\\&amp;B&amp;C.txt").links[0]?.to).toBe("A&amp;B&C.txt");
   const url = "https://example.org/report?year=2026&amp;month=12";
   expect(drawn(`[read](${url})`).links[0]?.to).toBe(url.replace("&amp;", "&"));
   expect(drawn(`<${url}>`).links[0]?.to).toBe(url);

@@ -266,7 +266,7 @@ const linked = (href: string, words: ReactNode, written?: string): ReactNode => 
 /** One of this PC, or one that is written there whole. Of one elsewhere `children` is the link: loading it would tell its server who reads. */
 function Image({ href, label, children }: { href: string; label: string; children: ReactNode }) {
   const address = useContext(PictureAddress), path = pathIn(href), inside = useContext(Within);
-  const url = inside ? null : /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(href) ? href : path === null ? null : address(path), part = useShots(url !== null);
+  const url = inside ? null : /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(href) ? href : path === null ? null : address(path.name), part = useShots(url !== null);
   return part && url ? <part.Shot url={url} label={plain(label)} look="h-auto max-w-full" whole>{children}</part.Shot> : <>{children}</>;
 }
 
@@ -277,10 +277,8 @@ function Link({ href, written, code = false, children }: { href: string; written
   if (!isFar(href)) {
     const path = pathIn(href);
     if (path === null) return <span title={href} data-to={href}>{children}</span>;
-    // A line number must already be present before URL decoding. The file itself can end in %23L2 or %3A12.
-    const literal = placed(path).line !== null && placed(withoutPart(href)).line === null;
-    const name = nameIn(written, path);
-    return <OfThePc path={name ?? path} linked literal={literal}>{name === null && children}</OfThePc>;
+    const name = nameIn(written, path.name);
+    return <OfThePc path={name ?? path.name} linked literal={path.literal}>{name === null && children}</OfThePc>;
   }
   const box = isLocalPage(href) ? address(href) : sessionAt(href);
   const [sign, name] = signOf(href), bare = !code && name && href === written;
@@ -356,22 +354,28 @@ function filesIn(tokens: Token[], own: boolean): string[] {
   void reader.walkTokens(tokens, (token: Token) => {
     const named = token.type === "text" && !token.tokens ? pathsIn(token["text"]) : token.type === "codespan" && isNamed(token["text"]) ? [{ path: String(token["text"]) }] : [];
     for (const part of named) { const path = typeof part === "string" ? null : askedOf(part.path, own); if (path) files.push(path); }
-    if (token.type === "link" && !isFar(token["href"])) { const name = nameIn(token["text"], pathIn(destination(token))); if (name) files.push(name); }
+    if (token.type === "link" && !isFar(token["href"])) { const name = nameIn(token["text"], pathIn(destination(token))?.name ?? null); if (name) files.push(name); }
     if (token.type === "cited") files.push(token["path"]);
   });
   return files;
 }
 /** The file that a link leads to; null where it leads elsewhere. */
-function pathIn(path: string): string | null {
+function pathIn(path: string): { name: string; literal: boolean } | null {
   // what else has a scheme leads to another program or another PC, and `#part` to a place in the same text; `a.ts:12` is a file
   if (/^(?:(?!file:\/\/(?:localhost)?\/|sandbox:\/(?!\/)|[^:]+\.[a-z\d]+:\d+(?:[:-]\d+)?$)[a-z][a-z\d+.-]+:|#|$)/i.test(path)) return null;
   // Codex writes a file that it made as `sandbox:/mnt/data/a.pdf`
-  let plain = withoutPart(path).replace(/^(?:file:\/\/(?:localhost)?|sandbox:(?=\/))/i, "");
+  const written = withoutPart(path).replace(/^(?:file:\/\/(?:localhost)?|sandbox:(?=\/))/i, "");
+  // Split before decoding. In log%3A12:5 only the final :5 names a line.
+  const { path: file, line } = placed(written);
+  let plain = file;
   try { plain = decodeURIComponent(plain); } catch { /* a percent sign of its own */ }
   // The viewer would reinterpret an encoded filename suffix as a line number.
-  if (/^sandbox:/i.test(path) && (placed(plain).line !== null || /[\p{Cc}\\]/u.test(plain))) return null;
+  const ambiguous = placed(plain).line !== null;
+  if (/^sandbox:/i.test(path) && (ambiguous || line !== null || /[\p{Cc}\\]/u.test(plain))) return null;
   // file:///C:/a.ts
-  return plain.replace(/^\/(?=[a-z]:[\\/])/i, "");
+  const name = plain.replace(/^\/(?=[a-z]:[\\/])/i, "");
+  if (line === null) return { name, literal: ambiguous };
+  return { name: name + (ambiguous ? "#L" + line : written.slice(file.length)), literal: false };
 }
 
 /** Text with `&lt;` and the like as the signs they stand for, which the browser knows; the pattern lets no tag through. */
