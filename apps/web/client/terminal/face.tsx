@@ -198,8 +198,8 @@ function Offers({ box, offer, find, front }: { box: TerminalBox; offer: NonNulla
   useEffect(() => {
     offer([
       ...find ? [{ id: "find", icon: Search, label: t.findInTerminal, keys: front ? written("find") : undefined, act: find }] : [],
-      ...touch && types && !theirs && (foreign || asked) ? [asked ? { icon: Minimize2, label: t.ownSize, act: () => box.ownSize() } : { icon: Maximize2, label: t.fitHere, hint: t.forAll, act: () => box.fitHere() }] : [],
-      ...touch && foreign ? [{ icon: wraps ? MoveHorizontal : WrapText, label: wraps ? t.ownWidth : t.wraps, act: () => box.wrap(!wraps) }] : [],
+      ...touch && types && !theirs && (foreign || asked) ? [{ id: "size", ...asked ? { icon: Minimize2, label: t.ownSize, act: () => box.ownSize() } : { icon: Maximize2, label: t.fitHere, hint: t.forAll, act: () => box.fitHere() } }] : [],
+      ...touch && foreign ? [{ id: "wraps", icon: wraps ? MoveHorizontal : WrapText, label: wraps ? t.ownWidth : t.wraps, act: () => box.wrap(!wraps) }] : [],
     ]);
     return () => offer([]);
   }, [box, offer, find, front, foreign, theirs, asked, wraps, types]);
