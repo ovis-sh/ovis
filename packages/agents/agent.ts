@@ -215,8 +215,8 @@ interface Known {
    * none of that name, and null where no such list is.
    */
   takes?(screen: Screen, name: string, isWhole: boolean): number | null;
-  /** A paste opens that list for certain, so it is waited for. Others may open it for keys alone, or did for a paste in an older version: they are looked at for a moment, and only for a command that nobody here knows. */
-  opensList?: true;
+  /** A paste opens that list for certain, so it is waited for, and "anywhere" also for a word with a `/` that ends a message, which Enter would make the first one of it. Others may open it for keys alone, or did for a paste in an older version: they are looked at for a moment, and only for a command that nobody here knows. */
+  opensList?: true | "anywhere";
   /** What is to have words behind it that list only writes down, and closes: one more Enter carries it out. */
   writesDown?: true;
   /**
