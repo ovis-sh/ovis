@@ -2403,7 +2403,7 @@ export const MENU_WAYS: Ways = {
     equal(await page.evaluate("localStorage.getItem('ovis:next-last')"), null);
   } },
 
-  "the list of a phone stays a drawer as the worktree behind it is deleted, and what was looked at before that is under it": { async walk({ page, pc, open }) {
+  "the list of a phone stays a drawer as the worktree behind it is deleted, and what was looked at before that is under it (#8950)": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     withTrees(pc);
     const list = page.locator(".list"), path = (): string => new URL(page.url()).pathname, width = async (): Promise<number> => (await list.boundingBox())?.width ?? 0, all = page.viewportSize()!.width;
