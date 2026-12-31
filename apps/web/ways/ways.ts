@@ -19357,10 +19357,12 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.agentUpdatesFail = true;
     pc.agentUpdates = [{ id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" }];
     await page.addInitScript(() => {
-      const w = window as unknown as { __clockOffset?: number; __hidden?: boolean };
+      const w = window as unknown as { __clockOffset?: number; __hidden?: boolean; __askedHidden: number };
       w.__clockOffset = 0;
       w.__hidden = false;
-      const realNow = Date.now.bind(Date), realSetInterval = window.setInterval.bind(window);
+      w.__askedHidden = 0;
+      const realNow = Date.now.bind(Date), realSetInterval = window.setInterval.bind(window), realFetch = window.fetch.bind(window);
+      window.fetch = ((...given: Parameters<typeof realFetch>) => { if (w.__hidden && typeof given[0] === "string" && given[0].endsWith("/v1/updates")) w.__askedHidden += 1; return realFetch(...given); }) as typeof window.fetch;
       Date.now = () => realNow() + (w.__clockOffset ?? 0);
       window.setInterval = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => realSetInterval(handler, typeof timeout === "number" && timeout >= 60_000 ? 150 : timeout, ...args)) as typeof window.setInterval;
       Object.defineProperty(document, "hidden", { configurable: true, get: () => Boolean(w.__hidden) });
@@ -19388,9 +19390,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       document.dispatchEvent(new Event("visibilitychange"));
       w.__clockOffset = 15 * 60_000;
     });
-    const whileHidden = pc.agentUpdatesAsked.length;
-    await Bun.sleep(400);
-    equal(pc.agentUpdatesAsked.length, whileHidden);
+    // by the page's own clock, as a busy one is late with its timers. And it counts itself: what it asked for just before may come to the PC only now
+    await page.evaluate("new Promise((done) => { let beats = 0; const timer = setInterval(() => { beats += 1; if (beats === 4) { clearInterval(timer); done(); } }, 150); })");
+    equal(await page.evaluate("__askedHidden"), 0);
     // once visible again after 15 minutes (well under 6 hours), it asks right away
     pc.agentUpdates = [
       { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
