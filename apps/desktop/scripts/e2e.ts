@@ -1,7 +1,8 @@
 /**
  * Tries a built app as its user does, by the windows that it shows:
  *
- *   first <app>             somebody with no Ovis yet: it is set up by one press, goes on without the app, and is opened again
+ *   first <app>             somebody with no Ovis yet: it is set up by one press, goes on without the app, is opened again, and
+ *                           is replaced by that of a newer app while it runs
  *   gone                    after its removal nothing is left but settings and terminals
  *   left <old app>          somebody uses the app of 0.5, and quits it
  *   takes <app>             what that left goes on in this one, at the same address
@@ -11,11 +12,11 @@
  * It sets Ovis up for whoever runs it, with the service that starts it, so it runs only on a machine that is made for that
  * (CI). `<app>` is the program itself, and `<file>` what its updater fetches, beside the feed that was built with it.
  */
-import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
-import { installedIn, placesOf } from "../../cli/setup/places.ts";
+import { commandEnv, installedIn, placesOf, settingOf } from "../../cli/setup/places.ts";
 import { startsAtSignIn } from "../../cli/setup/service.ts";
 import { answers } from "../src/ovis.ts";
 
@@ -112,6 +113,22 @@ async function first(program: string): Promise<void> {
   check(true, `the app opens it again in ${((performance.now() - from) / 1000).toFixed(1)} s, with no question`);
   await app.quit();
   check(installedIn(places)!.byApp, "the app knows this Ovis as its own");
+  // from here on that Ovis says that it is an older one, as after an update of the app
+  const { version } = installedIn(places)!, ran = pidOf(), manifest = join(places.ovis, "bin", "ovis-server.json"), core = settingOf(places, "OVIS_HC_BIN")!;
+  const opened = Bun.spawnSync([core, "run", "--json", "--bg", "--no-parent", "--name", "goes-on", "--cwd", homedir(), ...process.platform === "win32" ? ["cmd.exe"] : ["sh"]]);
+  check(opened.exitCode === 0, `somebody works in a terminal${opened.exitCode === 0 ? "" : `: ${opened.stdout.toString()}${opened.stderr.toString()}`}`);
+  writeFileSync(manifest, JSON.stringify({ ...JSON.parse(readFileSync(manifest, "utf8")) as object, version: "0.0.1" }));
+  from = performance.now();
+  app = await open(program);
+  check(new URL((await app.page(isMain)).url()).origin === url, `a newer app brings its Ovis in the place of an older one that runs, at the same address, in ${((performance.now() - from) / 1000).toFixed(1)} s`);
+  check(installedIn(places)!.version === version && ![ran, undefined].includes(pidOf()), "and it is that one which runs now");
+  check(Bun.spawnSync([core, "ls", "--json"]).stdout.toString().includes('"goes-on"'), "while the terminal goes on");
+  await app.quit();
+}
+/** The process of the Ovis that runs, as `ovis status` says it. */
+function pidOf(): string | undefined {
+  const { server, onCore } = installedIn(places)!;
+  return /\(pid (\d+)\)/.exec(Bun.spawnSync([server, "plugin", "status"], { env: { ...process.env, ...commandEnv(places, onCore) }, windowsHide: true }).stdout.toString())?.[1];
 }
 
 const saved = (): { port?: number; server?: { pid?: number } | null } => { try { return JSON.parse(readFileSync(join(data, "desktop.json"), "utf8")) as { port?: number }; } catch { return {}; } };

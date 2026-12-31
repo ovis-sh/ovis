@@ -93,7 +93,7 @@ export class Updates {
     class Image extends lib.AppImageUpdater {
       protected override doInstall({ isForceRunAfter }: { isForceRunAfter: boolean }): boolean {
         const file = ownImage(process.env, process.execPath)!.file, wrong = wrongIn(() => putInPlace(this.installerPath!, file));
-        if (wrong) this.dispatchError(wrong); else if (isForceRunAfter) app.once("quit", () => { spawn(file, [], { detached: true, stdio: "ignore", env: childEnv(process.env) }).unref(); });
+        if (wrong) this.dispatchError(wrong); else if (isForceRunAfter) app.once("quit", () => { app.releaseSingleInstanceLock(); spawn(file, [], { detached: true, stdio: "ignore", env: childEnv(process.env) }).unref(); });
         return wrong === null;
       }
     }
