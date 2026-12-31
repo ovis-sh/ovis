@@ -28,15 +28,15 @@ export class Pages {
    * More windows of Ovis open in the app, and everything else outside of it. A page may open an empty window first and send that
    * somewhere: where it leads outside, the browser has that and the window goes (`empty`).
    */
-  keep(contents: WebContents, look: BrowserWindowConstructorOptions, stays: (url: string) => boolean = () => false, empty?: BrowserWindow): void {
+  keep(contents: WebContents, look: BrowserWindowConstructorOptions, empty?: BrowserWindow): void {
     contents.setWindowOpenHandler(({ url }) => {
       if (this.isOvis(url) || (url === "about:blank" && this.isOvis(contents.getURL()))) return { action: "allow", overrideBrowserWindowOptions: look };
       void this.outside(url);
       return { action: "deny" };
     });
-    contents.on("did-create-window", (child, { url }) => this.keep(child.webContents, look, () => false, url === "about:blank" ? child : undefined));
+    contents.on("did-create-window", (child, { url }) => this.keep(child.webContents, look, url === "about:blank" ? child : undefined));
     contents.on("will-navigate", (event) => {
-      if (this.isOvis(event.url) || stays(event.url)) return;
+      if (this.isOvis(event.url)) return;
       event.preventDefault();
       void this.outside(event.url);
       empty?.close();

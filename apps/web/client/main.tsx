@@ -468,8 +468,8 @@ async function start(): Promise<void> {
   const look = (): void => { if (alertsNow() === "page") Promise.all([import("./alone.ts"), useNews.get()]).then(([{ begin }, news]) => { begin(news, all); }).catch(warn); };
   for (const type of ["storage", TURNED]) window.addEventListener(type, look);
   look();
-  // in the desktop app its tray does, where the PC of this page has handed that out
-  if (desktop && !SERVED) Promise.all([import("./app-alerts.ts"), useNews.get()]).then(([{ bringByApp }, news]) => { bringByApp(news, all, desktop!); }).catch(warn);
+  // in the desktop app its tray does, where the PC of this page has handed that out, and else its one large window
+  if (desktop?.window === "main" && !SERVED) Promise.all([import("./app-alerts.ts"), useNews.get()]).then(([{ bringByApp }, news]) => { bringByApp(news, all, desktop!); }).catch(warn);
   // the bell is not to say that they come where the last one was refused
   const ask = (): void => { if (SERVED && !document.hidden) alertTrouble().catch(warn); };
   // where the PC did not hand out this page, whoever did looks after them once somebody has seen what they came for

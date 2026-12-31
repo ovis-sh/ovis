@@ -1,13 +1,13 @@
 import type { AppAlert, OvisApp } from "../../../packages/protocol/desktop-app.ts";
-import { alertsNow } from "./alerts.ts";
 import { bring, type Shows } from "./alone.ts";
 import { leadsTo } from "./desktop.ts";
 import type { News } from "./news.ts";
 import type { Pcs } from "./pcs.ts";
-import { settings } from "./settings.ts";
+import { alertsOff, settings } from "./settings.ts";
 
 const byApp = (app: OvisApp): Shows => ({
-  mine: () => alertsNow() === "on",
+  // whether a push could reach this browser, which an earlier page may have noted, says nothing here
+  mine: () => !alertsOff(),
   isSeen: () => app.isSeen(),
   put: async (title, text, data) => { await app.alert({ tag: data.tag, title, text, open: leadsTo(data), silent: settings.sound } satisfies AppAlert); },
   close: async (tag) => { app.takeBack(tag); },

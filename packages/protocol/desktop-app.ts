@@ -5,8 +5,8 @@
 export interface OvisApp {
   /** The app's own version. */
   readonly version: string;
-  /** The app's window with the screens of Ovis, or the small one under its sign in the tray, which is there from its start and brings the alerts. */
-  readonly window: "main" | "tray";
+  /** The app's window with the screens of Ovis, one that a page opened beside it, or the small one under its sign in the tray, which is there from its start and brings the alerts. */
+  readonly window: "main" | "beside" | "tray";
   /** An alert of the system, in the place of the one with its tag. False where the system shows none. */
   alert(alert: AppAlert): Promise<boolean>;
   takeBack(tag: string): void;

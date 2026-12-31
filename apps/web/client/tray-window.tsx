@@ -1,6 +1,7 @@
 import { type MouseEvent, type ReactNode, StrictMode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Root } from "react-dom/client";
 import type { OvisApp } from "../../../packages/protocol/desktop-app.ts";
+import { alertTrouble } from "./alerts.ts";
 import { bringByApp } from "./app-alerts.ts";
 import { FRESH_MS } from "./card.tsx";
 import { Drafts } from "./drafts.ts";
@@ -61,6 +62,7 @@ export async function begin(root: Root, app: OvisApp, tray: Tray): Promise<void>
   // the large window says what a screen reader is to hear
   const news = new News(all, outbox, () => {}, settings.sound ? import("./sound.ts").catch(() => null) : null, [], undefined);
   bringByApp(news, all, app);
+  alertTrouble().catch(warn);
   useCard.get().catch(warn);
   letters().catch(warn);
   root.render(<StrictMode><Held as="page"><Window {...{ all, outbox, drafts, read, app, tray }} /></Held></StrictMode>);

@@ -17,7 +17,7 @@ function heard<T>(channel: string): (listener: (said: T) => void) => void {
   };
 }
 
-const who = ipcRenderer.sendSync("ovis:who") as { page: "start" } | { page: "main" | "tray"; version: string } | null;
+const who = ipcRenderer.sendSync("ovis:who") as { page: "start" } | { page: OvisApp["window"]; version: string } | null;
 if (who?.page === "start") {
   contextBridge.exposeInMainWorld("ovisStart", { onView: heard<Shown>("ovis:view"), press: (press: Press) => ipcRenderer.send("ovis:press", press) } satisfies StartBridge);
 } else if (who) {

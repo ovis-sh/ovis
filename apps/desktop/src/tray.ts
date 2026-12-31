@@ -19,12 +19,17 @@ export function placeOf(sign: Rectangle, area: Rectangle, height: number): Recta
   return { x: Math.min(Math.max(x, area.x + GAP), area.x + area.width - WIDTH - GAP), y: Math.min(Math.max(y, area.y + GAP), area.y + area.height - tall - GAP), width: WIDTH, height: tall };
 }
 
-/** Whether something on this PC draws the signs of a tray: a Mac and Windows do, and a Linux desktop where it says so. */
-export function hasTray(): Promise<boolean> {
-  if (process.platform !== "linux") return Promise.resolve(true);
-  return new Promise((done) => {
-    execFile("gdbus", ["call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.NameHasOwner", "org.kde.StatusNotifierWatcher"], { timeout: 3_000 }, (error, out) => done(!error && out.includes("true")));
-  });
+const BUS = "org.freedesktop.DBus", WATCHER = "org.kde.StatusNotifierWatcher";
+/** By whichever of the two a Linux desktop has. */
+const ASKS = [["dbus-send", "--session", "--print-reply", `--dest=${BUS}`, "/org/freedesktop/DBus", `${BUS}.NameHasOwner`, `string:${WATCHER}`], ["gdbus", "call", "--session", "--dest", BUS, "--object-path", "/org/freedesktop/DBus", "--method", `${BUS}.NameHasOwner`, WATCHER]] as const;
+/** Whether something on this PC draws the signs of a tray: a Mac and Windows do, and a Linux desktop where it says so, within `waitMs`. */
+export async function hasTray(waitMs = 0): Promise<boolean> {
+  if (process.platform !== "linux") return true;
+  for (const end = Date.now() + waitMs; ;) {
+    for (const [program, ...words] of ASKS) if (await new Promise<boolean>((done) => { execFile(program, words, { timeout: 3_000 }, (error, out) => done(!error && /\btrue\b/.test(out))); })) return true;
+    if (Date.now() >= end) return false;
+    await new Promise((next) => setTimeout(next, 500));
+  }
 }
 
 export interface Does {

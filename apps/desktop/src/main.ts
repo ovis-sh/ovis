@@ -47,8 +47,10 @@ const pages = new Pages(words);
 const webPreferences: WebPreferences = { preload: join(own, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false,
   // what Chromium asks Google for on the other systems comes with a Mac
   spellcheck: process.platform === "darwin" };
-/** A window that a page opens beside its own has nothing of the app. */
-const beside: BrowserWindowConstructorOptions = { autoHideMenuBar: true, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: process.platform === "darwin" } };
+/** A window that a page opens beside its own. */
+const beside: BrowserWindowConstructorOptions = { autoHideMenuBar: true, webPreferences };
+/** The app's own page is the only file that it ever shows: a window that is led to another one is stopped (pages.ts). By its whole address it would not be known where the folder has a sign in its name that Chromium writes otherwise. */
+const isStart = (url: string): boolean => url.startsWith("file:");
 /** That of the app's own page (renderer/start.css). */
 const background = (): string => nativeTheme.shouldUseDarkColors ? "#1b1e24" : "#f3f5f8";
 
@@ -78,7 +80,7 @@ const start = new Start(placesOf(env), folder, carries, env, {
 
 function tellView(): void {
   if (!main) return;
-  if (main.webContents.getURL() === startPage) main.webContents.send("ovis:view", { language: languageOf(app.getLocale()), view }); else void main.loadURL(startPage);
+  if (isStart(main.webContents.getURL())) main.webContents.send("ovis:view", { language: languageOf(app.getLocale()), view }); else void main.loadURL(startPage);
 }
 /** Shows Ovis in the window, `at` a screen of it, or where somebody wanted to go before it was there. */
 function load(window: BrowserWindow, at?: string): void {
@@ -151,8 +153,8 @@ function create(): BrowserWindow {
   for (const is of [true, false]) window.on(is ? "enter-full-screen" : "leave-full-screen" as "enter-full-screen", () => window.webContents.send("ovis:full-screen", is));
   const { webContents } = window;
   webContents.on("did-change-theme-color", (_event, now) => { if (now && ovis) { color = now.slice(0, 7); window.setBackgroundColor(color); } });
-  pages.keep(webContents, beside, (url) => url === startPage);
-  webContents.on("did-finish-load", () => { if (webContents.getURL() === startPage) tellView(); else tell(); });
+  pages.keep(webContents, beside);
+  webContents.on("did-finish-load", () => { if (isStart(webContents.getURL())) tellView(); else tell(); });
   // Ovis does not answer: it is looked for from the beginning, which starts it again where it has ended
   webContents.on("did-fail-load", (_event, code, _what, url, isMain) => { if (isMain && code !== -3 && pages.isOvis(url)) { log(`A page of Ovis did not come (${code}).`); setTimeout(() => { if (main === window) if (ovis?.here) void start.begin(); else load(window); }, ovis?.here ? 500 : 5_000); } });
   /** Where it was on its way to as it stopped: to load it again would show the page before that. */
@@ -225,14 +227,14 @@ async function remove(): Promise<void> {
 }
 
 const from = ({ senderFrame }: IpcMainEvent | IpcMainInvokeEvent): boolean => pages.asks(senderFrame);
-const ofStart = ({ sender, senderFrame }: IpcMainEvent): boolean => sender === main?.webContents && senderFrame?.parent === null && senderFrame.url === startPage;
+const ofStart = ({ sender, senderFrame }: IpcMainEvent): boolean => sender === main?.webContents && senderFrame?.parent === null && isStart(senderFrame.url);
 const ofTray = (event: IpcMainEvent): boolean => from(event) && event.sender === sign.window?.webContents;
 function hear(): void {
   // the page is only just about to be there, and its frame may not say its origin yet
   ipcMain.on("ovis:who", (event) => {
     const { sender, senderFrame } = event, url = senderFrame?.url ?? "";
-    event.returnValue = senderFrame?.parent !== null ? null : sender === main?.webContents && url === startPage ? { page: "start" } : !pages.isOvis(url) ? null
-      : sender === sign.window?.webContents ? { page: "tray", version: app.getVersion() } : sender === main?.webContents ? { page: "main", version: app.getVersion() } : null;
+    event.returnValue = senderFrame?.parent !== null ? null : sender === main?.webContents && isStart(url) ? { page: "start" } : !pages.isOvis(url) ? null
+      : { page: sender === sign.window?.webContents ? "tray" : sender === main?.webContents ? "main" : "beside", version: app.getVersion() };
   });
   ipcMain.on("ovis:press", (event, press: unknown) => { if (ofStart(event) && isPress(press)) start.press(press); });
   ipcMain.handle("ovis:alert", (event, given: unknown) => { const alert = alertOf(given); return from(event) && alert ? alerts.show(alert) : false; });
@@ -272,7 +274,9 @@ function begin(): void {
     pages.admit(session.defaultSession);
     wanted ??= linkIn(process.argv);
     // a Mac opens it at sign-in with no words of ours
-    const isHidden = (process.argv.includes(HIDDEN) || (process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin)) && wanted === null, found = start.begin(), signs = await hasTray();
+    const isHidden = (process.argv.includes(HIDDEN) || (process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin)) && wanted === null, found = start.begin();
+    // as somebody signs in, what draws the signs may come after the app
+    const signs = await hasTray(isHidden ? 20_000 : 0);
     if (signs) await sign.begin();
     if (!isHidden || !signs) show();
     Menu.setApplicationMenu(menu());
