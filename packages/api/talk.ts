@@ -542,7 +542,8 @@ export class Talk {
       // of a line that is higher than the terminal the first rows have left it: that has them stored. Where nobody can tell from those, what is in sight has to do
       const isInSight = (now: Look): boolean => line(now) !== null || isRuled(now.screen);
       let doubts = 0;
-      const isAlone = async (): Promise<boolean> => standAlone(agent, await this.runtime.history(pane, STORED_LINES), words, paths) ?? ++doubts > DOUBTS;
+      // a read that fails tells nothing either: the words are in the line by now, and whoever sent them is to hear what became of them
+      const isAlone = async (): Promise<boolean> => standAlone(agent, await this.runtime.history(pane, STORED_LINES).catch(() => ""), words, paths) ?? ++doubts > DOUBTS;
       const wait = held === undefined ? PASTE_MS : agent?.entersAfter, keys = process.platform === "win32" && !this.runtime.elsewhere ? agent?.asKeys : undefined;
       if (wait) await Bun.sleep(wait);
       const ready = (now: Look | null): boolean => now !== null && now.agent === agent && !now.question && !now.early && stands(now);

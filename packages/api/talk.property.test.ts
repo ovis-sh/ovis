@@ -30,8 +30,11 @@ const typedFor = (agent: string, text: string, empty: string, screen: (paste: st
   fc.pre(!mayRun(agentOf(agent), text));
   // drawn once, as it is looked at again and again
   const shown = (of: typeof screen) => { let there: string | undefined; return (after: number): string => { const [first] = typed; return after === 1 && first && "text" in first ? there ??= of(first.text) : empty; }; };
-  const { talk, typed } = pane(agent, shown(screen), (after) => ({ mark: after > 1 ? "3" : "1" }), (after) => { if (after !== 1) throw new Error("Only a line with words in it is looked for there"); return Bun.stripANSI(shown(kept)(after)); });
+  // Ovis makes do without what the terminal has stored, so whatever is wrong there is told once it is through
+  let wrong: Error | undefined;
+  const { talk, typed } = pane(agent, shown(screen), (after) => ({ mark: after > 1 ? "3" : "1" }), (after) => { if (after !== 1) throw new Error("Only a line with words in it is looked for there"); try { return Bun.stripANSI(shown(kept)(after)); } catch (error) { throw wrong = error as Error; } });
   await talk.message("p", { request: crypto.randomUUID(), text, files, conversation: null });
+  if (wrong) throw wrong;
   return typed.map((input) => "key" in input ? input.key : "words");
 });
 
@@ -246,10 +249,11 @@ it("finds words before ours in what the terminal of a real low pane has stored, 
       ["under an earlier line", ours, shows, [`${earlier}\n${kept}`], shows, ["words", "enter"]], ["under an earlier line, behind other words", theirs, behind, [`${earlier}\n${all}`], behind, ["words"]],
       ["half drawn at first", ours, shows, [half(kept), half(kept), kept], shows, ["words", "enter"]], ["half drawn at first, behind other words", theirs, behind, [half(all), half(all), all], behind, ["words"]],
       ["no more stored than is shown", ours, shows, [plain], shows, ["words", "enter"]], ["the first rows never written", ours, shows, [`${earlier}\n${plain}`], shows, ["words", "enter"]],
+      ["one read fails", ours, shows, [null, kept], shows, ["words", "enter"]], ["one read fails, behind other words", theirs, behind, [null, all], behind, ["words"]], ["every read fails", ours, shows, [null], shows, ["words", "enter"]],
       ["a dialog comes up", ours, shows, [kept], dialog, ["words"]],
     ] as const) for (const conversation of [{ conversation: null }, {}]) {
       let times = 0;
-      const { talk, typed: got } = pane("claude", (after) => after !== 1 ? idle : times ? then : screen, (after) => ({ mark: after > 1 ? "3" : "1" }), (after) => { if (after !== 1) throw new Error("Nobody asks for it yet"); return reads[Math.min(times++, reads.length - 1)]!; });
+      const { talk, typed: got } = pane("claude", (after) => after !== 1 ? idle : times ? then : screen, (after) => ({ mark: after > 1 ? "3" : "1" }), (after) => { if (after !== 1) throw new Error("Nobody asks for it yet"); const read = reads[Math.min(times++, reads.length - 1)]; if (read == null) throw new Error("herdr does not answer"); return read; });
       await inNoTime(() => talk.message("p", { request: crypto.randomUUID(), text, files: [], ...conversation }));
       expect([low, what, conversation, got.map((input) => "key" in input ? input.key : "words")]).toEqual([low, what, conversation, [...typed]]);
     }
