@@ -91,21 +91,24 @@ const like = fc.constantFrom<((name: string) => Row)[]>((name) => ({ name, kind:
 /** A message, the list for it, and the skills that it names, as their folders are called. */
 interface Said { text: string; rows: Row[]; skills: string[] }
 interface Piece { text: string; skill?: string; isCode?: boolean }
+/** With so much between a name and the words beside it one would be all that is in sight of the line: there it stays a word. */
+const FAR = ["\n".repeat(9), " ".repeat(70)];
 /** With one to three skills in it, some of them more than once, also in code, which has rows of its own; and the list in any order, each row there from some look on. */
 const message: fc.Arbitrary<Said> = fc.uniqueArray(name, { minLength: 1, maxLength: 3 }).chain((names) => {
   const skill = (name: string): Piece => ({ text: `@${name.normalize("NFC")}`, skill: name }), any = fc.constantFrom(...names);
   return fc.record({
     parts: fc.array(fc.oneof({ weight: 4, arbitrary: words.map((text): Piece => ({ text })) }, { weight: 2, arbitrary: any.map(skill) }, { weight: 1, arbitrary: fc.tuple(fc.constantFrom(...CODE), any).map(([code, name]): Piece => ({ text: code(name.normalize("NFC")), isCode: true })) }), { maxLength: 5 }).chain((more) => { const all = [...names.map(skill), ...more]; return fc.shuffledSubarray(all, { minLength: all.length }); }),
-    between: fc.constantFrom(" ", "\n", "\n\n", "  ", " \n", "\n".repeat(9)),
+    between: fc.constantFrom(" ", "\n", "\n\n", "  ", " \n", "\n".repeat(4), ...FAR),
     rows: fc.array(fc.tuple(any, like, fc.nat(3)), { maxLength: 6 }).chain((others) => {
       const all: Row[] = [...names.map((name): Row => ({ name, kind: "skill", about: "What it is for: this, and that" })), ...others.map(([name, row, after]) => ({ ...row(name), after }))];
       const each = all.filter((row, at) => all.findIndex(({ name, kind }) => name === row.name && kind === row.kind) === at);
       return fc.shuffledSubarray(each, { minLength: each.length });
     }),
   });
-}).map(({ parts, between, rows }) => ({
-  text: parts.map(({ text, isCode }, at) => (at === 0 ? "" : (isCode || parts[at - 1]!.isCode) && !between.includes("\n") ? "\n" : between) + text).join(""), rows, skills: [...new Set(parts.flatMap(({ skill }) => skill ?? []))],
-}));
+}).map(({ parts, between, rows }) => {
+  const before = parts.map(({ isCode }, at) => at === 0 ? "" : (isCode || parts[at - 1]!.isCode) && !between.includes("\n") ? "\n" : between), isFar = (at: number): boolean => FAR.includes(before[at] ?? "");
+  return { text: parts.map(({ text }, at) => before[at]! + text).join(""), rows, skills: [...new Set(parts.flatMap(({ skill }, at) => skill === undefined || isFar(at) || isFar(at + 1) ? [] : skill))] };
+}), naming = message.filter(({ skills }) => skills.length > 0);
 /** One of these, with a list that has no more than the recordings. */
 const said = (text: string, skills = ["effect"], more: Row[] = []): Said => ({ text, rows: [...more, ...RECORDED], skills });
 
@@ -132,8 +135,8 @@ it("sends a message so that OpenCode 2 has each skill it names from its own list
     [said("@결제-배포 한 다음", [DECOMPOSED], [{ name: DECOMPOSED, kind: "skill" }]), [], WIDE, 0, 0],
     // it takes the blanks off a paste that it folds: code that ends right before the name, and rows of a list on both sides
     [said("Fix this:\n```\nlet a = 1;\n```\n@effect and test it"), [], WIDE, 0, 0], [said("Look at these:\n- a.ts\n- b.ts\n\n@effect\n\nThen do this:\n- one\n- two"), [], NARROW, 0, 1],
-    // what goes in last has the letters that fill the line already, and takes longer than the looks before Enter; or nothing but empty rows is in sight before a name
-    [said("@effect\n\n+\n\n@effect-two\n\n@effect\n\n@effect-two", ["effect", "effect-two"]), [], { ...NARROW, rows: 23 }, 0, 6], [said(`Fix the login${"\n".repeat(9)}@effect`), [], WIDE, 0, 1], [said(`?${"\n".repeat(9)}@effect`), [], WIDE, 0, 1],
+    // what goes in last has the letters that fill the line already, and takes longer than the looks before Enter; or there are as many empty rows beside a name as may be, and more
+    [said("@effect\n\n+\n\n@effect-two\n\n@effect\n\n@effect-two", ["effect", "effect-two"]), [], { ...NARROW, rows: 23 }, 0, 6], [said(`?${"\n".repeat(4)}@effect${"\n".repeat(4)}@effect-two${"\n".repeat(4)}!`, ["effect", "effect-two"]), [], WIDE, 0, 1], [said(`Fix the login${"\n".repeat(9)}@effect`, []), [], WIDE, 0, 1],
     // the list of a name that is none stands open as the break comes
     [said("ask @nobody\n@effect\n\n1\n2\n3"), [], WIDE, 0, 4],
     // nothing in the last words is a letter, or in the first, and they come late, or are folded
@@ -150,6 +153,7 @@ const others: Record<string, Other> = {
   "a permission": () => ({ screen: recording("2.2.2-permission"), state: blocked }), "a question": () => ({ screen: recording("2.2.2-question-long"), state: blocked }), "a view over the line": () => ({ screen: recording("2.2.2-sessions") }), "a permission that is not drawn yet": () => ({ state: blocked }),
   "its shell": () => ({ screen: recording("2.2.2-shell") }), "no agent": () => ({ screen: "$ ", state: { agent: "" } }), "somebody types": (program) => { program.type("x"); return { where: "end" }; },
   "somebody types a sign": (program, _, areSigns) => { if (!areSigns || program.waits) return null; program.type("."); return { where: "end" }; },
+  "somebody puts empty rows in": (program) => { program.type("\n".repeat(10)); return { where: "end" }; },
   "somebody takes out what went in first": (program) => { const before = lettersOf(program.words); program.begin(); return program.words && lettersOf(program.words) !== before ? { where: "front" } : null; },
   "somebody makes a command of it": (program) => { if (program.words === "") return null; program.begin("/"); return { where: "front" }; },
   "somebody closes the list": (program, isListed) => { if (!isListed) return null; program.key("escape"); return {}; }, "somebody types a blank": (program, isListed) => { if (!isListed) return null; program.type(" "); return {}; },
@@ -157,7 +161,7 @@ const others: Record<string, Other> = {
 };
 it("types nothing more, and no Enter, once something else comes up while it has OpenCode 2 take a skill, or waits for one that never comes (#3174, #1991, #2185)", async () => {
   const other = fc.constantFrom(...Object.keys(others)), at = fc.integer({ min: 1, max: 14 });
-  await fc.assert(fc.asyncProperty(message, view, other, at, fc.boolean(), fc.boolean(), async ({ text, rows }, view, other, at, late, isThere) => {
+  await fc.assert(fc.asyncProperty(naming, view, other, at, fc.boolean(), fc.boolean(), async ({ text, rows }, view, other, at, late, isThere) => {
     const { result, sent, isEntered, after } = await sends(text, view, isThere ? rows : rows.filter(({ kind }) => kind !== "skill"), { known: skillsOf(rows), other: { at, late, does: others[other]! } });
     fc.pre(after !== null);
     expect([after, sent]).toEqual([0, []]);
@@ -165,7 +169,7 @@ it("types nothing more, and no Enter, once something else comes up while it has 
     if (!text.startsWith("/") || !isEntered) expect(result.result).not.toBe("delivered");
   }), { numRuns: 24, examples: [
     // while its list is open, or once it has taken the skill
-    ...Object.keys(others).filter((other) => !other.endsWith("a sign")).map((other): [Said, View, string, number, boolean, boolean] => [said("Look at the login by @effect"), WIDE, other, /first|command/.test(other) ? 4 : 2, /closes|a blank/.test(other), true]),
+    ...Object.keys(others).filter((other) => !other.endsWith("a sign")).map((other): [Said, View, string, number, boolean, boolean] => [said("Look at the login by @effect"), WIDE, other, /first|command|empty/.test(other) ? 4 : 2, /closes|a blank/.test(other), true]),
     [said("Look at the login by @effect"), WIDE, "a permission that is not drawn yet", 4, false, true],
     ...["Is this right @effect ?", "@effect 1\n2\n3"].map((text): [Said, View, string, number, boolean, boolean] => [said(text), WIDE, "somebody types a sign", 4, false, true]),
     // three rows are left of it, which begin with one of ours
@@ -184,7 +188,7 @@ const without: Record<string, (name: string, rows: readonly Row[]) => Row[] | nu
   "a reference of that name": (name, rows) => [...rows, { name, kind: "reference", about: "/home/me/shop" }], nothing: () => [], "no list": () => null,
 };
 it("sends a skill that the list of OpenCode 2 does not have as a plain word, once, with all others from that list and with every row of the message, and takes nothing else there (#3174, #1991, #2185)", async () => {
-  await fc.assert(fc.asyncProperty(message, view, fc.constantFrom(...Object.keys(without)), fc.nat(2), fc.nat(5), async ({ text, rows, skills }, view, how, which, slow) => {
+  await fc.assert(fc.asyncProperty(naming, view, fc.constantFrom(...Object.keys(without)), fc.nat(2), fc.nat(5), async ({ text, rows, skills }, view, how, which, slow) => {
     const lacks = skills[which % skills.length]!, there = without[how]!(lacks, rows), left = there?.length ? skills.filter((name) => name !== lacks) : [];
     const { result, sent, keys } = await sends(text, view, there ?? [], { known: [...new Set([...skillsOf(rows), ...skillsOf(there ?? [])])], slow, mute: there === null });
     expect([result, sent]).toEqual([{ result: "delivered" }, [{ text: rowsOf(text), skills: left, others: [] }]]);

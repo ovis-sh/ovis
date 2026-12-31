@@ -4,10 +4,13 @@ import type { Agent } from "../agents/agent.ts";
 import type { Look } from "./questions.ts";
 import type { Input, Runtime } from "./runtime.ts";
 
-/** A word that may be the name of a skill: a list of an agent's own opens only where one begins, and closes at a blank. That of a folder has no slash. */
-const NAMED = /(?<!\S)@([^\s\\/]+)(?!\S)/g;
+/** A word that may be the name of a skill, with the blanks before and behind it: a list of an agent's own opens only where one begins, and closes at a blank. That of a folder has no slash. */
+const NAMED = /(?<!\s)(\s+|^)@([^\s\\/]+)(?=(\s+|$))/g;
+/** With so many empty rows beside it such a name would be all that is in sight of a line, and nothing would tell what stands over them. */
+const APART = /(?:\n[^\S\n]*){5}|[^\S\n]{60}/;
 /** Code in a message, where a word like that is one of its own: a block down to its other fence, or to the end without one, and what stands between backticks in one paragraph. With more than three of those nobody writes any, and each number of them is looked for by itself. */
-const BLOCK = /^[ \t>*+\-\d.)]*(`{3,}(?!.*`)|~{3,})[^]*?(?:^[ \t>]*\1[`~]*[ \t]*$|(?![^]))/gm, INLINE = /(?<!`)(`{1,3})(?!`)(?:(?!\n\s*\n)[^])*?(?<!`)\1(?!`)/g;
+const BLOCK = /^[ \t>*+\-\d.)]*(`{3,}(?!.*`)|~{3,})[^]*?(?:^[ \t>]*\1[`~]*[ \t]*$|(?![^]))/gm;
+const INLINE = /(?<!`)(`{1,3})(?!`)(?:(?!\n\s*\n)[^])*?(?<!`)\1(?!`)/g;
 /** How a row ends that may be nothing but the paths of pictures and the like: a paste with no other word a program takes for those files themselves. */
 const FILE = /\.(?:avif|gif|jpe?g|m4v|mov|mp4|pdf|png|svg|webp)["']*[^\S\n]*$/im;
 /** With so few letters no program folds a row. */
@@ -15,8 +18,10 @@ const SHORT = 75;
 /** So many keys at most lead to a row in such a list. */
 const ROWS = 10;
 
+const hidden = (code: string): string => "-".repeat(code.length);
 /** The names in these words that may be those of skills, and where they stand. */
-const named = (words: string): RegExpExecArray[] => Array.from(words.replace(BLOCK, (code) => "\n".repeat(code.length)).replace(INLINE, (code) => "`".repeat(code.length)).matchAll(NAMED));
+const named = (words: string): { name: string; at: number }[] => Array.from(words.trimEnd().replace(BLOCK, hidden).replace(INLINE, hidden).matchAll(NAMED)).flatMap(({ 1: before = "", 2: name = "", 3: behind = "", index }) =>
+  (index > 0 && APART.test(before)) || APART.test(behind) ? [] : [{ name, at: index + before.length }]);
 /** Whether these words may name a skill that this agent takes only from a list of its own: which ones it has is certain once it runs. */
 export const mayName = (words: string, agent: Agent | undefined): boolean => agent?.picks !== undefined && named(words).length > 0;
 /** A Mac may keep the name of a folder in other letters than somebody writes it in, though both read the same. */
@@ -29,7 +34,7 @@ export async function skillsIn(words: string, agent: Agent | null | undefined, r
   if (names.length === 0) return [];
   const { folder, processes } = await runtime.running(pane), commands = await agent!.commands?.(isAbsolute(folder) ? folder : homedir(), processes) ?? [];
   const all = commands.flatMap(({ name, sign }) => sign === "@" ? [name] : []);
-  return all.filter((name) => names.some(([, one = ""]) => isSame(one, name))).map((name) => ({ name, others: all.filter((other) => other !== name) }));
+  return all.filter((name) => names.some((one) => isSame(one.name, name))).map((name) => ({ name, others: all.filter((other) => other !== name) }));
 }
 
 /** What goes into a line at once; `skill`: a name that the agent then has to take from its list. */
@@ -48,15 +53,15 @@ export function partsOf(words: string, skills: readonly Skill[]): Part[] {
     const cut = isFiles && words.trim() ? Math.min(words.search(FILE), words.slice(0, SHORT).trimEnd().length - 1) : 0;
     for (const part of [text.slice(0, start), words.slice(0, cut), words.slice(cut), text.slice(own)]) if (part) parts.push({ text: part });
   };
-  for (const { 0: text, 1: name = "", index } of skills.length > 0 ? named(words) : []) {
-    const skill = [...left].find((one) => isSame(one.name, name)), before = words.slice(from, index);
+  for (const { name, at } of skills.length > 0 ? named(words) : []) {
+    const skill = [...left].find((one) => isSame(one.name, name)), before = words.slice(from, at);
     if (skill === undefined) continue;
     left.delete(skill);
     // nobody can see whether nothing but blanks stands in a line
     const isFirst = parts.length === 0 && !before.trim();
     if (!isFirst) put(before);
     parts.push({ text: `${isFirst ? before : ""}@${skill.name}`, skill });
-    from = index + text.length;
+    from = at + 1 + name.length;
   }
   // without one all of it is one paste: only so an agent takes a picture that goes alone for one
   if (parts.length === 0) return [{ text: words }];

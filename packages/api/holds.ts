@@ -99,10 +99,12 @@ function endsIn(typed: string, words: string): boolean {
 }
 /** The line of an agent that takes a skill from a list has room for so many rows at least, the empty ones around its words among them: with fewer all of it is in sight. */
 const ROOM = 8;
+/** Whether its end alone is in sight, and as much of that as anywhere else: empty rows do not tell what stands over them. */
+const isEnd = (line: string): boolean => line.split("\n").length >= ROOM && (line.trimStart().split("\n").length > ENDS || letters(line).length >= MANY);
 /** What `holds` tells, of words that went in one after the other, as these pastes. */
 export function holdsAll(line: string, pastes: readonly string[]): boolean {
   // where the last one has no letter only its signs tell that nobody else typed one there
-  const typed = line.trim(), signs = typed.match(/\[[^[\]]+\]/g) ?? [], isCut = line.split("\n").length >= ROOM, isIn = letters(pastes.at(-1) ?? "") !== "" || endsIn(typed, pastes.join(" "));
+  const typed = line.trim(), signs = typed.match(/\[[^[\]]+\]/g) ?? [], isCut = isEnd(line), isIn = letters(pastes.at(-1) ?? "") !== "" || endsIn(typed, pastes.join(" "));
   // from the end, as the last ones are those in sight. `behind`: what stands there of the pastes behind these, as it is drawn. Behind the sign of the last one nothing may stand
   const ends = (seen: string, here: string, left: readonly string[], behind: string): boolean => left.length === 0 ? isAll(seen, behind)
     : [...new Map([...isIn || behind ? [left.at(-1)!] : [], ...signs.filter((sign) => (behind || typed.endsWith(sign)) && folds(sign, left.at(-1)!))].map((one) => [letters(one), one]))].some(([own, one]) => (here.endsWith(own) && ends(seen, here.slice(0, here.length - own.length), left.slice(0, -1), `${one} ${behind}`)) || (isCut && own.endsWith(here) && begins(seen, `${one} ${behind}`)));
