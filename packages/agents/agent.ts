@@ -131,7 +131,7 @@ interface Known {
   background?: { told?(words: string): boolean; shown?(screen: Screen): boolean | null };
   /** The runtime can report work across several turns. Consult the prompt only where the record has no answer. */
   activity?(screen: Screen): { working: boolean; count?: number } | null;
-  /** How many questions it says on its screen, while it works, that it goes on without, and that a message answers; null where what covers that, or cuts it off, leaves it open. */
+  /** How many questions it says on its screen that it goes on without, and that a message answers; null where what covers that, or cuts it off, leaves it open. Where they outlast its turn it has `activity` too. */
   asides?(screen: Screen): number | null;
   /** Whether its terminal counts commands that it left running, by its last lines without colours: they end with it, and nobody waits for them. */
   leaves?(terminal: string): boolean;

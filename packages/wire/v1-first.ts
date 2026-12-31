@@ -194,7 +194,7 @@ export const Pane = z.object({
   chat: z.optional(z.string()),
   /** When its status became what it is, where that is known. */
   since: z.optional(time),
-  /** So many questions it asks in words of its own while it is `working`, and goes on without: somebody may want to look. A message answers them. */
+  /** So many questions it asks in words of its own while it is `working`, and goes on without, also once its turn is over: somebody may want to look. A message answers them. */
   asks: z.optional(z.number()),
   /** The last words of an agent at rest, one line. */
   said: z.optional(z.string()),
