@@ -134,7 +134,7 @@ export async function startLab(here: Live): Promise<{ root: string; machine: Mac
   mkdirSync(bin);
   // the one that comes in looks for it by this name
   symlinkSync(HC!, join(bin, "herdr-core"));
-  writeFileSync(via, `#!/bin/sh\nexec env -i ${Object.entries(own).map(([name, value]) => `${name}='${value}'`).join(" ")} sh -c "$1"\n`, { mode: 0o755 });
+  writeFileSync(via, `#!/bin/sh\nexec env -i ${Object.entries(own).map(([name, value]) => `${name}='${value?.replaceAll("'", `'\\''`)}'`).join(" ")} sh -c "$1"\n`, { mode: 0o755 });
   // as long as it is known there it is started again by whoever asks for it
   const end = async (): Promise<void> => { await hcHere("machine", "rm", "lab").catch(() => undefined); await hc("server", "stop").catch(() => undefined); clear(root); };
   try {
