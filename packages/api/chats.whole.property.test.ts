@@ -200,3 +200,11 @@ test("a change of several files is told whole, or nobody can allow it from the l
   }), { examples: ([[], [{ name: "shell", input: { command: "bun test" } }], [{ name: "subagent", input: { agent: "general", prompt: "Look" } }]] as Call[][]).map((others): [Change[], boolean, Call[], Pane, string] =>
     [[{ does: "Update", file: "a.ts", lines: ["two"], to: null }, { does: "Delete", file: "src/orders.ts", lines: ["one"], to: null }, { does: "Update", file: "deploy.sh", lines: ["rm -rf /srv/old"], to: null }], true, others, { columns: 120, rows: 40 }, "there"]) });
 });
+
+test("a program of Codex's with thousands of blanks in it is looked at in a moment, as it is each second while it asks (#8932)", async () => {
+  // one more expression that looks for the end of them again and again would take minutes, and the runner end this
+  const blanks = " ".repeat(20_000), card = async (code: string): Promise<Question> => await look("codex", highOf("ls -la /srv/shop", 1), RECORDS.codex([{ name: "eval", input: { code } }]));
+  for (const code of [`await tools.exec_command({cmd: "ls -la /srv/shop"})${blanks}x`, `await tools.exec_command({cmd: "ls -la /srv/shop",${blanks}x})`, `await tools.exec_command({cmd: "ls -la /srv/shop"});text(${blanks}x`, `const r = await tools.exec_command({cmd: "ls -la /srv/shop"});${blanks}text(${blanks}x`]) expect((await card(code)).options).toEqual([]);
+  // and this one is that command
+  expect((await card(`const r = await tools.exec_command({cmd: "ls -la /srv/shop"});${blanks}text(r.output)${blanks}`)).options).toHaveLength(2);
+});

@@ -1,4 +1,5 @@
 import { legible } from "../agents/legible.ts";
+import { literalIn } from "../agents/work.ts";
 
 /** Of a line only its letters and digits: a terminal wraps, marks and colours it, and leaves out what Markdown says with signs, or draws `a^2` as `a²`. */
 const bare = (line: string): string => line.normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "");
@@ -201,7 +202,7 @@ export function holds(whole: string, part: string): boolean {
 }
 
 /** Whether a program may show it otherwise than it runs, as it has a sign that nobody sees; `isCode`: also one that is written as `\u001b` there. */
-export const isOdd = (text: string, isCode = false): boolean => legible(text) !== text || (isCode && isOdd(text.replace(/\\(?:u([\da-f]{4})|x([\da-f]{2})|([^]))/gi, (_, wide?: string, two?: string, sign = "") => wide ?? two ? String.fromCharCode(parseInt((wide ?? two)!, 16)) : ({ b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", 0: "\0" })[sign as string] ?? "")));
+export const isOdd = (text: string, isCode = false): boolean => legible(text) !== text || (isCode && isOdd(literalIn(text)));
 
 /** So many rows of a dialog may be none of the call that it asks for: `Environment: local`, or the lines of a file around the one that changes. Anybody can write the same into another call. */
 const AROUND = 4;
