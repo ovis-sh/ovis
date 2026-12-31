@@ -3,7 +3,7 @@ import type { Question } from "../wire/v1.ts";
 /** The letters of these never become others by a sign behind them; those of Persian, Hindi and Mongolian do, and a picture made of several, and a name in Chinese letters. */
 const PLAIN = ["ASCII", "Default_Ignorable_Code_Point", ...["Latin", "Greek", "Cyrillic", "Hangul", "Hiragana", "Katakana", "Inherited"].map((script) => `Script=${script}`)].map((of) => `\\p{${of}}`).join("");
 /** What nobody sees: a key to a terminal, what turns around the words beside it, and what is drawn as nothing. A line break and a tab are none, nor what makes another letter or picture of the one before it. */
-const UNSEEN = new RegExp([
+export const UNSEEN = new RegExp([
   String.raw`\r(?!\n)|(?![\t\n\r])\p{Cc}|(?![\u200c\u200d\p{Variation_Selector}])[\p{Default_Ignorable_Code_Point}\ufff9-\ufffb\p{Zl}\p{Zp}]`,
   String.raw`(?<!(?![${PLAIN}\p{Script=Han}])[\p{L}\p{M}\p{S}]\p{Variation_Selector}?)[\u200c\u200d]`,
   String.raw`(?<!(?![${PLAIN}])[\p{L}\p{N}\p{P}\p{S}]|[#*\d](?=\p{Variation_Selector}\u20e3))\p{Variation_Selector}`,

@@ -1,7 +1,7 @@
 import type { Agent } from "../agents/agent.ts";
+import { seenOf } from "../agents/legible.ts";
 import type { Entry, Pane } from "../wire/v1.ts";
 import type { Chats } from "./chats.ts";
-import { seenOf } from "./legible.ts";
 import type { Runtime } from "./runtime.ts";
 
 /** The last finished request stays known across the automatic turns a monitor starts. */

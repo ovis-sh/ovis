@@ -6,11 +6,11 @@ import { displayRecords, mainAgyRecord } from "../agents/agy/records.ts";
 import { agentOf } from "../agents/index.ts";
 import { typedByCore } from "../agents/core-notes.ts";
 import { KNOWN } from "../agents/jsonl.ts";
+import { legible } from "../agents/legible.ts";
 import { asksWithin, type GoesOn } from "../agents/work.ts";
 import { type Chat, type Detail, type Entry, type Finds, isWord, limitIn, type Runs, type Task, type Work } from "../wire/v1.ts";
 import { askedOf, belongs, changeOf, holds, isOdd, namedOf, standsIn, without } from "./belongs.ts";
 import { besideFiles } from "./names.ts";
-import { legible } from "./legible.ts";
 import type { AgyDisplay, Running, Runtime } from "./runtime.ts";
 import { search } from "./search.ts";
 

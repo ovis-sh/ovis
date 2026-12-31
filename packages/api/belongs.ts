@@ -1,4 +1,4 @@
-import { legible } from "./legible.ts";
+import { legible } from "../agents/legible.ts";
 
 /** Of a line only its letters and digits: a terminal wraps, marks and colours it, and leaves out what Markdown says with signs, or draws `a^2` as `a²`. */
 const bare = (line: string): string => line.normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "");

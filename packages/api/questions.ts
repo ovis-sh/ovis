@@ -1,10 +1,10 @@
 import type { Agent, Asked, Screen } from "../agents/agent.ts";
 import { agentOf, sameQuestion } from "../agents/index.ts";
+import { legibly } from "../agents/legible.ts";
 import { type Cell, cells, UNREADABLE } from "../agents/screen.ts";
 import { asksToAllow } from "../wire/plain.ts";
 import type { Question, Status } from "../wire/v1.ts";
 import type { Chats } from "./chats.ts";
-import { legibly } from "./legible.ts";
 import { type Runtime, type State, takesCommands } from "./runtime.ts";
 
 /** One look at a pane with an agent: all of it from one moment. */

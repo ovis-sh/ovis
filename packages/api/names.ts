@@ -1,7 +1,7 @@
 import { agentOf } from "../agents/index.ts";
+import { seenOf } from "../agents/legible.ts";
 import { panesIn } from "../wire/shape.ts";
 import type { Pane, Tab } from "../wire/v1.ts";
-import { seenOf } from "./legible.ts";
 import { type Found, folderName, isShells } from "./runtime.ts";
 
 /**
