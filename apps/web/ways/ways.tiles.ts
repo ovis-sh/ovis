@@ -386,7 +386,7 @@ export const TILES_WAYS: Ways = {
     equal(pc.terminal("refund").typed, "");
   } },
 
-  "Escape is the terminal's, or leaves the field for a name, at once also while the pointer rests on a link in the chat beside it (#NEW)": { ...PC, async walk({ page, pc, open }) {
+  "Escape is the terminal's, or leaves the field for a name, at once also while the pointer rests on a link in the chat beside it (#8964)": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("count", { status: "working" });
     pc.another("pay", talk({ type: "text", text: "See [the guide](https://shop.example/guide?a=1)." }));
