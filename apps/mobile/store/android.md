@@ -158,8 +158,8 @@ Grow users > Store presence > Main store listing. Default language: English (Uni
 >
 > How it works:
 > - Install Ovis on your PC (ovis.sh) and open it there.
-> - In the app, scan the pairing QR code from Settings > PCs & devices > Add a connection on the
->   PC, or type its address.
+> - In the app, scan the pairing QR code from Settings > PCs & devices > Connect on the PC, or type
+>   its address.
 > - The app connects only to your own PC: over Tailscale or your own network, or, once you turn it
 >   on on the PC, through the Ovis relay, end-to-end encrypted.
 >
@@ -188,7 +188,7 @@ and agents. The bar with Demo and Exit is the demo's own.
 | Section | Answer |
 |---|---|
 | Privacy policy | `https://ovis.sh/privacy/` |
-| App access | "All or some functionality is restricted". Instructions (500 characters at most), to send with the next upload (the ones sent with 1.0.6 name a "Direct" tab that is gone): *On the first screen, Connect a PC, tap the SSH tab, then Add by address, type demo and tap Connect (offline: type demo in the address field). The offline demo runs the full app with sample agents and terminals: chat, approvals, terminal, workspaces, Settings. No login, payment, network, QR code or PC is needed. Signing in is optional. Live use pairs with the user's own computer running Ovis (QR code, address, the encrypted relay, or SSH; private keys stay on the phone). No paid content.* No login details. |
+| App access | "All or some functionality is restricted". Instructions (500 characters at most), to send with the next upload (the ones sent with 1.0.6 name a "Direct" tab that is gone): *On the first screen, Connect a PC, tap Address · Link (the last button), type demo in the field and tap Connect. Without internet the steps are the same. The offline demo runs the full app with sample agents and terminals: chat, approvals, terminal, workspaces, Settings. No login, payment, network, QR code or PC is needed. Signing in is optional. Live use pairs with the user's own computer running Ovis (QR code, address or the encrypted relay; private keys stay on the phone). No paid content.* No login details. |
 | Ads | No, the app has no ads |
 | Content rating | Category "All other app types" (utility). Every question No: no violence, sexual content, profanity, drugs, gambling; no user-to-user chat or sharing between users; no location sharing; no digital purchases. Expected rating: Everyone / PEGI 3 |
 | Target audience | 18 and over only (a developer tool; the privacy policy says it is not for children) |
@@ -317,15 +317,17 @@ phone's loopback. What Play's review needs to hear:
   Personal info > User IDs (collected, not shared, sent only to the user's own PC, required for
   the SSH way only). Add "the public key of the phone's SSH key, kept by the user's own PC" to
   the Device or other IDs row when this ships.
-- **App access**: the instructions (section 4) name SSH among the ways to pair and say the
-  private keys stay on the phone (the public key goes to the PC's `authorized_keys`); the demo
-  shows the same app without a PC (the field holds 500 characters, so there is no room for more).
-  Do not hand Google a login to a real machine.
+- **App access**: the instructions (section 4) do not name SSH among the ways to pair, as the first
+  screen of 0.6 has no button for it: PCs saved over SSH still open from its list, and only the app's
+  own connect screen, which stands in where the first screen does not open, takes an SSH login. They say
+  the private keys stay on the phone (the public key goes to the PC's `authorized_keys`); the demo
+  shows the same app without a PC. Do not hand Google a login to a real machine.
 - **Policy**: an SSH client is allowed (Device and Network Abuse covers apps that interfere
   with other apps or networks, which this does not); the app reaches only the address the user
   types, on the port the user types.
-- Store listing: one line in the full description, under how to connect: *Or add a computer you
-  already reach over SSH: no relay, no account, no open port but SSH.*
+- Store listing: it leaves SSH out while the first screen has no way to add a PC over it. With one, this line
+  fits under how to connect: *Or add a computer you already reach over SSH: no relay, no account, no open
+  port but SSH.*
 
 ## 5. Every upload (the owner)
 
