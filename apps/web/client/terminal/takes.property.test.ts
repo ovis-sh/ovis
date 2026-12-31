@@ -15,7 +15,7 @@ const PLACES = ["nobody", "a link", "a button", "an address", "a message", "a fi
 type Place = typeof PLACES[number];
 const at = (place: Place): Element => document.getElementById(place) ?? document.body;
 
-it("a terminal that comes takes the keyboard from nobody who writes elsewhere or has opened something since they asked for its pane, and from everybody else, whatever came first (#NEW)", () => {
+it("a terminal that comes takes the keyboard from nobody who writes elsewhere or has opened something since they asked for its pane, and from everybody else, whatever came first (#8956)", () => {
   // where they were as they asked for it, where they went until the part that draws a terminal was here, and where they went from then on until there was one
   const goes = fc.array(fc.constantFrom(...PLACES), { maxLength: 3 });
   fc.assert(fc.property(fc.constantFrom(...PLACES), goes, goes, (asked, first, then) => {

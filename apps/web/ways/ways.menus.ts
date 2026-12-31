@@ -1618,7 +1618,7 @@ export const MENU_WAYS: Ways = {
     ok(await menu(page).evaluate((menu) => menu.contains(document.activeElement)), "the message box has taken the keyboard");
   } },
 
-  "a row of an open menu that gets other words meanwhile, or is gone, keeps the keyboard, and a press that has begun on it (#8555, #NEW)": { ...PC, async walk({ page, pc, open }) {
+  "a row of an open menu that gets other words meanwhile, or is gone, keeps the keyboard, and a press that has begun on it (#8555, #8956)": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const changes = menu(page).getByRole("menuitem", { name: /^Changed files/ }), has = (): Promise<boolean> => changes.evaluate((row) => row === document.activeElement);
     for (const by of ["keys", "mouse"]) {

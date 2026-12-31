@@ -12,7 +12,7 @@ const rows = fc.uniqueArray(row, { selector: ({ thing }) => thing, minLength: 1 
 const wordsOf = ({ thing, words }: Row): string => thing < OWN ? words : THINGS[thing]!, sameOf = (one: Row): string => THINGS[one.thing]!;
 const choice = (one: Row): Choice => ({ ...one.thing < OWN && { id: sameOf(one) }, icon: () => null, label: wordsOf(one), ...one.hint !== undefined && { hint: one.hint }, act: () => {} });
 
-it("whatever words the rows of an open menu get, and whichever come and go, each stays the same row in its place, those that come stand below, and one that is gone does nothing (#8555, #NEW)", () => {
+it("whatever words the rows of an open menu get, and whichever come and go, each stays the same row in its place, those that come stand below, and one that is gone does nothing (#8555, #8956)", () => {
   fc.assert(fc.property(rows, fc.array(rows, { maxLength: 6 }), (first, later) => {
     const standing: Standing = { rows: new Map(), late: new Set() };
     let before: string[] = [], there = new Set<string>();

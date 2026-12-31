@@ -459,7 +459,7 @@ export const BROWSER_WAYS: Ways = {
     await see(page.frameLocator("iframe").getByRole("heading", { name: "Payments" }));
   } },
 
-  "a web page beside a chat: whoever writes an address keeps the keyboard as the terminal beside it comes later, which hears nothing of that (#NEW)": { ...PC, async walk({ page, pc, open }) {
+  "a web page beside a chat: whoever writes an address keeps the keyboard as the terminal beside it comes later, which hears nothing of that (#8956)": { ...PC, async walk({ page, pc, open }) {
     const field = address(page), terminal = page.getByRole("textbox", { name: "Terminal input" }), has = (one: Locator): Promise<boolean> => one.evaluate((one) => one === one.ownerDocument.activeElement);
     pc.browser("pay");
     browses(pc);

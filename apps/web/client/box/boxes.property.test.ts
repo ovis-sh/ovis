@@ -143,7 +143,7 @@ const CONTENTS: Record<string, () => Response> = {
   "a picture": () => new Response("", { headers: { "content-type": "image/png", etag: '"1"' } }), "nothing it can show": () => new Response("", { headers: { "content-type": "application/zip", etag: '"1"' } }),
   "a folder": () => Response.json({ path: `${pane.folder}/README.md`, entries: [{ name: "main.ts", folder: false, size: 1 }] }, { headers: { etag: '"1"' } }), "nothing": () => Response.json({ error: { code: "not_found", message: "There is no such file" } }, { status: 404 }),
 };
-test("whoever has come to a button over what they opened has the keyboard there still once the PC has said what that is (#NEW)", async () => {
+test("whoever has come to a button over what they opened has the keyboard there still once the PC has said what that is (#8956)", async () => {
   const wordsOf = (one: Element): string => one.getAttribute("aria-label") ?? one.textContent, open = (thing: string): Promise<void> => act(async () => { boxes.openBy(document.getElementById("link 0")!, pc, HOME, { pane: "pay", at: thing }, new Set(), false, true); });
   await fc.assert(fc.asyncProperty(fc.constantFrom(...Object.keys(CONTENTS)), fc.subarray(["file/main.ts", "changes"]), fc.nat({ max: 7 }), async (what, others, nth) => {
     says = undefined;

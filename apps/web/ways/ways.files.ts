@@ -243,7 +243,7 @@ export const FILE_WAYS: Ways = {
     await gone(title("plan.md"));
     await has(title("README.md"));
   } },
-  "whoever has come to the button that closes a file goes on there as the file comes, which another part draws (#NEW)": { ...PC, async walk({ page, pc, open }) {
+  "whoever has come to the button that closes a file goes on there as the file comes, which another part draws (#8956)": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.files.set(`${SHOP}/README.md`, "# Read me");
     pc.chats.set("pay", talk({ type: "user", text: "Where?" }, { type: "text", text: "In [README.md](README.md)." }));
