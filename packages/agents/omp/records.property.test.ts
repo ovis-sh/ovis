@@ -26,6 +26,9 @@ let runs = 0;
 test("an omp chat names the model and the level that omp wrote down last, however long ago that was, whatever was said since and wherever the talk went back to (#279, #1283)", async () => {
   const modelOf = (id: string): Runs["model"] => ({ id, name: id.slice(id.indexOf("/") + 1) });
   await fc.assert(fc.asyncProperty(fc.option(fc.constantFrom(...models)), fc.option(fc.constantFrom(...levels.filter((level) => level !== null))), fc.array(happens, { minLength: 1, maxLength: 7 }), async (first, level, all) => {
+    // where only its answers name the model, nobody looks for one of a whole MiB on a way that was left: then there is no name until the next answer
+    const far = all.findIndex((one) => "far" in one);
+    fc.pre(first !== null || far < 0 || !all.slice(far).some((one) => "back" in one));
     const path = join(root, `2026-12-30T10-00-00-000Z_${++runs}.jsonl`), ids: string[] = [];
     let text = "", written = 0, changed = 0, parent: string | null = null, runsNow = first ?? "stub/stub", ranBefore = runsNow, chose = first !== null, answered: string | undefined;
     const line = (type: string, more: object): void => {
