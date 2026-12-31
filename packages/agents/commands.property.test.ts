@@ -32,7 +32,7 @@ const profile = fc.constantFrom("", "default", "work", "home"), given = fc.recor
 }, { requiredKeys: ["HOME"] });
 const command = fc.constantFrom<string[]>([], ["--profile", "work"], ["--profile=home"], ["--profile", "default"], ["--profile", ""], ["--", "--profile", "work"]);
 
-test.skipIf(process.platform !== "linux")("the menu of a pane has the skills of that folder which its own program keeps its conversations in, and of no other one, whatever moved that and whatever the server was given (#1229, #NEW)", async () => {
+test.skipIf(process.platform !== "linux")("the menu of a pane has the skills of that folder which its own program keeps its conversations in, and of no other one, whatever moved that and whatever the server was given (#1229, #8942)", async () => {
   const usual = { HOME: join(root, "one") };
   await fc.assert(fc.asyncProperty(fc.constantFrom("omo", "omp", "pi", "devin"), given, command, given, async (id, given, args, server) => {
     await beside(given, async (pid) => {
