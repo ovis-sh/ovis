@@ -188,7 +188,7 @@ function trayItems(): MenuItemConstructorOptions[] {
     { label: says.atLogin, type: "checkbox", checked: opensAtLogin(env, HIDDEN), click: ({ checked }) => { openAtLogin(checked, env, HIDDEN); sign.renew(); } },
     { type: "separator" },
     ...ready === null ? [] : [{ label: says.update(ready), click: () => updates.install() }],
-    ...ovis && !ovis.here ? [{ label: says.here, click: () => start.here() }] : [],
+    ...ovis && !ovis.here ? [{ label: says.here, click: () => { start.here(); show(); } }] : [],
     ...carries ? [{ label: says.remove, click: () => { void remove(); } }, { type: "separator" as const }] : [],
     { label: says.quit, click: () => app.quit() },
   ];
