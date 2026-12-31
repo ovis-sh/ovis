@@ -450,7 +450,7 @@ export class Talk {
         // "@src/a" last leaves the agent's list of files open, "$review" that of its skills, and Enter would take one of those; behind "\" it is a new line
         const isOpen = /(?:^|\s)(?:[@$]\S*|@"[^"\n]*")$|\\$/.test(told), hasRow = alone === undefined ? null : await look.agent?.hasRow?.(alone, await this.runtime.running(pane), this.runtime.elsewhere !== undefined) ?? null;
         // where nothing that can be pressed keeps it for later, Enter would have it read at once
-        const words = isOpen || hasRow === "none" ? `${told} ` : told, command = words.startsWith("/"), key = await this.#sendsBy(pane, look, command);
+        const words = hasRow?.startsWith("/") ? `${hasRow} ` : isOpen || hasRow === "none" ? `${told} ` : told, command = words.startsWith("/"), key = await this.#sendsBy(pane, look, command);
         return key ? { told, words, command, key, hasRow } : "working";
       };
       if (!before) return { result: "refused", why: "no_agent" };

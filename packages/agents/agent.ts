@@ -223,9 +223,10 @@ interface Known {
    * Whose row that list has for the command of this name: its own, or that of one which somebody added, beside which may be one of its
    * own too. "none" for one that is there all the same: a blank behind it closes the list, and Enter carries it out then, as it does
    * the added one of two. It is "none" as well where Enter would make another command of the name, and takes it as it stands with a blank.
-   * null where nobody here knows of one: a blank may make words to the model of it. `isElsewhere` as for `queueKey`.
+   * null where nobody here knows of one: a blank may make words to the model of it. For `/deploy` it is `/skill:deploy` where that is
+   * the whole name of it, and Enter may take another for it: that is written in its place. `isElsewhere` as for `queueKey`.
    */
-  hasRow?(name: string, running: Running, isElsewhere: boolean): Promise<"own" | "added" | "none" | null>;
+  hasRow?(name: string, running: Running, isElsewhere: boolean): Promise<"own" | "added" | "none" | `/${string}` | null>;
 
   /** Its own record of what was said. */
   records?: Records;

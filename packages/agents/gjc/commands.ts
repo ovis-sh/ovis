@@ -36,9 +36,11 @@ export async function commands(folder: string, processes: Running["processes"] =
 
 /**
  * `Agent.hasRow`. A paste opens no list there, but Enter makes one that stands alone the best match of its search, which looks into what they do as well: of
- * `/start` it makes `/new`. With a blank behind it a name is taken as it stands. One that is only begun, or in capitals, goes without: its best match begins so.
+ * `/start` it makes `/new`, and of `/audit` `/fresh-audit`, also beside a `skill:audit`. With a blank behind it a name is taken as it stands, so a skill gets its
+ * whole one. What is only begun, or in capitals, goes without: its best match begins so.
  */
 export async function hasRow(name: string, { folder, processes }: Pick<Running, "folder" | "processes">, isElsewhere: boolean): ReturnType<NonNullable<Agent["hasRow"]>> {
-  const names = [...TAKEN, ...isElsewhere ? [] : (await commands(isAbsolute(folder) ? folder : homedir(), processes)).map((one) => one.name)];
-  return !names.includes(name) && names.some((one) => one.toLowerCase().startsWith(name.toLowerCase())) ? null : "none";
+  const names = [...TAKEN, ...isElsewhere ? Object.keys(FLOWS).map((one) => `skill:${one}`) : (await commands(isAbsolute(folder) ? folder : homedir(), processes)).map((one) => one.name)];
+  const low = name.toLowerCase(), skill = names.find((one) => one.toLowerCase() === `skill:${low}`);
+  return names.includes(name) ? "none" : skill !== undefined ? `/${skill}` : names.some((one) => one.toLowerCase().startsWith(low)) ? null : "none";
 }
