@@ -1,3 +1,5 @@
+import type { Has } from "../../cli/setup/former.ts";
+
 /** All that the app says itself, in the languages of its pages. What stands in an Ovis page is that page's. */
 const en = {
   start: {
@@ -7,7 +9,7 @@ const en = {
     setsUp: "Setting up Ovis…", updates: "Updating Ovis…", moves: "Bringing your Ovis over…", steps: { core: "Terminals", ovis: "Ovis", start: "Start" },
     ready: "Ready", isOn: "Ovis is on", atSignIn: "It starts when you sign in to this computer", notAtSignIn: "It does not start by itself when you sign in", phone: "Connect a phone", begin: "Get started",
     moved: "Everything is as you left it", kept: { account: "Your sign-in", devices: "Paired phones", settings: "Settings", terminals: "Open terminals" },
-    which: "Which Ovis do you want to keep?", whichNote: "This computer has two. Nothing of the other one is deleted.", ofApp: "The one from this app", ofAppNote: (devices: number, account: boolean) => [account && "Signed in", devices === 1 ? "1 paired device" : `${devices} paired devices`].filter(Boolean).join(" · "), installed: "The one you installed yourself", version: (version: string) => `Version ${version}`,
+    which: "Which Ovis do you want to keep?", whichNote: "This computer has two. Nothing of the other one is deleted.", ofApp: "The one from this app", has: ({ devices, account }: Has): string => [account && "Signed in", devices === 1 ? "1 paired device" : `${devices} paired devices`].filter(Boolean).join(" · "), installed: "The one you installed yourself", version: (version: string) => `Version ${version}`,
     notSetUp: "Ovis could not be set up", notStarted: "Ovis could not start", coreOld: (version: string) => `This computer has herdr-core ${version}, which is too old for Ovis. Update herdr-core, then try again.`, carriesNone: "This build of the app has no Ovis in it. Install Ovis with the command on ovis.sh.",
     again: "Try again", log: "Show log",
   },
@@ -29,7 +31,7 @@ const ko: Words = {
     setsUp: "Ovis를 준비하는 중…", updates: "Ovis를 업데이트하는 중…", moves: "쓰던 Ovis를 옮기는 중…", steps: { core: "터미널", ovis: "Ovis", start: "켜기" },
     ready: "준비됐어요", isOn: "Ovis가 켜져 있어요", atSignIn: "이 컴퓨터에 로그인하면 자동으로 켜져요", notAtSignIn: "로그인할 때 자동으로 켜지지는 않아요", phone: "휴대폰 연결", begin: "시작하기",
     moved: "쓰던 그대로 옮겼어요", kept: { account: "로그인", devices: "연결된 휴대폰", settings: "설정", terminals: "열려 있던 터미널" },
-    which: "어느 Ovis를 계속 쓸까요?", whichNote: "이 컴퓨터에 Ovis가 두 개 있어요. 고르지 않은 쪽도 지우지 않아요.", ofApp: "이 앱에서 쓰던 것", ofAppNote: (devices, account) => [account && "로그인됨", `연결된 기기 ${devices}개`].filter(Boolean).join(" · "), installed: "직접 설치한 것", version: (version) => `버전 ${version}`,
+    which: "어느 Ovis를 계속 쓸까요?", whichNote: "이 컴퓨터에 Ovis가 두 개 있어요. 고르지 않은 쪽도 지우지 않아요.", ofApp: "이 앱에서 쓰던 것", has: ({ devices, account }) => [account && "로그인됨", `연결된 기기 ${devices}개`].filter(Boolean).join(" · "), installed: "직접 설치한 것", version: (version) => `버전 ${version}`,
     notSetUp: "Ovis를 준비하지 못했어요", notStarted: "Ovis를 켜지 못했어요", coreOld: (version) => `이 컴퓨터의 herdr-core ${version}은 Ovis가 쓰기에 오래됐어요. herdr-core를 업데이트한 뒤 다시 해 보세요.`, carriesNone: "이 앱에는 Ovis가 들어 있지 않아요. ovis.sh의 명령으로 설치하세요.",
     again: "다시 해 보기", log: "기록 보기",
   },
@@ -50,7 +52,7 @@ const ja: Words = {
     setsUp: "Ovis を準備しています…", updates: "Ovis を更新しています…", moves: "お使いの Ovis を引き継いでいます…", steps: { core: "ターミナル", ovis: "Ovis", start: "起動" },
     ready: "準備ができました", isOn: "Ovis は起動しています", atSignIn: "このコンピューターにサインインすると自動で起動します", notAtSignIn: "サインイン時に自動では起動しません", phone: "スマートフォンを接続", begin: "始める",
     moved: "これまでどおり使えます", kept: { account: "サインイン", devices: "ペアリング済みのスマートフォン", settings: "設定", terminals: "開いていたターミナル" },
-    which: "どちらの Ovis を使い続けますか？", whichNote: "このコンピューターには Ovis が 2 つあります。選ばなかったほうも削除されません。", ofApp: "このアプリで使っていたもの", ofAppNote: (devices, account) => [account && "サインイン済み", `ペアリング済みのデバイス ${devices} 台`].filter(Boolean).join(" · "), installed: "自分でインストールしたもの", version: (version) => `バージョン ${version}`,
+    which: "どちらの Ovis を使い続けますか？", whichNote: "このコンピューターには Ovis が 2 つあります。選ばなかったほうも削除されません。", ofApp: "このアプリで使っていたもの", has: ({ devices, account }) => [account && "サインイン済み", `ペアリング済みのデバイス ${devices} 台`].filter(Boolean).join(" · "), installed: "自分でインストールしたもの", version: (version) => `バージョン ${version}`,
     notSetUp: "Ovis を準備できませんでした", notStarted: "Ovis を起動できませんでした", coreOld: (version) => `このコンピューターの herdr-core ${version} は Ovis には古すぎます。herdr-core を更新してから、もう一度お試しください。`, carriesNone: "このアプリには Ovis が含まれていません。ovis.sh のコマンドでインストールしてください。",
     again: "もう一度試す", log: "ログを表示",
   },
@@ -71,7 +73,7 @@ const zh: Words = {
     setsUp: "正在准备 Ovis…", updates: "正在更新 Ovis…", moves: "正在迁移你的 Ovis…", steps: { core: "终端", ovis: "Ovis", start: "启动" },
     ready: "准备好了", isOn: "Ovis 已启动", atSignIn: "登录这台电脑时会自动启动", notAtSignIn: "登录时不会自动启动", phone: "连接手机", begin: "开始使用",
     moved: "一切照旧", kept: { account: "登录状态", devices: "已配对的手机", settings: "设置", terminals: "打开的终端" },
-    which: "你想继续使用哪一个 Ovis？", whichNote: "这台电脑上有两个 Ovis。未选择的那一个也不会被删除。", ofApp: "此应用里使用的", ofAppNote: (devices, account) => [account && "已登录", `已配对设备 ${devices} 台`].filter(Boolean).join(" · "), installed: "你自己安装的", version: (version) => `版本 ${version}`,
+    which: "你想继续使用哪一个 Ovis？", whichNote: "这台电脑上有两个 Ovis。未选择的那一个也不会被删除。", ofApp: "此应用里使用的", has: ({ devices, account }) => [account && "已登录", `已配对设备 ${devices} 台`].filter(Boolean).join(" · "), installed: "你自己安装的", version: (version) => `版本 ${version}`,
     notSetUp: "无法准备 Ovis", notStarted: "无法启动 Ovis", coreOld: (version) => `这台电脑上的 herdr-core ${version} 对 Ovis 来说太旧了。请更新 herdr-core 后重试。`, carriesNone: "此应用中不包含 Ovis。请使用 ovis.sh 上的命令安装。",
     again: "重试", log: "查看日志",
   },

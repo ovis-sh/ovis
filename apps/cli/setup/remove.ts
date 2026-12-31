@@ -19,7 +19,7 @@ export function takeOff(places: Places, env: Env = process.env): boolean {
   // one that runs on would be left with nothing to run from
   if (stopped.exitCode !== 0) throw new Error(stopped.stderr.toString().trim() || "Ovis could not be stopped");
   noStartAtSignIn(places, env);
-  removeCommand(places);
+  removeCommand(places, env);
   for (const name of PUT_THERE) rmSync(join(places.ovis, name), { recursive: true, force: true });
   for (const file of [runtimeMark(places), appMark(places), launcherFile(places)]) rmSync(file, { force: true });
   if (existsSync(places.ovis) && readdirSync(places.ovis).length === 0) rmdirSync(places.ovis);

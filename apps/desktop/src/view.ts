@@ -1,3 +1,4 @@
+import type { Has } from "../../cli/setup/former.ts";
 import type { Step } from "../../cli/setup/steps.ts";
 import type { Language } from "./words.ts";
 
@@ -6,7 +7,7 @@ export type View =
   | { readonly is: "opening" }
   /** `here`: this build has an Ovis to set up. */
   | { readonly is: "where"; readonly here: boolean }
-  | { readonly is: "which"; readonly devices: number; readonly account: boolean; readonly version: string | null }
+  | { readonly is: "which"; readonly app: Has; readonly installed: Has & { readonly version: string | null } }
   | { readonly is: "works"; readonly at: "setsUp" | "updates" | "moves"; readonly step: Step | null }
   /** `signIn`: why it does not start at the next sign-in. */
   | { readonly is: "ready"; readonly signIn: string | null }

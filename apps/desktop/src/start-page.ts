@@ -31,8 +31,8 @@ function draw({ language, view }: Shown): void {
     }
     case "which":
       page.replaceChildren(sheep(), make("h1", {}, words.which), make("p", { className: "note" }, words.whichNote),
-        choice(words.ofApp, words.ofAppNote(view.devices, view.account), press({ press: "keep", which: "app" })),
-        choice(words.installed, view.version ? words.version(view.version) : "ovis", press({ press: "keep", which: "installed" })));
+        choice(words.ofApp, words.has(view.app), press({ press: "keep", which: "app" })),
+        choice(words.installed, [view.installed.version && words.version(view.installed.version), words.has(view.installed)].filter(Boolean).join(" · "), press({ press: "keep", which: "installed" })));
       break;
     case "works": {
       const now = view.step === null ? -1 : STEPS.indexOf(view.step);

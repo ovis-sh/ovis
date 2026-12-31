@@ -65,6 +65,12 @@ export function installedIn(places: Places): Installed | null {
   return { server, version, onCore: line(runtimeMark(places)) === "herdr-core", byApp: existsSync(appMark(places)) };
 }
 
+/** Where the Ovis that is installed keeps its settings, its account and its devices, by its settings file. */
+export function stateOf({ settings }: Places): string {
+  const [, named] = /^OVIS_STATE_DIR=(.+)$/m.exec(line(join(settings, "env"))) ?? [];
+  return named?.trim().replace(/^(["'])(.*)\1$/, "$2") || settings;
+}
+
 /** What the commands of an install on herdr-core are told, as its service and the `ovis` command tell them; one that herdr runs finds its folders itself. */
 export const commandEnv = (places: Places, onCore: boolean): Record<string, string> =>
   onCore ? { HERDR_PLUGIN_CONFIG_DIR: places.settings, HERDR_PLUGIN_STATE_DIR: places.state } : {};

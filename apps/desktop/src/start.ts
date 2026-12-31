@@ -1,8 +1,8 @@
 /** How the app comes to a page of Ovis: it opens the one of this PC, brings one over or sets one up, and asks only what nobody but its owner can know. */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { markTaken } from "../../cli/setup/former.ts";
-import type { Installed, Places } from "../../cli/setup/places.ts";
+import { hasIn, markTaken } from "../../cli/setup/former.ts";
+import { type Installed, type Places, stateOf } from "../../cli/setup/places.ts";
 import { answers, type Carries, find, setUp, SetupFailed, urlOf, USUAL } from "./ovis.ts";
 import { HOSTED } from "./pages.ts";
 import type { Press, View } from "./view.ts";
@@ -63,7 +63,7 @@ export class Start {
       case "here": return this.#opens(found.installed);
       case "older": return this.#sets("updates");
       case "former": return this.#sets("moves", { former: true });
-      case "both": this.hears.view({ is: "which", devices: found.former.devices, account: found.former.account, version: found.installed.version }); return;
+      case "both": this.hears.view({ is: "which", app: found.former, installed: { ...hasIn(stateOf(this.places)), version: found.installed.version } }); return;
       case "none": {
         const { elsewhere, url } = this.#kept();
         if (elsewhere) { this.hears.ovis(HOSTED, false); return; }

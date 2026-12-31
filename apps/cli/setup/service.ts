@@ -102,7 +102,7 @@ const write = (file: string, text: string): void => { mkdirSync(dirname(file), {
 export const unitFile = (places: Places, env: Env): string => join(env["XDG_CONFIG_HOME"] || join(places.home, ".config"), "systemd", "user", UNIT);
 export const agentFile = (places: Places): string => join(places.home, "Library", "LaunchAgents", `${AGENT}.plist`);
 export const launcherFile = (places: Places): string => join(places.ovis, "start-ovis.ps1");
-const powershell = (env: Env): string => join(env["SystemRoot"] || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+export const powershell = (env: Env): string => join(env["SystemRoot"] || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 export const signInCommand = (places: Places, env: Env): string => `"${powershell(env)}" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${launcherFile(places)}" -AtSignIn`;
 const writeLauncher = (places: Places): void => write(launcherFile(places), launcherFor(places));
 /** Now, by the script of the sign-in start: in a hidden console of its own, so that Ovis holds nothing of whoever asked for it. */

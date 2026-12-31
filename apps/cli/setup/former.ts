@@ -7,7 +7,10 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export interface Former {
+/** What an Ovis has that somebody would miss, for whoever has to choose between two. */
+export interface Has { readonly devices: number; /** It is in an account. */ readonly account: boolean }
+
+export interface Former extends Has {
   /** the app's own folder */
   readonly app: string;
   /** what its Ovis kept there: settings, account, devices */
@@ -15,9 +18,6 @@ export interface Former {
   readonly port: number | null;
   /** hc's session its terminals run in */
   readonly session: string;
-  /** what it had, for somebody who has to choose between two */
-  readonly devices: number;
-  readonly account: boolean;
 }
 
 /** Written once its state has been handed on, or somebody kept the other Ovis: it is not asked for again. */
@@ -31,6 +31,12 @@ const text = (file: string): string => { try { return readFileSync(file, "utf8")
 const json = (file: string): unknown => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; } };
 const isFolder = (path: string): boolean => { try { return lstatSync(path).isDirectory(); } catch { return false; } };
 
+/** By the folder with an Ovis's state. */
+export function hasIn(state: string): Has {
+  const { devices } = (json(join(state, "devices.json")) ?? {}) as { devices?: unknown }, { binding } = (json(join(state, "account-pc.json")) ?? {}) as { binding?: unknown };
+  return { devices: Array.isArray(devices) ? devices.length : 0, account: typeof binding === "object" && binding !== null };
+}
+
 /** By its choice; an install from before it had one ran on `ovis`, and says so by the record of a start or its copies of hc. */
 function sessionOf(app: string): string {
   const [chosen = ""] = text(join(app, CHOICE)).split("\n");
@@ -42,13 +48,8 @@ function sessionOf(app: string): string {
 export function formerApp(app: string): Former | null {
   const state = join(app, "server");
   if (existsSync(join(app, TAKEN)) || !isFolder(state) || readdirSync(state).length === 0) return null;
-  const { port } = (json(join(app, "desktop.json")) ?? {}) as { port?: unknown }, { devices } = (json(join(state, "devices.json")) ?? {}) as { devices?: unknown };
-  return {
-    app, state, session: sessionOf(app),
-    port: typeof port === "number" && Number.isInteger(port) && port > 0 && port < 65536 ? port : null,
-    devices: Array.isArray(devices) ? devices.length : 0,
-    account: existsSync(join(state, "account-pc.json")),
-  };
+  const { port } = (json(join(app, "desktop.json")) ?? {}) as { port?: unknown };
+  return { app, state, session: sessionOf(app), port: typeof port === "number" && Number.isInteger(port) && port > 0 && port < 65536 ? port : null, ...hasIn(state) };
 }
 
 /** `to`: whose state the one Ovis has now. */

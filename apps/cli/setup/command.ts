@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import type { Places } from "./places.ts";
+import type { Env, Places } from "./places.ts";
+import { powershell, run, type Run } from "./service.ts";
 
 /** By its second line install.sh knows the command as its own, and writes its newer one over it. */
 const MARK = "# ovis launcher, written by install.sh";
@@ -63,10 +64,37 @@ function write(file: string, text: string): void {
   renameSync(aside, file);
 }
 
-/** `ovis` for a terminal. What somebody else put under that name stays; that of a former `app` leads to this Ovis from now on. */
-export function writeCommand(places: Places, app?: string): void {
-  if (app !== undefined && existsSync(formerCommand(places, app))) write(formerCommand(places, app), commandText(places, "%LOCALAPPDATA%\\ovis\\bin"));
-  if (!lstatSync(commandFile(places), { throwIfNoEntry: false }) || isOurs(places)) write(commandFile(places), commandText(places));
+/**
+ * The folder of the command on the PATH that Windows keeps for this user, or not any more, as install.ps1 has it: read and
+ * written as it is stored, as one that is read expanded would lose the variables in it. A variable that comes and goes tells
+ * Explorer of it, and so the next terminal.
+ */
+export const pathScript = (folder: string, is: boolean): string => `$dir = '${folder.replaceAll("'", "''")}'
+$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+try {
+  $all = @(([string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)) -split ';' | Where-Object { $_ })
+  if (($all -contains $dir) -eq $${is ? "true" : "false"}) { exit 0 }
+  $kind = if ($key.GetValueNames() -contains 'Path') { $key.GetValueKind('Path') } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }
+  $key.SetValue('Path', (${is ? "($all + $dir)" : "@($all | Where-Object { $_ -ne $dir })"} -join ';'), $kind)
+  [Environment]::SetEnvironmentVariable('OVIS_PATH_CHANGED', '1', 'User')
+  [Environment]::SetEnvironmentVariable('OVIS_PATH_CHANGED', $null, 'User')
+} finally { $key.Dispose() }`;
+function onPath(places: Places, is: boolean, env: Env, runs: Run): void {
+  if (places.platform !== "win32") return;
+  const { ok, out } = runs(powershell(env), ["-NoProfile", "-NonInteractive", "-Command", pathScript(dirname(commandFile(places)), is)]);
+  if (!ok) console.error(`The PATH is as it was: ${out}`);
 }
 
-export function removeCommand(places: Places): void { if (existsSync(commandFile(places)) && isOurs(places)) rmSync(commandFile(places)); }
+/** `ovis` for a terminal. What somebody else put under that name stays; that of a former `app` leads to this Ovis from now on. */
+export function writeCommand(places: Places, app?: string, env: Env = process.env, runs: Run = run): void {
+  if (app !== undefined && existsSync(formerCommand(places, app))) write(formerCommand(places, app), commandText(places, "%LOCALAPPDATA%\\ovis\\bin"));
+  if (lstatSync(commandFile(places), { throwIfNoEntry: false }) && !isOurs(places)) return;
+  write(commandFile(places), commandText(places));
+  onPath(places, true, env, runs);
+}
+
+export function removeCommand(places: Places, env: Env = process.env, runs: Run = run): void {
+  if (!existsSync(commandFile(places)) || !isOurs(places)) return;
+  rmSync(commandFile(places));
+  onPath(places, false, env, runs);
+}

@@ -75,7 +75,7 @@ export async function setUp(options: SetUp): Promise<SetUpDone> {
   saveSettings(places.settings, { OVIS_HC_BIN: core, OVIS_RUNTIME: null, OVIS_FIRST_RUNTIME: "herdr-core", ...takes && { OVIS_STATE_DIR: takes.state, PORT: null, HC_SESSION: takes.session === "default" ? null : takes.session } });
   // its address stays, by which the app's page keeps who is signed in; the start finds another where that is taken by now
   if (takes?.port) writeFileSync(join(takes.state, "plugin-port"), `${takes.port}\n`, { mode: 0o600 });
-  writeCommand(places, takes?.app);
+  writeCommand(places, takes?.app, env);
 
   begins?.("start");
   mkdirSync(places.state, { recursive: true });
