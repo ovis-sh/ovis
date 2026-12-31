@@ -44,14 +44,14 @@ function keyOf(drawn: string): string | null {
 }
 /** What the keys of an approval do. Its row is cut where the pane ends, but not before all of those are told that approve. */
 const KEYS = /^(\S.*?)\/(\S.*?) choose · (\S.*?) select · (\S.*?) (?:approve(?: · (\S.*?) (?:d[a-z]*|…))?|(?:a[a-z]*)?…)/;
-/** What omp leaves out of a call: the end of a row, the rest of a long text or some parts of a command, for all of which dots stand, and each change but the first. */
-const OMITS = /…|(?:^|· )\+\d+ more ops?(?: ·|$)/;
+/** What omp leaves out of a call: the end of a row, the rest of a long text or some parts of a command, for all of which dots stand, and each change and each helper but the first. 18.10 has only the number of the lines. */
+const OMITS = /…|(?:^|· )\+\d+ more (?:op|task)s?(?: ·|$)|\b\d+ lines? in the tool call$/;
 /** It puts the second line right behind a first one that ends in a colon. Behind a comment, or the command that does nothing, that would read as if it did not run. */
 const JOINS = /(?:^|· )(?:Command|Code): (?:.*[\s;&|(])?(?:(?:#|\/\/).*)?: \S/;
 
 /** What of its rows is of the call itself. omp names each detail, also one that the pane has no room for, puts them behind each other, says of each part of a command whether it may run, and how much it has left out. */
-const ofCall = (tool: string, rows: readonly string[]): string => rows.flatMap((row) => tool === "bash" ? [row.replace(/^Command: ?/, "").replace(/^ {2}[✓?] (.*?)(?: \([^()]*\))?$/, "$1")] : row.split(" · ").filter((one) => !/^(?:Language: .*|\+\d+ ?(?:m[\w ]*)?…?|[A-Z][\w -]*:?…)$/.test(one)).map((one) => one.replace(/^[A-Z][\w -]{0,30}: ?/, "")))
-  .filter((row) => !/^ *… \(\d+ \w+ segments?\)$/.test(row)).flatMap((row) => row.split(/\[…\d+ch(?: elided…\])?|(?:^|(?<=ch ))elided…\]|…/)).map((row) => row.trim()).filter(Boolean).join("\n");
+const ofCall = (tool: string, rows: readonly string[]): string => rows.flatMap((row) => tool === "bash" ? [row.replace(/^Command: ?/, "").replace(/^ {2}[✓?] (.*?)(?: \([^()]*\))?$/, "$1")] : row.split(" · ").filter((one) => !/^(?:Language: .*|Batch agents: .*|\+\d+ ?(?:m[\w ]*)?…?|[A-Z][\w -]*:?…)$/.test(one)).map((one) => one.replace(/^[A-Z][\w -]{0,30}: ?/, "")))
+  .filter((row) => !/^ *… \(\d+ \w+ segments?\)$/.test(row)).flatMap((row) => row.split(/\[…\d+ch(?: elided…\])?|(?:^|(?<=ch ))elided…\]|…|(?:^|\+)\d+ lines? in the tool call$/)).map((row) => row.trim()).filter(Boolean).join("\n");
 
 /** Whether a tool may run. */
 function approval({ title: named, parts: [body = [], keys = []], columns }: Box): Dialog | null {

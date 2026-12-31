@@ -22,6 +22,13 @@ const call: fc.Arbitrary<Call> = fc.oneof(
     const one = called("ast_edit", [`Pattern: ${from}`, `Replacement: ${to}`, ...ops > 1 ? [`+${ops - 1} more op${ops === 2 ? "" : "s"}`] : [], "Paths: src/**/*.ts"]);
     return { ...one, isWhole: one.isWhole && ops === 1 };
   }),
+  // of several helpers it names the first alone, in the full form as well
+  fc.tuple(word, script, fc.integer({ min: 1, max: 4 })).map(([name, task, all]) => {
+    const one = called("task", [`Batch agents: task ×${all}`, `Name: ${name}`, "Agent: task", `Task:\n${task}`, ...all > 1 ? [`+${all - 1} more task${all === 2 ? "" : "s"}`] : []]);
+    return { ...one, isWhole: one.isWhole && all === 1 };
+  }),
+  // 18.10 only counts the lines. It had no answers to choose from yet
+  fc.tuple(fc.constantFrom("bash", "write"), script).map(([tool, text]) => called(tool, tool === "bash" ? [`Command: ${text}`] : ["Path: src/shop.ts", `Content:\n${text}`], "18.10")),
   // since 19 the parts of one command are rows of their own, of which the short form has six
   fc.array(fc.tuple(fc.boolean(), word), { minLength: 2, maxLength: 11 }).map((parts): Call => {
     const all = parts.map(([isAllowed, one]) => isAllowed ? `  ✓ npm run ${one} (allowed: npm run *)` : `  ? rm -r ${one} (requires approval)`), asked = all.findIndex((row) => row.startsWith("  ?"));
@@ -34,12 +41,12 @@ const call: fc.Arbitrary<Call> = fc.oneof(
 const stands = (bound: fc.Arbitrary<Bound>, pane = fc.integer({ min: 56, max: 300 })): fc.Arbitrary<Stands> =>
   fc.record({ call, expanded: fc.boolean(), grants: fc.boolean(), session: fc.boolean(), bound, signs: preset, pane, at: fc.constant(0) }).map((now) => ({ ...now, at: choicesOf(now).indexOf("once") }));
 
-test("omp's approval card has each line of what it is to do, or says that omp left something out (#2106)", () => {
+test("omp's approval card has each line of what it is to do, or says that omp left something out (#2106, #NEW)", () => {
   fc.assert(fc.property(stands(fc.constant(USUAL)), (now) => {
     const { screen, isWhole } = drawn(now), asked = omp.question!(screen) || null, { call, expanded } = now;
     // what it shows of a call may be less than that is, also where nothing says so
     expect([asked?.options.at(-1)?.label, asked?.called?.tool]).toEqual(["Deny", call.tool]);
-    if (!isWhole) expect(asked!.cut).toBe(true);
+    if (!isWhole) expect([asked!.cut, asked!.called!.part.includes("in the tool call")]).toEqual([true, false]);
     // a command may have dots of its own, which nobody can tell from those
     else if (!call.full.includes("…")) {
       const said = (text: string): string => text.replace(/^Reason: .*\n/, "").replace(/^Command:\s/, ""), about = said(asked!.about!), whole = said(expanded ? call.full : call.rows.join("\n"));
@@ -47,6 +54,8 @@ test("omp's approval card has each line of what it is to do, or says that omp le
     }
   }), { examples: [
     [{ call: { ...called("ast_edit", ["Pattern: oldApi($A)", "Replacement: newApi($A)", "+2 more ops", "Paths: src/**/*.ts"]), isWhole: false }, expanded: false, grants: false, session: false, bound: USUAL, signs: "unicode", pane: 120, at: 0 }],
+    [{ call: { ...called("task", ["Batch agents: task ×3", "Name: login", "Agent: task", "Task:\nFix the login", "+2 more tasks"]), isWhole: false }, expanded: false, grants: false, session: false, bound: USUAL, signs: "unicode", pane: 120, at: 0 }],
+    [{ call: called("write", ["Path: src/shop.ts", `Content:\n${"x\n".repeat(39)}x`], "18.10"), expanded: false, grants: false, session: false, bound: USUAL, signs: "unicode", pane: 120, at: 0 }],
     [{ call: called("bash", [`Command: ${elided(`echo ${"a-word ".repeat(303)}`.trimEnd())}`]), expanded: true, grants: false, session: true, bound: USUAL, signs: "unicode", pane: 290, at: 0 }],
   ] });
 });

@@ -41,9 +41,15 @@ const hintOf = ({ up, down, select, deny, approve }: Bound, signs: Signs, scroll
 /** What omp has to ask about: in `full`, as Ctrl+O shows it, and the rows of the short form, `isWhole` where these have all of it. */
 export interface Call { tool: string; full: string; rows: string[]; isWhole: boolean }
 export const MOST = 2_000, elided = (text: string): string => text.length <= MOST ? text : `${text.slice(0, MOST)}[…${text.length - MOST}ch elided…]`;
-export type Version = "18" | "19";
-/** `approvalSummary` in packages/coding-agent/src/tools/approval.ts of 18.13 and 19.9: the first line of each detail, on one row, and since 19 a small object with all of it. */
+export type Version = "18.10" | "18" | "19";
+/** What 18.10 has of a detail of several lines (`compactApprovalDetail`): how many there are, behind the first one or in its place. */
+const counted = (detail: string): string => {
+  const [head = "", ...more] = detail.split("\n"), count = `${more.length} line${more.length === 1 ? "" : "s"} in the tool call`;
+  return more.length === 0 ? detail : head.trimEnd().endsWith(":") ? `${head.trimEnd()} ${count}` : `${head.trimEnd()} … +${count}`;
+};
+/** `approvalSummary` in packages/coding-agent/src/tools/approval.ts of 18.13 and 19.9: the first line of each detail, on one row, and since 19 a small object with all of it. 18.10 has a row for each. */
 function short(details: readonly string[], version: Version): string {
+  if (version === "18.10") return details.map(counted).join("\n");
   let omits = false;
   const row = details.map((detail) => {
     const [head = "", next, more] = detail.split("\n", 3), isLabel = head.trimEnd().endsWith(":") && next !== undefined;
@@ -59,7 +65,7 @@ function short(details: readonly string[], version: Version): string {
 }
 /** What it leaves out of that without a sign: 18.13 all of a line before its last carriage return and each key to a terminal (`sanitizeDisplayLines`), 19.9 such keys that are whole (`stripEscapes`). What is left of others no terminal draws. */
 const ESC = "\x1b", BELL = "\x07", KEY = new RegExp(String.raw`${ESC}(?:\[[0-?]*[ -/]*[@-~]|[\]_X^][^${BELL}${ESC}]*(?:${BELL}|${ESC}\\)|P[^${ESC}]*${ESC}\\|[ -/]*[0-~])`, "g"), UNDRAWN = /(?![\t\n])\p{Cc}/gu;
-const cleaned = (text: string, version: Version): string => text.split(/\r?\n/).map((line) => (version === "18" ? Bun.stripANSI(line.slice(line.lastIndexOf("\r") + 1)) : line.replace(KEY, "")).replace(UNDRAWN, "").replaceAll("\t", "   ")).join("\n");
+const cleaned = (text: string, version: Version): string => text.split(/\r?\n/).map((line) => (version !== "19" ? Bun.stripANSI(line.slice(line.lastIndexOf("\r") + 1)) : line.replace(KEY, "")).replace(UNDRAWN, "").replaceAll("\t", "   ")).join("\n");
 /** What omp says of a call whose tool has no words for that (`formatApprovalArguments`): JSON, but each line of a longer text on a row of its own. */
 export function argumentsOf(value: unknown): string {
   const laid = (value: unknown, before: string): string => {
@@ -73,7 +79,7 @@ export function argumentsOf(value: unknown): string {
 /** `details`: as a tool gives them, each with a name before it. */
 export function called(tool: string, details: readonly string[], version: Version = "18"): Call {
   const row = short(details, version);
-  return { tool, rows: cleaned(row, version).split("\n"), full: cleaned(details.join("\n"), version), isWhole: !row.endsWith(" …") && !details.join("").includes("ch elided…]") };
+  return { tool, rows: cleaned(row, version).split("\n"), full: cleaned(details.join("\n"), version), isWhole: !/ …$| in the tool call$/m.test(row) && !details.join("").includes("ch elided…]") };
 }
 
 export type Choice = "once" | "session" | "deny" | "directory" | "file" | "remember";
@@ -90,6 +96,6 @@ export function drawn(now: Stands): { screen: string; isWhole: boolean } {
   const rows = choicesOf(now).map((choice, i) => `${i === at ? pointer : " "} ${names[choice]}`);
   return {
     screen: boxed(`Allow tool: ${call.tool}${left === undefined ? "" : ` (${left}s)`}`, [[...grants ? ["Reason: target not yet approved"] : [], ...details, ...rows], [within(hintOf(bound, signs, scrolls, drafts), inner)]], pane, signs),
-    isWhole: !scrolls && (expanded ? !call.full.includes("ch elided…]") && !/\+\d+ more op/.test(call.full) : call.isWhole && call.rows.every((row) => Bun.stringWidth(row) <= inner)),
+    isWhole: !scrolls && (expanded ? !call.full.includes("ch elided…]") && !/\+\d+ more (?:op|task)/.test(call.full) : call.isWhole && call.rows.every((row) => Bun.stringWidth(row) <= inner)),
   };
 }
