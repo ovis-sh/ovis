@@ -8079,6 +8079,21 @@ export const WAYS: Ways = {
     await see(page.getByText("def add(): ..."));
   } },
 
+  "a file that a helper has written is found once the helper is done, though its agent goes on (#2873)": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const began = Date.now() - 65_000, helper = (more: object): void => { pc.work.set("pay", { tasks: [{ id: "/root/till", title: "Read how the till rounds", state: "runs", began, ended: null, talks: true, ...more } as Task], plan: [] }); };
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: began });
+    helper({});
+    pc.chats.set("pay//root/till", talk({ type: "user", id: "h0", text: "Find out how the till rounds" }, { type: "text", id: "h1", text: "I write it down in `till.md`, as `docs.rs` says." }));
+    await open("/pane/pay/helper/%2Froot%2Ftill");
+    const its = page.getByRole("region", { name: "Read how the till rounds" });
+    await see(its.locator("code", { hasText: "till.md" }));
+    pc.files.set("/home/me/shop/till.md", "Each line by itself.\n");
+    helper({ state: "done", ended: began + 70_000 });
+    await see(its.getByRole("link", { name: "till.md" }));
+    deepEqual(await its.locator("code").allTextContents(), ["docs.rs"]);
+  } },
+
   "a shortened name of a file is copied with its whole path as plain and as rich text, and a part of it as that part": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.another("pay", talk({ type: "text", text: "Look at src/pay/index.ts **now**." }));
