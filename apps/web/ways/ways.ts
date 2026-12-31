@@ -17463,10 +17463,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     });
     await context.addInitScript(played);
     await open("/pane/export");
+    // the second one opens what was looked at last, which is this chat only once it is there
+    await see(page.locator("[role=log]"));
     const other = await context.newPage();
     await other.goto(new URL("/", page.url()).href);
-    for (const each of [page, other]) { await see(each.locator("body")); await wakes(each); }
-    // it opens in the chat of the first one, and somebody goes to the list there
+    // it opens in the chat of the first one, and would stay on the list for a key that is pressed before
+    await see(other.locator("a.back"));
+    for (const each of [page, other]) await wakes(each);
     await other.locator("a.back").click();
     await see(other.getByText("landing"));
     asks(pcs.get("mini")!, "flag");
