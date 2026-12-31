@@ -309,7 +309,7 @@ export const READING_WAYS: Ways = {
     pc.why = "none";
     await open();
     await see(line);
-    for (const why of ["none", "elsewhere", "agent", "unsure", "unreadable"] as const) {
+    for (const why of ["none", "elsewhere", "agent", "cloud", "unsure", "unreadable"] as const) {
       pc.why = why;
       pc.change("pay", { chat: `why.${why}` });
       // each has a sentence of its own

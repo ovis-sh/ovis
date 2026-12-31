@@ -21,3 +21,13 @@ it("says why a chat is only the text of its terminal, whatever its agent is, and
     expect([chat.from, chat.why]).toEqual(why === "found" ? ["record", undefined] : ["screen", why]);
   }), { examples: [["claude", "letta", "unsure"], ["opencode", "letta", "none"], ["claude", "droid", "agent"]] });
 });
+
+it("says of an Antigravity whose conversation runs in the cloud that no record of it is on this PC, and not of one started otherwise", async () => {
+  await fc.assert(fc.asyncProperty(fc.constantFrom<readonly string[]>(["agy", "--remote-agent"], ["agy", "--remote-agent=a1"], ["agy", "--model", "m", "--remote-agent"], ["agy"], ["agy", "--conversation", "c1"]), async (argv) => {
+    const chats = new Chats({
+      kind: "herdr", state: async () => ({ agent: "agy", status: "idle", mark: "1", since: 1 }),
+      history: async () => "● It is done.\n", screen: async () => "", running: async () => ({ folder: "/shop", processes: [{ pid: 7, argv }], session: null, held: () => undefined }),
+    } as Partial<Runtime> as Runtime), chat = await chats.read("p");
+    expect([chat.from, chat.why]).toEqual(["screen", argv.some((word) => word.startsWith("--remote-agent")) ? "cloud" : "none"]);
+  }));
+});

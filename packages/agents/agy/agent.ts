@@ -19,4 +19,6 @@ export const agy: Agent = {
     return name || (own ? null : undefined);
   },
   reportsTopic: true,
+  // `agy --remote-agent` runs the conversation on Google's side: nothing of it is written under ~/.gemini
+  isRemote: (argv) => argv.slice(1).some((word) => word === "--remote-agent" || word.startsWith("--remote-agent=")),
 };
