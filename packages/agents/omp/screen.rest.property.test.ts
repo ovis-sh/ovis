@@ -173,7 +173,7 @@ test("how full an omp is, its chat says as its status does, in each shape of its
   expect(["18.14.0-start.ansi", "18.8.7-context.ansi", "19.4.5-queued.ansi", "19.4.5-commands-drawn.txt"].map((name) => real(`recordings/${name}`))).toEqual([of(8, 100_000), of(1, 1_000_000), of(21, 200_000), of(1, 100_000)]);
 });
 
-test("a message goes to an omp in each shape of its line, drawn with any signs and however full it is, also where nobody knows that, and none over what somebody has typed there, or while a form of it waits (#8914, #NEW)", () => {
+test("a message goes to an omp in each shape of its line, drawn with any signs and however full it is, also where nobody knows that, and none over what somebody has typed there, or while a form of it waits (#8914, #8951)", () => {
   // the plain ones are drawn as the real ones are, from under a dialog
   const under = (name: string): string[] => { const rows = readFileSync(new URL(`../../../apps/host/fixtures/omp-approval-18.13.2-shape-${name}.txt`, import.meta.url), "utf8").trimEnd().split("\n").map((row) => row.trimEnd()); return rows.slice(rows.findLastIndex((row, at) => at < rows.length - 1 && /^\+-{8,}\+$/.test(row)) + 1); };
   const bones = (rows: readonly string[]): string[] => rows.map((row) => row.replace(/\[[A-Z]\].*?(?= (?:>|ctx:)|$)/, "…").replace(/^( ?)pi [>·] /, "$1").replace(/-+/g, "-").replace(/ {2,}/g, " ").trimEnd());

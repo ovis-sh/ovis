@@ -41,7 +41,7 @@ const call: fc.Arbitrary<Call> = fc.oneof(
 const stands = (bound: fc.Arbitrary<Bound>, pane = fc.integer({ min: 56, max: 300 })): fc.Arbitrary<Stands> =>
   fc.record({ call, expanded: fc.boolean(), grants: fc.boolean(), session: fc.boolean(), bound, signs: preset, pane, at: fc.constant(0) }).map((now) => ({ ...now, at: choicesOf(now).indexOf("once") }));
 
-test("omp's approval card has each line of what it is to do, or says that omp left something out (#2106, #NEW)", () => {
+test("omp's approval card has each line of what it is to do, or says that omp left something out (#2106, #8951)", () => {
   fc.assert(fc.property(stands(fc.constant(USUAL)), (now) => {
     const { screen, isWhole } = drawn(now), asked = omp.question!(screen) || null, { call, expanded } = now;
     // what it shows of a call may be less than that is, also where nothing says so
@@ -90,7 +90,7 @@ test("whatever keys omp was given, an answer on its approval card does what it s
     [[{ call: called("bash", ["Command: ls -la"]), expanded: false, grants: false, session: true, bound: { ...USUAL, ...own }, signs: "unicode", pane, at: 0 }, 0, 2]]) });
 });
 
-test("in a pane so low that only the end of a dialog of omp's is in sight its line is not free, and under a question that was answered it is (#NEW)", () => {
+test("in a pane so low that only the end of a dialog of omp's is in sight its line is not free, and under a question that was answered it is (#8951)", () => {
   const all = [join(import.meta.dir, "recordings"), join(import.meta.dir, "../../../apps/host/fixtures")].flatMap((folder) => readdirSync(folder).filter((name) => /\.(?:txt|ansi)$/.test(name) && (/^omp-/.test(name) || folder.endsWith("recordings"))).map((name) => [name, readFileSync(join(folder, name), "utf8").trimEnd().split(/\r?\n/)] as const));
   const boxes = all.flatMap(([name, rows]) => { const end = rows.findLastIndex((row) => /^(?:╰─+╯|\+-+\+)$/.test(Bun.stripANSI(row).trimEnd())); return end < 0 ? [] : [{ name, rows, end }, { name: `${name}, bare`, rows: rows.map((row, at) => at > end ? row.replace(/(?<=^\ue0b6? )[❓\uf059?] \d+s \S /u, "") : row), end }]; });
   // as long as something of it is in sight that can be chosen, or a key for that, and in omp 19 as long as the status says that a form waits, which two of its presets leave out. An answered one has none of these

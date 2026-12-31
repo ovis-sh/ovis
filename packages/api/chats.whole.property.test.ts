@@ -126,7 +126,7 @@ const DIALOGS = {
   codex: async (command: string): Promise<string> => ["  Would you like to run the following command?", "", ...seenOf(command).map((row, at) => `  ${at === 0 ? "$ " : "  "}${row}`), "", "› 1. Yes, proceed (y)", "  2. No, and tell Codex what to do differently (esc)", "", "  Press enter to confirm or esc to cancel"].join("\n"),
 };
 
-test("an approval has all that runs, as its record has it, whatever omp leaves out or puts on one row, and one that the screen shows whole is there without a record too (#8932, #NEW)", async () => {
+test("an approval has all that runs, as its record has it, whatever omp leaves out or puts on one row, and one that the screen shows whole is there without a record too (#8932, #8951)", async () => {
   const more = fc.constantFrom({}, {}, { timeout: 30 }, { cwd: "/srv/other" }), other = fc.constantFrom<Call[]>([], [], [], [bash("npm test")], [{ name: "read", input: { path: "a.ts" } }], [{ name: "task", input: { prompt: "ls -la" } }], [{ name: "eval", input: { language: "js", code: "await tool.bash({ command: kept })" } }]);
   const stands = fc.record({ version: fc.constantFrom<Version>("18", "19"), expanded: fc.boolean(), grants: fc.boolean(), session: fc.boolean(), pane: fc.integer({ min: 60, max: 260 }) });
   /** What each tool of omp's is given, of which it says something, and `i`, by which the agent tells what it is for. */
