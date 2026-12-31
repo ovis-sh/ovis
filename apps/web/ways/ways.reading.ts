@@ -44,14 +44,15 @@ export const READING_WAYS: Ways = {
     await gone(mine);
     equal(await page.getByRole("log").getByText("Then push it").count(), 1);
   } },
-  ...Object.fromEntries([["on a phone", {}], ["on a PC", DESK]].map(([where, how]) => [`a message that was just sent stands still ${where as string}, whatever is said of it until the agent has it (#5535)`, { ...how as object, async walk({ page, pc, open }) {
+  ...Object.fromEntries(([["on a phone", {}, 0], ["on a PC", DESK, 0], ["on a phone in the largest letters", {}, 24], ["on a PC in the largest letters", DESK, 24]] as const).map(([where, how, letters]) => [`a message that was just sent stands still ${where}, whatever is said of it until the agent has it (#5535)`, { ...how, async walk({ page, pc, open }) {
     pc.gone("question:q1");
+    if (letters) await page.addInitScript(`localStorage["ovis:settings"] = '{"chatFontSize":${letters}}'`);
     pc.chats.set("pay", talk(...Array.from({ length: 30 }, (_, i) => ({ type: i % 5 === 0 ? "user" as const : "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 7)}` }))));
     await page.clock.install();
     await open();
     await see(page.getByText("Line 29."));
     let n = 0;
-    for (const status of ["idle", "working"] as const) for (const late of [0, 5_000]) for (const more of ["", "It goes on for some lines, as somebody has much to say. ".repeat(6).trim(), "One\n\ntwo\n\nthree"]) {
+    for (const status of ["idle", "working"] as const) for (const late of letters ? [5_000] : [0, 5_000]) for (const more of ["", "It goes on for some lines, as somebody has much to say. ".repeat(6).trim(), "One\n\ntwo\n\nthree"]) {
       const text = `Message ${n += 1}. ${more}`.trim(), mine = page.locator(".me").last(), at: number[] = [], look = async (): Promise<void> => { at.push(Math.round((await mine.boundingBox())!.y)); };
       pc.change("pay", { status, since: Date.now() - 60_000 });
       pc.delayMs = late > 0 ? 700 : 0;
@@ -65,6 +66,9 @@ export const READING_WAYS: Ways = {
       // by now it is told that it is on its way, or waits
       await page.clock.runFor(2_500);
       await look();
+      // there is room for all of that
+      const words = page.locator(".mine .passing").last(), told = await words.innerText() === "" ? null : (await words.boundingBox())!, edge = (await page.locator(".composer").boundingBox())!.y;
+      ok(told ? told.y + told.height <= edge + 1 : late === 0, told ? `${status}, ${text.length} letters: what is said ends at ${told.y + told.height}, over the edge at ${edge} px` : "Nothing is said of it");
       pc.delayMs = 0;
       await until(() => pc.typed.length === n);
       await page.clock.runFor(late + 300);
@@ -73,6 +77,13 @@ export const READING_WAYS: Ways = {
       await gone(page.locator(".mine"));
       await page.clock.runFor(300);
       await look();
+      if (letters && status === "idle") {
+        const awaits = page.getByText("Waiting for a reply…");
+        await page.clock.runFor(2_500);
+        await see(awaits);
+        const { y, height } = (await awaits.boundingBox())!;
+        ok(y + height <= edge + 1, `That a reply is awaited ends at ${y + height}, over the edge at ${edge} px`);
+      }
       ok(Math.max(...at) - Math.min(...at) <= 1, `${status}, ${late} ms, ${text.length} letters: it stood at ${at.join(", ")} px`);
       pc.say("pay", { type: "text", id: `answer${n}`, at: Date.now(), text: `Done with ${n}.`, ends: true });
       await see(page.getByText(`Done with ${n}.`));

@@ -2,7 +2,8 @@
 @reference "./style.css";
 
 /* ── The chat ── */
-.scroller { overflow-anchor: none; }
+/* below the rows there is room for a line of small letters, also where those are large */
+.scroller { overflow-anchor: none; --room: max(1.25rem, 1.125rem * var(--ui) + .125rem); }
 .scroller, .composer { font-family: var(--font-chat, --theme(--font-sans)); }
 .scroller, .composer, .card { --ui: var(--chat-ui); }
 /* what is far off the screen costs nothing until it comes near; its last height is remembered */
@@ -16,7 +17,7 @@
 /* that a message is on its way or waits is said for a moment, and where it stands last in the room below it: nothing moves as that comes and goes */
 .row.last { content-visibility: visible; }
 .last .mine { position: relative; }
-.last .passing { position: absolute; top: calc(100% - .125rem); right: 0; }
+.last .passing { position: absolute; top: calc(100% - .125rem); right: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* with a mouse the time and the copies of what it is on, with a finger those of what was tapped */
 .foot { opacity: 0; pointer-events: none; }
 .row[data-over] .foot, .foot:focus-within { opacity: 1; pointer-events: auto; }

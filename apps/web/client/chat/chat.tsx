@@ -120,7 +120,7 @@ function Late({ reader, awaits }: { reader: ChatReader; awaits: boolean }) {
     return () => clearTimeout(timer);
   }, [since]);
   const isLate = late && since !== null;
-  return (isLate || awaits) && <p data-late={isLate || undefined} className="absolute inset-x-0 bottom-(--over,0px) flex h-5 items-center gap-1 px-safe-4 text-xs text-dim"><span role="status" className="truncate">{isLate ? t.isLate : t.awaitsReply}</span>{isLate && <Elapsed since={since} />}</p>;
+  return (isLate || awaits) && <p data-late={isLate || undefined} className="absolute inset-x-0 bottom-(--over,0px) flex h-(--room) items-center gap-1 px-safe-4 text-xs text-dim"><span role="status" className="truncate">{isLate ? t.isLate : t.awaitsReply}</span>{isLate && <Elapsed since={since} />}</p>;
 }
 
 /** Whether that moment has come, of which no news comes. */
@@ -466,7 +466,7 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
   return (
     <div className="chat relative min-h-0 flex-1 overflow-hidden">
       <div className={`scroller flex h-full ${HANGS ? "flex-col-reverse" : "relative flex-col"} overflow-y-auto overscroll-contain scroll-pb-8 -outline-offset-2 touch:outline-none`} ref={scroller} onScroll={({ currentTarget }) => { const wasLeft = key !== null && isLeft(key) !== undefined, scrolled = onScroll(); if (scrolled) goOn(); if (wasLeft && key !== null && isLeft(key) === undefined) reader.keep(); else if (scrolled && !atEnd) reader.keep(true); if (!returns() && isNear(currentTarget)) see(); }} tabIndex={0} role="log" aria-live="off" aria-label={t.chat}>
-        <div className={`mx-auto w-full ${begins ? "my-auto" : key !== null && hung.current === key ? "mt-auto" : "mb-auto"} relative max-w-[calc(var(--chat-width)+2rem)] px-safe-4 pt-4 pb-[calc(1.25rem+var(--over,0px))] select-text`}>
+        <div className={`mx-auto w-full ${begins ? "my-auto" : key !== null && hung.current === key ? "mt-auto" : "mb-auto"} relative max-w-[calc(var(--chat-width)+2rem)] px-safe-4 pt-4 pb-[calc(var(--room)+var(--over,0px))] select-text`}>
           {/* until the first row is there: without either of them there would be less to scroll for a moment, and whoever reads at the beginning would be moved */}
           {(before != null || !isWhole) && <button ref={more} type="button" className="mx-auto mb-2 block min-h-11 px-4 text-sm text-accent" disabled={reading === "older" || !isWhole} onClick={() => goOn(readOlder)}>{reading === "older" || !isWhole ? t.loading : t.older}</button>}
           {/* the end of it is looked at, and this says why it looks so */}
