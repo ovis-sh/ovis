@@ -459,7 +459,7 @@ export const SETTINGS_WAYS: Ways = {
     await gone(sheet(page).getByText("It is on this PC, but it does not start."));
   } },
 
-  "an installer that ended without the agent leaves its terminal and a retry button (#8730)": { ...DESKTOP, async walk({ page, pc, open }) {
+  "an installer that ended without the agent leaves its terminal and a retry button (#8730, #8979)": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const report = (pane_id: string, installed = false): void => {
       pc.catalog = { ...catalogOf(installed ? ["claude", "codex"] : ["claude"]), installs: { codex: { pane_id, ended: true } } };
@@ -491,7 +491,7 @@ export const SETTINGS_WAYS: Ways = {
     await gone(press("Try installing Codex again"));
   } },
 
-  "closing an install terminal lets the user start over (#8730)": { ...DESKTOP, async walk({ page, pc, open }) {
+  "closing an install terminal lets the user start over (#8730, #8979)": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.catalog = { ...catalogOf(["claude"]), installs: { codex: { pane_id: "count", ended: false } } };
     await open("/settings/agents");

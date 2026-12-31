@@ -4,7 +4,7 @@ import { fc } from "../../../../packages/protocol/property.test-helpers.ts";
 import { UsageLoginService } from "./usage-login.ts";
 import { systemUsageContext } from "./usage-system.ts";
 
-test("sign-in discovers agents added after startup, and never probes a shell for a watcher (#8729)", async () => {
+test("sign-in discovers agents added after startup, and never probes a shell for a watcher (#8729, #8979)", async () => {
   const ids = ["claude", "codex", "grok", "opencode", "devin", "kimi"];
   const context = systemUsageContext();
   const path = join(context.home, ".local", "bin");
