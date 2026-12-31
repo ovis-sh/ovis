@@ -78,7 +78,7 @@ const runner: fc.Arbitrary<Call> = fc.oneof(command.map((code) => ({ name: "eval
 /** What else waits with it. */
 const other: fc.Arbitrary<Call> = fc.oneof({ weight: 5, arbitrary: command.map(bash) }, { weight: 2, arbitrary: fc.constant({ name: "read", input: { path: "/srv/shop/a.ts" } }) }, { weight: 1, arbitrary: runner });
 
-test("the whole command in a card is that of the very call that asks, whatever else has no answer yet and begins or ends like it (#NEW)", async () => {
+test("the whole command in a card is that of the very call that asks, whatever else has no answer yet and begins or ends like it (#8932)", async () => {
   /** Who asks: the agent itself; one of its programs or helpers, of which no record tells, though omp's helpers ask nobody; or a helper of Claude's, which has its own. */
   const who = fc.oneof({ weight: 3, arbitrary: fc.constant<Call | "own" | "helper">("own") }, { weight: 1, arbitrary: fc.constant<Call | "own" | "helper">("helper") }, { weight: 1, arbitrary: runner }), seen = fc.record({ agent: fc.constantFrom("omp" as const, "claude" as const, "codex" as const), version: fc.constantFrom<Version>("18", "19"), rows: fc.integer({ min: 1, max: 9 }) });
   await fc.assert(fc.asyncProperty(command, fc.array(other, { maxLength: 3 }), fc.nat({ max: 3 }), who, seen, async (asked, others, at, who, { agent, version, rows }) => {
@@ -122,7 +122,7 @@ const DIALOGS = {
   codex: async (command: string): Promise<string> => ["  Would you like to run the following command?", "", ...seenOf(command).map((row, at) => `  ${at === 0 ? "$ " : "  "}${row}`), "", "› 1. Yes, proceed (y)", "  2. No, and tell Codex what to do differently (esc)", "", "  Press enter to confirm or esc to cancel"].join("\n"),
 };
 
-test("an approval has all that runs, as its record has it, whatever omp leaves out or puts on one row, and one that the screen shows whole is there without a record too (#NEW)", async () => {
+test("an approval has all that runs, as its record has it, whatever omp leaves out or puts on one row, and one that the screen shows whole is there without a record too (#8932)", async () => {
   const more = fc.constantFrom({}, {}, { timeout: 30 }, { cwd: "/srv/other" }), other = fc.constantFrom<Call[]>([], [], [], [bash("npm test")], [{ name: "read", input: { path: "a.ts" } }], [{ name: "task", input: { prompt: "ls -la" } }], [{ name: "eval", input: { language: "js", code: "await tool.bash({ command: kept })" } }]);
   const stands = fc.record({ version: fc.constantFrom<Version>("18", "19"), expanded: fc.boolean(), grants: fc.boolean(), session: fc.boolean(), pane: fc.integer({ min: 60, max: 260 }) });
   /** What each tool of omp's is given, of which it says something, and `i`, by which the agent tells what it is for. */

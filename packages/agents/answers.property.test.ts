@@ -87,7 +87,7 @@ const line = fc.record({
   words: fc.array(word, { minLength: 1, maxLength: 5 }).map((words) => words.join(" ")), of: fc.option(fc.nat({ max: 5 }), { freq: 2 }),
 });
 
-test("whatever stands over its answers and under them, the keys for an answer end on the row whose words the card shows for it, whichever agent asks (#517, #NEW)", () => {
+test("whatever stands over its answers and under them, the keys for an answer end on the row whose words the card shows for it, whichever agent asks (#517, #8932)", () => {
   const noise = fc.array(fc.record({ line, under: fc.option(fc.nat({ max: 5 }), { freq: 3 }) }), { maxLength: 3 });
   // of OpenCode only the colours tell which button the keys are on, and a number takes its other answers
   expect([dialogs.size > 150, AGENTS.filter((agent) => agent.press && ![...dialogs.values()].some((one) => one.agent === agent)).map(({ id }) => id)]).toEqual([true, ["opencode"]]);

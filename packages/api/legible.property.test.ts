@@ -41,7 +41,7 @@ async function look(agent: string, screen: string): Promise<Question | null> {
   return (await new Questions(runtime, new Chats(runtime)).look("a"))?.question ?? null;
 }
 
-it("a question shows each sign that nobody sees, or that turns words around, by its number, in whichever agent's dialog and wherever in that it stands (#NEW)", async () => {
+it("a question shows each sign that nobody sees, or that turns words around, by its number, in whichever agent's dialog and wherever in that it stands (#8932)", async () => {
   const places = fc.array(fc.tuple(fc.nat(), fc.constantFrom(...UNSEEN)), { minLength: 1, maxLength: 3 });
   await fc.assert(fc.asyncProperty(written(UNSEEN, 6), fc.constantFrom(...dialogs.keys()), places, async (command, name, places) => {
     const about = (await look("opencode", drawn("", `$ ${command}`, { columns: 400, rows: 40 }).screen))!.about!;
@@ -56,7 +56,7 @@ it("a question shows each sign that nobody sees, or that turns words around, by 
 });
 
 // its program runs in a pipe with a name, which Windows has otherwise
-it.skipIf(process.platform === "win32")("Collie asks with each such sign by its number, and has the answer back as its program wrote that (#NEW)", async () => {
+it.skipIf(process.platform === "win32")("Collie asks with each such sign by its number, and has the answer back as its program wrote that (#8932)", async () => {
   const program = collieFolder(), all = [...UNSEEN, ...KEYS];
   program.ranIn("w0:0");
   const collie = new Collies(runtimeOf([program.called(), program.home]), program.place), talk = collie.talk(collie.runtime, collie.questions, collie.chats, new Receipts(null), new Turns());
@@ -87,7 +87,7 @@ it.skipIf(process.platform === "win32")("Collie asks with each such sign by its 
   } finally { await collie.stop(); program.clear(); }
 });
 
-it("what a pane is called, and what its agent said last, has no sign in it that nobody sees, or that turns words around, whoever wrote it (#NEW)", async () => {
+it("what a pane is called, and what its agent said last, has no sign in it that nobody sees, or that turns words around, whoever wrote it (#8932)", async () => {
   const seen = (words: string): string => words.replace(/[^\p{L}\p{N}\p{P}\p{S}]|\p{Default_Ignorable_Code_Point}/gu, "");
   await fc.assert(fc.asyncProperty(written([...UNSEEN, ...KEYS.filter((key) => key.length === 1)], 6), fc.constantFrom("agent", "person", "tab", "folder"), async (words, by) => {
     const pane = { kind: "pane" as const, id: "p", agent: { id: "opencode", name: "OpenCode" }, status: "idle" as const, terminal: "1", folder: by === "folder" ? `/srv/${words.replaceAll("/", "")}` : "/srv/shop", given: by === "person" ? words : null, titled: by === "agent" ? `OC | ${words}` : null };
@@ -110,7 +110,7 @@ beforeEach(() => {
 });
 afterEach(() => { service.mockRestore(); sealed.mockRestore(); jest.useRealTimers(); });
 
-it("an alert shows each such sign of a question by its number and has no yes for one, whatever Ovis the question comes from (#NEW)", async () => {
+it("an alert shows each such sign of a question by its number and has no yes for one, whatever Ovis the question comes from (#8932)", async () => {
   jest.useFakeTimers();
   const pass = async (seconds: number): Promise<void> => { for (let i = 0; i <= seconds; i++) { if (i > 0) jest.advanceTimersByTime(1_000); for (let turn = 0; turn < 60; turn++) await Promise.resolve(); } };
   const KEYS_OF_IT = { p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM", auth: "tBHItJI5svbpez7KI4CCXg" };
