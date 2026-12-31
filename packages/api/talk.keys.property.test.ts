@@ -3,10 +3,33 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
+import { AGENTS } from "../agents/index.ts";
 import { fc } from "../protocol/property.test-helpers.ts";
 import { inNoTime, pane } from "./talk.fixture.ts";
 
 const recording = (path: string): string => readFileSync(join(import.meta.dir, "../agents", path), "utf8");
+
+/** What each stops at, as tried with the program: Escape once, but for these two, which look so at work and as they ask something. */
+const TWICE: Readonly<Record<string, { works: string; asks: string }>> = {
+  opencode: { works: recording("opencode/recordings/2.2.2-draft.ansi"), asks: recording("opencode/recordings/2.2.2-permission.ansi") },
+  devin: { works: recording("devin/recordings/3000.18.13-working-draft.ansi"), asks: recording("devin/recordings/3000.18.13-approve.ansi") },
+};
+/** What becomes of it by itself. "drawn" and "blocked": it asks something, and as yet only its screen says so, or only the runtime. */
+interface Ends { after: number; how: "idle" | "done" | "asks" | "drawn" | "blocked" }
+const HOW = ["idle", "done", "asks", "drawn", "blocked"] as const;
+it("stops each agent with as many Escapes as that takes, and presses none any more once its turn is over or it asks something (#8927)", async () => {
+  const stopped = AGENTS.filter((agent) => agent.id in TWICE || !agent.stop).map(({ id }) => id), ends: fc.Arbitrary<Ends> = fc.record({ after: fc.integer({ min: 0, max: 400 }), how: fc.constantFrom(...HOW) });
+  await fc.assert(fc.asyncProperty(fc.constantFrom(...stopped), fc.option(ends, { nil: undefined }), async (id, ends) => {
+    const its = TWICE[id], needs = its ? 2 : 1, presses: { at: number; then: string }[] = [];
+    // so long after the first of them, unless it was stopped by then
+    const now = (): "working" | Ends["how"] => presses.length >= needs ? "idle" : ends && presses.length > 0 && Date.now() >= presses[0]!.at + ends.after ? ends.how : "working";
+    const { stop, typed } = pane(id, () => /asks|drawn/.test(now()) ? its!.asks : its?.works ?? "", () => { const is = now(); return { status: is === "asks" ? "blocked" : is === "drawn" ? "working" : is, mark: is === "working" || is === "drawn" ? "1" : "2" }; }, undefined, { key: 0, look: 0, waits: () => { presses.push({ at: Date.now(), then: now() }); } });
+    const result = await inNoTime(stop, 1), last = now();
+    expect([id, typed.every((input) => "key" in input && input.key === "esc"), presses.map(({ then }) => then).filter((then) => then !== "working")]).toEqual([id, true, []]);
+    if (last === "idle" || last === "done") expect([id, result]).toEqual([id, "delivered"]);
+    if (!ends) expect(presses.length).toBe(needs);
+  }), { examples: [["opencode", undefined], ["devin", undefined], ...HOW.flatMap((how): [string, Ends][] => [["opencode", { after: 20, how }], ["devin", { after: 20, how }]])] });
+}, 20_000);
 
 const root = mkdtempSync(join(tmpdir(), "keys-")), ENV = ["HOME", "USERPROFILE", "PI_CODING_AGENT_DIR", "OMO_CODING_AGENT_DIR", "SENPI_CODING_AGENT_DIR", "WSL_DISTRO_NAME", "WSL_INTEROP", "WSLENV"];
 afterAll(() => rmSync(root, { recursive: true, force: true }));

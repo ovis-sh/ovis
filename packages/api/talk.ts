@@ -33,8 +33,8 @@ const AGAIN_MS = 2_000;
 const MORE = 2;
 /** By so much the seconds of a turn that began after the key may be more than have passed. */
 const ROUND_MS = 1_000;
-/** Between the two keys of what stops an agent or queues a message. */
-const KEY_MS = 50;
+/** Between the two keys of what queues a message, and of what stops an agent: until then it may have stopped at the first one, and at rest the second does something else. */
+const KEY_MS = 50, STOP_MS = 150;
 /** So long before and after an agent forgets the keys of the last stop none goes in: the keys, and what is asked before them, take time. */
 const FORGETS_MS = { before: 500, after: 150 };
 /** How long a change of the model may take, through whatever the program asks for it, and how often its terminal is read for the word that it did it. */
@@ -783,7 +783,15 @@ export class Talk {
       if (more < MORE && agent?.turn && await this.chats.hasLeft(pane, conversation, "", { stopping: true })) return false;
       const earlier = this.#pressed(pane).filter((at) => Date.now() - at < (agent?.forgets ?? 0) + FORGETS_MS.after), begun = Date.now();
       this.#stopped.set(pane, [...earlier, begun]);
-      await this.#press(pane, key, access);
+      const [one, ...others] = key.split(" ");
+      await this.#press(pane, one!, access);
+      for (const next of others) {
+        await Bun.sleep(STOP_MS);
+        const now = await this.questions.look(pane);
+        // at rest, and where it asks something by now, that one would do something else
+        if (isOver(now) || now?.question || now?.early) break;
+        await this.#press(pane, next, access);
+      }
       // on a PC that is slow for a moment both a key and a look can take long
       const pressed = Date.now();
       this.#stopped.set(pane, [...earlier, begun, pressed]);
