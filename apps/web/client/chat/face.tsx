@@ -198,7 +198,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer, 
       {question && <Card key={question.id} address={address} question={question} behind={behind} sent={answered} drafts={drafts} answer={answer} watch={pc.watch} terminal={terminal} />}
       {hands && pane.hands && pane.hands.length > 0 && <hands.Hands pc={pc} hands={pane.hands} asks={question !== undefined} behind={behind} outbox={outbox} drafts={drafts} />}
       {opened && pane.agent && (pane.handed ? <opened.Handed pc={pc} pane={pane} /> : pane.page && <opened.Opened key={pane.page.at} pc={pc} pane={pane.id} page={pane.page} />)}
-      {pc.watch && <footer className="@container mx-auto w-full max-w-[calc(var(--chat-width)+2rem)] flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]"><div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+      {pc.watch && <footer className="@container mx-auto w-full max-w-[calc(var(--chat-width)+2rem)] flex-none px-safe-4 pt-1 pb-4 max-wide:pb-[calc(1rem+env(safe-area-inset-bottom,0px))]"><div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
         {going && pane.agent && <going.Going address={address} pane={now} seen={seen} live={connected} watch />}<p className="text-sm text-dim">{t.onlyWatches}</p>
       </div></footer>}
       {/* a dialog that only the terminal can answer leaves nothing to write */}

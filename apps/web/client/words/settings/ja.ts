@@ -58,7 +58,7 @@ export const words: SettingsWords = {
       waiting: "次の応答待ちのペインを開く", search: "ペインとコマンドを検索", face: "チャット／ターミナルを切り替え", quote: "メッセージに引用", find: "ターミナル内を検索", mine: "自分のメッセージに移動",
       write: "ペインの入力欄にフォーカス", up: "ペインを上にスクロール", down: "ペインを下にスクロール", list: "サイドバーを開閉", begin: "新しいワークスペース", settings: "設定", tabBefore: "前のタブ", tabAfter: "次のタブ",
       paneBefore: "前のペイン", paneAfter: "次のペイン", workspaceBefore: "前のワークスペース", workspaceAfter: "次のワークスペース", agentBefore: "前のエージェント", agentAfter: "次のエージェント",
-      newTab: "新しいタブ", renameTab: "タブの名前を変更", splitRight: "ペインを右に分割", splitDown: "ペインを下に分割", zoom: "ペインを拡大／元に戻す", closePane: "ペインを閉じる", closeTab: "タブを閉じる", reopen: "閉じたペインをもう一度開く",
+      newTab: "新しいタブ", renameTab: "タブの名前を変更", splitRight: "ペインを右に分割", splitDown: "ペインを下に分割", zoom: "ペインを拡大／元に戻す", closePane: "ペインを閉じる", closeTab: "タブを閉じる", reopen: "閉じたペインをもう一度開く", hold: "チャットでメッセージを保留",
     },
   },
   about: {
@@ -161,6 +161,9 @@ export const words: SettingsWords = {
     agentTree: { label: "ワークスペースの下にエージェントを表示",
       help: "このデバイスの PC 一覧で、各ワークスペースの下にそのエージェントを表示します。" },
     hideAgents: { label: "エージェント一覧を隠す" },
+    newTab: { label: "タブの + ボタン",
+      help: "このデバイスで、タブの端にある + を押したときの動作です。「ターミナル」は新しいターミナルを開きます。「エージェントを選ぶ」は新しいタブの画面を開きます。「前回のエージェント」は、このデバイスで最後に開始したエージェントを設定どおりにすぐ開始し、その PC にない場合は新しいタブの画面を開きます。「新しいタブ」のショートカットは常にターミナルを開きます。",
+      options: { terminal: "ターミナル", choose: "エージェントを選ぶ", agent: "前回のエージェント" } },
     agentMoves: { label: "Web ページのエージェント",
       help: "エージェントが Web ページで行う操作を、このデバイスでページの上に示します。「すべて」はポインターが動き、押した場所に印が付きます。「控えめ」はどこで何をしているかだけを示します。「オフ」はページの上に何も描きません。",
       options: { full: "すべて", quiet: "控えめ", off: "オフ" } },

@@ -17,7 +17,7 @@ import { arrive, isHere, tellHere } from "./here.ts";
 import { takeKey } from "./key.ts";
 import { keptUnder, STORE_MS } from "./kept.ts";
 import { keysNow, onKey, useKey } from "./keys.ts";
-import { firstThat, type Later, later } from "./later.ts";
+import { firstThat, type Later, later, partsNeed } from "./later.ts";
 import { letters } from "./letters.ts";
 import { useFollow } from "./follow-focus.ts";
 import { follow } from "./linked.ts";
@@ -27,17 +27,19 @@ import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useMarks, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
 import { PullsHere } from "./pull.tsx";
-import { besideOf, faceOf, hasBegun, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, placeAt, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
+import { besideOf, faceOf, hasBegun, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, placeAt, seenWith, shownOf, titleOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { useArrange } from "./screens/agents.tsx";
 import { nameOf, placed } from "./box/first.ts";
 import { SHOWN, useOpen } from "./box/open.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { fileIn, FileScreen } from "./screens/file.tsx";
-import { List, useListMenu, useNotice, useUsage } from "./screens/list.tsx";
+import { List, useListMenu, useNotice, useTree, useUsage } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useBoxes, useChat, usePaneMenu, useTerminal } from "./screens/pane.tsx";
 import { usePlus, useSpaces } from "./screens/plus.tsx";
+import { useStanding } from "./screens/pauses.ts";
+import { treeNow } from "./screens/tree-now.ts";
 import { SettingsScreen } from "./screens/settings.tsx";
 import { newerPage } from "./page.ts";
 import { taking } from "./taking.ts";
@@ -129,7 +131,7 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
   const pane = shown?.Screen === PaneScreen ? shown.at["pane"]! : undefined, key = pane === undefined ? "" : `${shown!.at["pc"]}|${pane}`, pc = views.find(({ address }) => address === shown?.at["pc"]);
   const missing = pane !== undefined && (!pc || (pc.connection === "live" && !paneOf(pc, pane)));
   const was = stood.current, leads = here && isLeaving() && was?.next !== undefined && was.key === key;
-  const gone = leads || (pc && missing && (was?.key === key || was?.next === key)) ? was : undefined, pcs = gone && here ? gone.views : views;
+  const gone = leads || (pc && missing && (was?.key === key || was?.next === key)) ? was : undefined, pcs = gone && here ? gone.views : views, stand = useStanding(pcs);
   // where nothing stands beside the list of a wide window, what was looked at last does; and what was before that, where its PC now says that it has ended, or does not answer while others do
   const opened = useRef<string>(undefined), came = opened.current === HOME + path;
   // and the app that is opened on a phone begins there too, until somebody touches it: the list they go to later, or load again there, is what they want
@@ -223,8 +225,8 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
   // also as something is shown or taken away, which nobody has to be in for that
   useOpen(SHOWN);
   useEffect(() => { looks = sees; news?.look(sees, looked); });
-  const needs = inNeed(views), title = here && of && (at["path"] !== undefined && at["pane"] === undefined ? nameOf(placed(fileIn(path.slice(of.address.length + 1))).path) : at["pane"] !== undefined && paneOf(of, at["pane"])?.title);
-  useEffect(() => { document.title = `${needs > 0 ? `(${needs}) ` : ""}${title ? `${title} · ` : ""}Ovis`; }, [needs, title]);
+  const title = titleOf(inNeed(views), !here || !of ? undefined : at["pane"] !== undefined ? paneOf(of, at["pane"]) : at["path"] !== undefined ? { title: nameOf(placed(fileIn(path.slice(of.address.length + 1))).path) } : undefined, of && !isAway(views, of));
+  useEffect(() => { document.title = title; }, [title]);
   useEffect(stands, []);
   useKey("waiting", waiting === undefined ? undefined : () => lead(waiting));
   // another choice of what panes open in puts the one under the settings on it too
@@ -237,13 +239,13 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
   // before the list is drawn, whose link to this pane leads to the face one sees
   if (!turns && of && shown?.Screen === PaneScreen && !(at["face"] !== "terminal" && paneOf(of, at["pane"]!)?.agent === null)) seenWith(address, at["pane"]!, at["face"] ?? "");
   const newSpace = usePlus(pcs, isIn);
-  const list = (hide?: () => void) => <Held as="list"><PullsHere pcs={pcs} drafts={drafts}><List {...given} chosen={isIn} front={chosen} hide={hide} newSpace={newSpace} /></PullsHere></Held>;
+  const list = (hide?: () => void) => <Held as="list"><PullsHere pcs={pcs} drafts={drafts}><List {...given} stand={stand} chosen={isIn} front={chosen} hide={hide} newSpace={newSpace} /></PullsHere></Held>;
   const screen = shown ? <Held of={`${!here} ${shown.path}`} as="screen"><PullsHere pcs={pcs} drafts={drafts}><shown.Screen {...given} /></PullsHere></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim"><Nothing pcs={pcs} /></p></main>;
   // under the open list of a phone it waits: the list itself tells who asks
   const top = useNote(useSyncExternalStore(news?.subscribe ?? never, () => (news?.items().length ?? 0) > 0)), note = news && top && (here || !narrow) && <top.Note pcs={pcs} news={news} outbox={outbox} />;
   const spoken = useSpoken(), links = useLinks(NO_LINK_MENU), tip = useTip(), asks = useAsksCard();
   // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
-  return <>{spoken && <spoken.Spoken />}{links && <links.LinkMenu />}{tip && <tip.LinkTip />}{asks && <asks.AsksCard pcs={views} />}{newSpace.part}<Left all={all} pcs={views} /><Beside {...{ pcs, read, folded, fold, newSpace, list: narrow ? null : list }} chosen={isIn} under={set !== undefined} toList={() => { if (here) go(`${HOME}/`); else if (shown) go(`${HOME}${shown.path}`); }}><div className="relative flex h-full min-w-0 flex-col">
+  return <>{spoken && <spoken.Spoken />}{links && <links.LinkMenu />}{tip && <tip.LinkTip />}{asks && <asks.AsksCard pcs={views} />}{newSpace.part}<Left all={all} pcs={views} /><Beside {...{ pcs, stand, read, folded, fold, newSpace, list: narrow ? null : list }} chosen={isIn} under={set !== undefined} toList={() => { if (here) go(`${HOME}/`); else if (shown) go(`${HOME}${shown.path}`); }}><div className="relative flex h-full min-w-0 flex-col">
     {/* the uppermost of both leaves the room for what lies over the top of the page */ !narrow && shown?.Screen !== PaneScreen && <div className="peer bg-chrome pt-safe empty:hidden"><Restarted pcs={pcs} /></div>}
     {shown || !narrow ? <div className="min-h-0 flex-1 peer-[:not(:empty)]:[--top:0px]">{screen}</div> : <header className="flex h-[calc(3.25rem+var(--top))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
     {narrow && (ready || !here) && <Over open={!here} under={set !== undefined} onClose={shown && (() => go(`${HOME}${shown.path}`))}>{list()}</Over>}{note}
@@ -279,76 +281,6 @@ function Over({ open, under, onClose, children }: { open: boolean; /** The setti
   if (sheet) return <sheet.Side label={t.workspaces} {...{ open, under, width }} onClose={under ? undefined : onClose} onGone={() => setWhole(false)}>{children}</sheet.Side>;
   return open && <div inert={under} role="dialog" aria-modal aria-label={t.workspaces} tabIndex={-1} ref={focus} className={`fixed inset-0 z-30 bg-scrim outline-none ${UNDER}`} onKeyDown={({ key }) => { if (key === "Escape") onClose?.(); }}
     onClick={({ target, currentTarget }) => { if (target === currentTarget) onClose?.(); }}><div className={`h-full ${width}`}>{children}</div></div>;
-}
-
-/** No bar of a browser takes as much as the lowest keyboard. */
-const KEYBOARD_PX = 120;
-/** A line to write in and what stands around it need more: an iPhone that was turned with its keyboard open may tell of less than nothing. */
-const LEAST_PX = 48;
-/** What a phone tells while it is turned is over sooner: iOS 27 passes other heights for up to 0.11 s. */
-const STANDS_MS = 300;
-/** What a keyboard left of the page, by the width of that. Tomorrow it may be another one: each right height that stands takes the place of the one before. */
-const KEYBOARD = "ovis:next-keyboard";
-/** The app was turned: iOS goes on with its wrong heights where the page is loaded anew, until the app is started again. */
-const WAS_TURNED = "ovis:next-turned";
-/** So much of the page the box gets where nobody has written on this iPhone yet, held upright and sideways. Upright less than any keyboard seen has left: a gap over the keys is better than a box behind them. Sideways the line of the PC's load stands lowest, and in less room than this it would lie over the words. */
-const LEFT = { upright: .45, sideways: .27 };
-function keptKeyboards(of: () => string | null): [number, number][] {
-  try {
-    const all = JSON.parse(of() ?? "[]") as [number, number][];
-    return all.filter(([width, height]) => typeof width === "number" && height >= LEAST_PX);
-  } catch { return []; /* what is there is not from here */ }
-}
-function wasTurned(): boolean { try { return sessionStorage.getItem(WAS_TURNED) !== null; } catch { return false; } }
-/** The part of the window a keyboard leaves free, which a phone's browser does not take off the page by itself. */
-function followKeyboard(): void {
-  const view = window.visualViewport;
-  if (!view) return;
-  // an iPad has keys of its own more often, and nobody has seen it tell of a wrong height
-  const inApp = (navigator as { standalone?: boolean }).standalone === true && navigator.userAgent.includes("iPhone");
-  let free = view.height, wide = document.documentElement.clientWidth, turned = inApp && wasTurned(), stands: ReturnType<typeof setTimeout> | undefined;
-  /** How high the page was at the most, by its width, and what a keyboard left of that: since the app was started, and before, when it may have been another one. */
-  const most = new Map<number, number>(), left = new Map(keptKeyboards(() => sessionStorage.getItem(KEYBOARD))), before = new Map(keptKeyboards(() => recall(KEYBOARD)));
-  const fit = (): void => {
-    if (view.scale > 1.01) return;
-    const { style, clientWidth, clientHeight } = document.documentElement, told = view.height, isOne = told >= LEAST_PX, writes = document.activeElement?.matches("input, textarea, [contenteditable]") === true;
-    if (isOne) most.set(clientWidth, Math.max(clientHeight, most.get(clientWidth) ?? 0));
-    // held sideways it may never have been seen without a keyboard, and is as high as the screen is wide
-    const isSideways = inApp && clientWidth === Math.max(screen.width, screen.height), whole = Math.max(most.get(clientWidth) ?? clientHeight, isSideways ? Math.min(screen.width, screen.height) : 0), isOpen = writes && whole - told > KEYBOARD_PX;
-    if (inApp && clientWidth !== wide && !turned) {
-      turned = true;
-      try { sessionStorage.setItem(WAS_TURNED, "1"); } catch { /* until the page is loaded anew */ }
-    }
-    // once an iPhone was turned, the app of its home screen is told a wrong height at each one that opens, until it is started anew: less than nothing, or only the bar over the keys. No other number there says it right
-    const isWrong = !isOne || (turned && writes && !isOpen && told < whole);
-    // of one from before and a guess the lower one: a gap over the keys, and no box behind them
-    const guess = Math.min(before.get(clientWidth) ?? Infinity, turned ? Math.round(whole * (isSideways ? LEFT.sideways : LEFT.upright)) : Infinity);
-    const height = !isWrong ? told : (writes ? left.get(clientWidth) ?? (guess < Infinity ? guess : undefined) : undefined) ?? (isOne ? told : clientWidth === wide ? free : clientHeight);
-    clearTimeout(stands);
-    // at once where it is the first one or lower than that, as somebody may turn it right away. On the way of a turn it tells of higher ones: such a one has to stand first
-    if (isOpen && !isWrong && told !== left.get(clientWidth)) {
-      const known = (): void => {
-        left.set(clientWidth, told);
-        before.set(clientWidth, told);
-        if (!inApp) return;
-        remember(KEYBOARD, JSON.stringify([...before]));
-        try { sessionStorage.setItem(KEYBOARD, JSON.stringify([...left])); } catch { /* until the page is loaded anew */ }
-      };
-      if (told <= (left.get(clientWidth) ?? before.get(clientWidth) ?? Infinity)) known(); else stands = setTimeout(known, STANDS_MS);
-    }
-    style.setProperty("--height", `${height}px`);
-    // an iPhone says that the bar at the lower edge takes its room under the keyboard too. In the app of its home screen the page itself gets lower with what is seen of it, as a window does that somebody makes smaller
-    if (clientHeight - height > KEYBOARD_PX || (writes && whole - height > KEYBOARD_PX)) style.setProperty("--foot", "0px"); else style.removeProperty("--foot");
-    if (view.offsetTop > 0) window.scrollTo(0, 0);
-    // that takes a field far down out of sight again, which the browser had just moved above the keyboard
-    const field = document.activeElement;
-    if (height < free && field?.matches("input, textarea:not(.xterm-helper-textarea)")) field.scrollIntoView({ block: "nearest" });
-    free = height;
-    wide = clientWidth;
-  };
-  view.addEventListener("resize", fit);
-  view.addEventListener("scroll", fit);
-  fit();
 }
 
 const useDoor = later(() => import("./door.tsx"), "first");
@@ -412,8 +344,15 @@ const root = createRoot(document.getElementById("root")!);
 async function start(): Promise<void> {
   document.documentElement.lang = language;
   const key = SERVED ? takeKey() : null;
-  const themed = followTheme();
-  followKeyboard();
+  // rows that are about to stand elsewhere are not drawn first
+  const themed = Promise.all([followTheme(), treeNow() && useTree.get().catch(() => {})]);
+  // a finger calls a keyboard over the page. What makes room for that is here before any part, and so before nearly every field
+  if (matchMedia("(any-pointer: coarse)").matches) {
+    partsNeed(() => import("./page-height.ts").then(({ pageKeyboard }) => pageKeyboard()));
+    // held sideways, an iPad shows less of the app of its home screen than 100dvh
+    const { height = innerHeight } = window.visualViewport ?? {};
+    if (height < innerHeight - 1) document.documentElement.style.setProperty("--height", `${height}px`);
+  }
   // an iPad, which may have an app in a window
   if ("ongesturestart" in window && navigator.maxTouchPoints > 1) import("./window-buttons.ts").catch(() => {});
   /** To the pane that an alert or a link names, which may be another one by now: once the PCs are known. */

@@ -8,7 +8,7 @@ import type { Hub, UsageAccount, UsageReport } from "../../../packages/wire/usag
 import { panesIn } from "../../../packages/wire/shape.ts";
 import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../../../packages/wire/page.ts";
 import { Find, type Found, type Lined, Lines } from "../../../packages/wire/old-lines.ts";
-import { Again, type Agents, type AgentUpdate, type AgentUpdates, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, type Branches, Change, type Cuts, type Changed, type Changes, type Chat, type ChromeBegun, ChromeChange, type ChromeComputers, type ChromeOffer, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, type HeldPages, isSaid, keyOf, Late, LockChange, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Pin, type Piece, PinChange, type Question, type Receipt, RunAgentUpdate, type Runs, type Shape, type Tab, TakeBack, type Task, Told, type Work, type Workspace, type Worktrees, type Writing, type Viewing as OfView } from "../../../packages/wire/v1.ts";
+import { Again, type Agents, type AgentUpdate, type AgentUpdates, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Awake, type Begun, type Branches, Change, type Cuts, type Changed, type Changes, type Chat, type ChromeBegun, ChromeChange, type ChromeComputers, type ChromeOffer, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, type HeldPages, isSaid, keyOf, Late, LockChange, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Pin, type Piece, PinChange, type Question, type Receipt, RunAgentUpdate, type Runs, type Shape, type Tab, TakeBack, type Task, Told, type Work, type Workspace, type Worktrees, type Writing, type Viewing as OfView } from "../../../packages/wire/v1.ts";
 import { type Browsing, ScriptedBrowser } from "./browser.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 import { accessOf, createDevicesState, handleDevicesApi } from "./server-devices.ts";
@@ -224,6 +224,8 @@ export class ScriptedPc {
   readonly dev = createDevicesState();
   readonly dirty = new Set<string>();
   readonly patches = new Map<string, string>();
+  /** null: it knows no way to stay awake. */
+  awake: Awake | null = null;
   load: Load = { cpu: .124, cores: 64, memory: { used: 71 * 1024 ** 3, size: 184 * 1024 ** 3 }, waiting: [3.2, 4, 4.4], since: Date.now() - 5 * 24 * 60 * 60_000, disks: [{ path: "/", used: 1.62 * 1024 ** 4, size: 1.8 * 1024 ** 4 }] };
   /** So many entries a page of a chat has. */
   page = 50;
@@ -481,6 +483,7 @@ export class ScriptedPc {
     }
     if (path === "/v1/limits") { this.onRead(); return new Response(null, { status: 204 }); }
     if (path === "/v1/load") return Response.json(this.load);
+    if (path === "/v1/awake") return this.awake ? Response.json(this.awake) : new Response(null, { status: 404 });
     if (path === "/v1/counts") {
       const told = Told.parse(await request.json());
       this.told.push({ ...told, width: request.headers.get("x-ovis-screen") });
@@ -864,6 +867,8 @@ export class ScriptedPc {
       if (request.method === "GET") return Response.json({ revision: target.preferencesRev, settings: target.preferences });
       if (request.method === "PUT") {
         await target.part(apiPath);
+        // what the browser ended while it was held never came
+        if (request.signal.aborted) return new Response(null, { status: 499 });
         if (target.watch || target.preferences403) return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 });
         if (target.preferencesFail) return Response.json({ error: { code: "preferences_unwritable", message: "save failed" } }, { status: 500 });
         const body = await request.json() as { settings?: Record<string, unknown>; expected_revision?: number };

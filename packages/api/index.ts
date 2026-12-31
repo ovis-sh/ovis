@@ -5,7 +5,7 @@ import { isAbsolute, join } from "node:path";
 import type { Context } from "../wire/context.ts";
 import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../wire/page.ts";
 import { Find, type Found, type Lined, Lines } from "../wire/old-lines.ts";
-import { Again, type Agents, type AgentUpdates, AlertDevice, type AlertKey, AllowsChange, Answer, COLLIE, CollieAbout, ConversationChange, AsideQuestion, type Begun, type Branches, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type Handed, type HeldPages, isCollie, Late, Later as Wish, type Load, LockChange, Look, Message, ModelChange, NewCollie, type Models, MOST_BYTES, Mute, Numbered, type NamedFiles, Now, type OtherPc, OWN_ANSWERS, OWN_CHROME, type Pane, type Pc, type Piece, type Pin, PinChange, type PutAway, type PutAways, type Receipt, RunAgentUpdate, Seen, Stop, type Stopped, TakeBack, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing, type Workspace } from "../wire/v1.ts";
+import { Again, type Agents, type AgentUpdates, AlertDevice, type AlertKey, AllowsChange, Answer, COLLIE, CollieAbout, ConversationChange, AsideQuestion, type Awake, type Begun, type Branches, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type Handed, type HeldPages, isCollie, Late, Later as Wish, type Load, LockChange, Look, Message, ModelChange, NewCollie, type Models, MOST_BYTES, Mute, Numbered, type NamedFiles, Now, type OtherPc, OWN_ANSWERS, OWN_CHROME, type Pane, type Pc, type Piece, type Pin, PinChange, type PutAway, type PutAways, type Receipt, RunAgentUpdate, Seen, Stop, type Stopped, TakeBack, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing, type Workspace } from "../wire/v1.ts";
 import { carried } from "./carried.ts";
 import { branches, changes, patch, type Compared } from "./changes.ts";
 import { cutsOf, mayClose, mayEnd, refusesEnd, UNREAD } from "./closing.ts";
@@ -23,6 +23,7 @@ import { type Begins, BY_CHANGE, type Counts, delivered, isPressed } from "./cou
 import { Far } from "./far.ts";
 import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
 import { FilesThere } from "./files-there.ts";
+import { GoesOn } from "./goes-on.ts";
 import { Later } from "./later.ts";
 import { Limits, type Lists } from "./limits.ts";
 import { List } from "./list.ts";
@@ -59,6 +60,8 @@ export interface Next {
   refusesEnd(look: () => Promise<{ panes: readonly string[]; places: readonly string[] }>): Promise<string | null>;
   /** The devices this one tells of what waits. The host has alerts of its own for the earlier screens (`Host.alerts`), which leave to these what they tell (`Alerts.tells`), and take a device back with `drop`. */
   alerts: { has(endpoint: string): boolean; tells(endpoint: string, pc: string | null, pane: string, asks: boolean): boolean; wish(endpoint: string, wishes: AlertDevice["wishes"]): void; drop(endpoint: string): void };
+  /** Somebody may have changed a setting of this PC, which nobody asks for while no page is open. */
+  chosen(): void;
   /** Ends what it started beside the terminals; over once nothing of it is left. */
   stop(): Promise<void>;
 }
@@ -71,6 +74,10 @@ export interface Host {
   pulls?(): boolean;
   /** Whether a worktree that nobody named is called as the conversation in it; false where somebody turned that off for this PC. */
   callsTrees?(): boolean;
+  /** How it is with keeping this PC awake while an agent works. */
+  awake?: (() => Promise<Awake>) | undefined;
+  /** What an agent is told once the limit that ended its turn is over, where somebody chose that for every one; null where nobody did. */
+  goesOn?(): string | null;
   /** Whether this PC has git, where a file of that name may be none. */
   git?(): boolean;
   /** What somebody chose for all their devices of what the new screens know. */
@@ -214,6 +221,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   if (firstsIn) sweepFirsts(firstsIn);
   const receipts = new Receipts(folder && join(folder, "next-requests.jsonl")), typed = [runtime, questions, chats, receipts, turns, (pane: string) => host?.typed(pane), () => host?.run()] as const, talk = collie ? collie.talk(...typed) : new Talk(...typed);
   const later = new Later(chats, talk, receipts, turns, folder && join(folder, "next-later.json"), (owner) => !host || host.access(owner) === "all", (owner, end) => host?.accessEnds?.(owner, end) ?? (() => {}));
+  const goesOn = new GoesOn(list, later, () => host?.goesOn?.() ?? null);
+  goesOn.follow();
   const agentUpdates = new AgentUpdatesService(host?.installedAgents ? { detect: host.installedAgents } : {});
   /** What types: each checks its body, and answers with a receipt. */
   const acts: Record<string, (pane: string, body: unknown, access: AbortSignal, request: Request, owner: string | null, person: boolean) => Promise<Receipt> | null> = {
@@ -272,7 +281,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         const read = (path: string): Promise<Response> => there ? there.read(asked, folder, { range, known, until }) : asked.has("page") ? files.page(path, folder, known) : files.read(path, folder, { range, known, download: asked.has("download"), anyLetters: asked.has("letters"), until });
         const answer = await read(path).catch(async (error: unknown) => {
           if (folder === null || !isMissing(error)) throw error;
-          const meant = await files.meant(path, folder, asked.get("named"), (below, end) => named.ending(below, end)), [one] = meant.files;
+          const written = asked.get("named"), ending = (below: string, end: string): Promise<string[]> => named.ending(below, end);
+          let meant = await files.meant(path, folder, written, ending);
+          // an agent names what it keeps beside the project from there
+          const beside = meant.files.length === 0 && pane !== null && written !== null ? await chats.scratch(pane).catch(() => null) : null;
+          if (beside !== null) meant = await files.meant(written!, beside, written, ending);
+          const [one] = meant.files;
           // it may have been written while the others were looked for
           return await read(one !== undefined && meant.files.length === 1 && asked.has("meant") ? one : path).catch((error: unknown) => {
             if (!isMissing(error)) throw error;
@@ -654,7 +668,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
 
   return {
     alerts: { has: (endpoint) => push?.has(endpoint) ?? false, tells: (...asked) => alerts?.tells(...asked) ?? false, wish(endpoint, wishes) { push?.wish(endpoint, wishes); }, drop(endpoint) { push?.drop(endpoint); alerts?.follow(); } },
-    async stop() { isOver = true; talk.end(); const left = collie?.stop(); alerts?.end(); terminals.stop(); later.stop(); agentUpdates.stop(); await Promise.all([left, asides.stop()]); },
+    chosen: () => goesOn.follow(),
+    async stop() { isOver = true; goesOn.stop(); talk.end(); const left = collie?.stop(); alerts?.end(); terminals.stop(); later.stop(); agentUpdates.stop(); await Promise.all([left, asides.stop()]); },
     giveWay: (own) => terminals.giveWay(own),
     refusesEnd: (look) => refusesEnd(look, list),
     socket({ pathname, searchParams }, types, until, owner = null) {
@@ -687,6 +702,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/layout") return use("POST") ?? whileMay(until, (access) => change(request, access, until));
       if (pathname === "/v1/stopped") return use("POST") ?? whileMay(until, (access) => again(request, access));
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
+      if (pathname === "/v1/awake") return use("GET") ?? (host?.awake ? Response.json(await host.awake() satisfies Awake, { headers: { "cache-control": "no-store" } }) : failure(404, "not_found", "Nothing keeps this PC awake"));
       if (pathname === "/v1/load") return use("GET") ?? Response.json(await load() satisfies Load, { headers: { "cache-control": "no-store" } });
       if (pathname === "/v1/updates") {
         if (!types) return failure(403, "read_only", "This device can only watch");
