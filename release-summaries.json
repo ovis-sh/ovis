@@ -2,31 +2,31 @@
   "0.6.0": {
     "en": {
       "new": [
-        "New screens on your computer and phone, at the same address. Drafts, settings and alerts come along.",
-        "Agents use web pages beside the chat, also in your own Chrome, and hand them to you for a sign-in.",
-        "A desktop app for Mac, Windows and Linux sets up Ovis without a terminal. Its tray shows who waits for you.",
+        "New screens on computer and phone, at the same address. Drafts and settings come along.",
+        "Agents use web pages beside the chat, also in your own Chrome, and hand you the sign-in.",
+        "A desktop app for Mac, Windows and Linux sets up Ovis. Its tray shows who waits for you.",
         "Open agents of other workspaces and PCs side by side, and move a pane by dragging it.",
         "An agent can go on by itself once a usage limit resets. Turn it on in Settings > Usage.",
-        "Pull requests open in Ovis, with checks, reviews and merge. New work can begin at a repository's address.",
-        "Add a PC over SSH, with no code and no open port. PCs with an older Ovis update when you open the list.",
+        "Pull requests open in Ovis with checks, reviews and merge. Start work at a Git address.",
+        "Add a PC over SSH, with no code. PCs with an older Ovis update when you open the list.",
         "Every file opens as a tab beside its pane: pictures, PDFs, videos and web pages too."
       ],
       "improved": [
         "Your PC stays awake while an agent works, and may sleep again after.",
         "Settings are easier to read: one control in a row, and what it is for is told at its name.",
-        "Alerts you answered or read go away on every device, and none shows a secret on a locked phone.",
+        "Alerts you answered or read go away on every device, and show no secret on a locked phone.",
         "One Connect button adds a device, with a QR code or six digits.",
         "Chat folds finished work into one line at once, and stays where you were reading.",
         "A new worktree is named after its first message.",
-        "Voice input, the Portal, alerts to services such as Slack or Telegram, and ovis tui are gone.",
-        "Anonymous usage counts cover nearly every button and setting. See or stop them in Settings > About."
+        "Voice input, the Portal, alerts to services such as Slack, and ovis tui are gone.",
+        "Anonymous counts cover nearly every button and setting. Stop them in Settings > About."
       ],
       "fixed": [
         "A message from Chat no longer runs in the shell when its agent has just ended.",
-        "Long messages, and ones with unusual characters, no longer stay unsent in the agent's input box.",
+        "Long messages and unusual characters no longer stay unsent in the agent's input box.",
         "Approval cards show the whole command, and an answer reaches only the card you answered.",
         "Alerts are no longer lost when Ovis restarts or the network drops.",
-        "On Windows, Chat finds Codex and Claude Code conversations again, and messages no longer stay unsent.",
+        "On Windows, Chat finds Codex and Claude Code chats again, and messages get sent.",
         "Very long conversations open in Chat, and no longer hold up the other terminals.",
         "On Android, the terminal no longer loses letters as you type.",
         "A phone connects again about 2 seconds after its screen comes back on."
