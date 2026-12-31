@@ -20,11 +20,11 @@ const PLAIN = /\.(?:png|jpe?g|jfif|gif|webp)$/i;
 /** So much of a file tells what it is. */
 const START = 4_096;
 
-/** What a file is called that says to be a picture and begins so. */
-function named(name: string, start: Buffer): string {
+/** What a file is called that says to be a picture and begins so. `isAll`: that is all of it. */
+function named(name: string, start: Buffer, isAll: boolean): string {
   const begins = start.toString("latin1"), is = PICTURES.find(([sign]) => sign.test(begins));
   if (is ? is[2].test(name) : !PLAIN.test(name)) return name;
-  return is ? name.replace(/\.[^.]*$/, is[1]) : `${name}${isText(start, true) ? ".txt" : ".bin"}`;
+  return is ? name.replace(/\.[^.]*$/, is[1]) : `${name}${isText(start, !isAll) ? ".txt" : ".bin"}`;
 }
 
 /**
@@ -38,7 +38,8 @@ export async function truly(name: string, body: ReadableStream<Uint8Array> | nul
   let size = 0;
   access?.addEventListener("abort", stop, { once: true });
   try {
-    while (size < START) {
+    // one part more than that says whether it goes on
+    while (size <= START) {
       const part = (await parts?.read())?.value;
       if (!part) break;
       read.push(part);
@@ -53,7 +54,7 @@ export async function truly(name: string, body: ReadableStream<Uint8Array> | nul
     },
     cancel: (why) => parts.cancel(why),
   });
-  return [named(name, Buffer.concat(read, Math.min(size, START))), whole ?? null];
+  return [named(name, Buffer.concat(read, Math.min(size, START)), size <= START), whole ?? null];
 }
 
 /** Writes a new file, and says whether it could be kept: of one that is too large nothing stays, nor of one whose sender's `access` ends before it is whole. */

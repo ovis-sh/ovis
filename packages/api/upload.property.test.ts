@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "bun:test";
+import { isUtf8 } from "node:buffer";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -29,12 +30,16 @@ const says = (ending: string, kinds: readonly string[] = Object.keys(KINDS)): bo
 /** A name, and what stands behind its last dot. */
 const split = (name: string): [stem: string, ending: string] => { const [, stem = name, ending = ""] = /^(.*)\.([^.]*)$/.exec(name) ?? []; return [stem, ending]; };
 
-/** A file as its sender has it: one of KINDS, a text, or anything else. */
+/** So much of a file says what it is. */
+const START = 4_096;
+/** A file as its sender has it: one of KINDS, a text, one that is cut, or anything else. */
 interface Sent { kind: string; bytes: Buffer<ArrayBuffer> }
 const long = fc.oneof(fc.nat(40), fc.nat(20_000)), latin = (text: string): Buffer<ArrayBuffer> => Buffer.from(text, "latin1");
 const file: fc.Arbitrary<Sent> = fc.oneof(
   { weight: 3, arbitrary: fc.tuple(fc.constantFrom(...Object.entries(KINDS).flatMap(([kind, { begins }]) => begins.map((begin) => [kind, begin] as const))), long).map(([[kind, begin], more]) => ({ kind, bytes: Buffer.concat([latin(begin), Buffer.alloc(more, 7)]) })) },
   fc.tuple(fc.constantFrom("plain text", "BMW and more", "RIFF", "GIFT", '<svg xmlns="http://www.w3.org/2000/svg"/>', "그림이 아닌 글"), long).map(([text, more]) => ({ kind: "text", bytes: Buffer.from(text.repeat(more / text.length)) })),
+  // the last letter is cut in the middle: a text only as far as somebody looks who does not come to its end
+  fc.tuple(fc.nat(2), fc.oneof(fc.nat(12), fc.integer({ min: 4_088, max: 4_104 }), fc.nat(20_000))).map(([before, size]) => ({ kind: "cut", bytes: Buffer.concat([Buffer.alloc(before, 97), Buffer.from("그".repeat(size))]).subarray(0, size) })).filter(({ bytes }) => !isUtf8(bytes)),
   fc.tuple(fc.constantFrom("%PDF-1.7\n\0", "\0\x01\x02\xff"), long).map(([begin, more]) => ({ kind: "other", bytes: Buffer.concat([latin(begin), Buffer.alloc(more, 7)]) })),
 );
 const ending = fc.constantFrom(...Object.values(KINDS).flatMap(({ endings }) => endings.flatMap((one) => [one, one.toUpperCase()])), "", "svg", "ico", "txt", "pdf", "psd", "gz");
@@ -58,12 +63,14 @@ it("calls a picture what its bytes are, whatever its name said, and everything e
     const called = basename(path).replace(/^[\da-f]{8}-/, ""), [stem, said] = split(name), [, now] = split(called), isPicture = file.kind in KINDS;
     if (!says(said) || (isPicture ? says(said, [file.kind]) : !says(said, PLAIN))) expect(called).toBe(name);
     else if (isPicture) expect([called.startsWith(`${stem}.`), now, says(now, [file.kind])]).toEqual([true, now, true]);
-    else expect(called).toBe(`${name}.${file.kind === "text" ? "txt" : "bin"}`);
+    else expect(called).toBe(`${name}.${file.kind === "text" || (file.kind === "cut" && file.bytes.length > START) ? "txt" : "bin"}`);
   }), {
     examples: [
       [{ kind: "jpeg", bytes: latin("\xff\xd8\xff\xe0\0\x10JFIF\0") }, "shot", "png", []],
       [{ kind: "text", bytes: Buffer.from("plain text") }, "notes", "png", []],
       [{ kind: "text", bytes: Buffer.alloc(0) }, "notes", "png", []],
+      [{ kind: "cut", bytes: Buffer.from([0xc3]) }, "notes", "png", []],
+      [{ kind: "cut", bytes: Buffer.from("그".repeat(1_366)).subarray(0, START) }, "notes", "png", [START]],
       // the last letter of what is looked at is cut
       [{ kind: "text", bytes: Buffer.from("그".repeat(2_000)) }, "notes", "png", [5_000]],
       [{ kind: "png", bytes: Buffer.concat([latin(KINDS["png"]!.begins[0]!), Buffer.alloc(9_000, 7)]) }, "shot", "jpg", "in pieces"],
