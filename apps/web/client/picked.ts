@@ -30,7 +30,8 @@ function called(options: readonly Option[], words: string): string | null {
   // numbers name nothing that only looks like them: they are places. Of "(Recommended)" one may be shown with it and another typed
   if (!/^[\d\s,]+$/.test(words.normalize("NFKC"))) ways.push((name) => looksLike(name, words), (name) => looksLike(nameOf(name).name, nameOf(words).name));
   const found = ways.map((is) => options.filter(({ name }) => is(name))).find(({ length }) => length > 0) ?? [], [one] = found;
-  return !one ? null : found.length > 1 || options.some((other) => other !== one && looksLike(other.name, one.name)) ? "unclear" : one.id;
+  // a capital may be drawn like the letter of another script though its small one is not: "Н" names an answer "н", and is drawn as "H"
+  return !one ? null : found.length > 1 || options.some((other) => other !== one && [one.name, words].some((name) => looksLike(other.name, name))) ? "unclear" : one.id;
 }
 
 /** The answers whose names these words are, one behind the other: "unclear" where they can be read so in two ways, as `iOS Safari` where that is one and each of its words is too. */

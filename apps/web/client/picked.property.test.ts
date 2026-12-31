@@ -59,6 +59,16 @@ test("of several answers somebody may type some by their names, with commas or b
   }), { examples: [[[plain("Use local socket", "Phone", "main"), { root: "Phone", name: "Phone" }], [0, 2, 0], ", "], [[plain("iOS", "Safari", "iOS Safari", "Phone"), { root: "iOS", name: "iOS" }], [2, 3], " "], [[plain("Use local socket", "Phone"), { root: "Phone", name: "Phone" }], [0, 1], " "]] });
 });
 
+test("a capital that is drawn like one answer's name, and is the small letter that another one is called by, names neither, and each letter by itself its own (#2320, #8957)", () => {
+  // Cyrillic and Greek ones whose small letter is drawn otherwise
+  const pair = fc.constantFrom(...(["BВ", "HН", "KК", "MМ", "TТ", "HΗ", "KΚ", "MΜ", "NΝ", "TΤ"] as const)).map(([latin, other]) => [latin!, other!] as const);
+  fc.assert(fc.property(pair, fc.boolean(), fc.boolean(), fc.constantFrom("", " Phone", ", Phone"), ([latin, other], many, isTurned, more) => {
+    const names = [latin, other.toLowerCase(), "Phone"], all = given(plain(...isTurned ? names.toReversed() : names)), ids = (...called: string[]): string[] => called.map((name) => all.find((one) => one.name === name)!.id), behind = many && more ? ["Phone"] : [];
+    const said = [other, latin, other.toLowerCase()].map((word) => pickedIn(all, many, word + (many ? more : "")));
+    expect(said).toEqual(["unclear", ids(latin, ...behind), ids(other.toLowerCase(), ...behind)]);
+  }), { examples: [[["H", "Н"], true, false, " Phone"]] });
+});
+
 test("a number that no answer is called is its place on the card, several name several answers, and what may be a name or a place is neither (#2220)", () => {
   const number = fc.integer({ min: 1, max: 9 }).map(String), names = fc.array(fc.oneof(number, fc.constantFrom("Phone", "main", "28", "l")), { minLength: 1, maxLength: 7 });
   fc.assert(fc.property(names, fc.array(number, { minLength: 1, maxLength: 3 }), fc.boolean(), fc.constantFrom(" ", ",", ", ", "\n"), fc.boolean(), (names, typed, many, between, isWide) => {
