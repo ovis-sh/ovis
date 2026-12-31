@@ -151,8 +151,8 @@ export class Hands {
         if (bare > 0) {
           if (bare >= BARE && (one.ran || !one.works || Date.now() - one.at > COMES_MS)) ends(`is not at work: its agent ended, or never began, without saying that it was done. Its terminal is still open in Work, in ${one.folder}.`);
         } else if (pane.status === "working" || pane.status === "blocked") { if (!one.works || !one.ran) changed.set(one, { ...one, works: true, ran: true }); }
-        // one that has only just begun is idle too, and may be done between two looks; one that somebody watched to its end is never "done"
-        else if (one.works && (pane.status === "done" || (pane.status === "idle" && (one.ran || Date.now() - one.at > COMES_MS)))) {
+        // one that has only just begun is idle too, and may be done between two looks; one that somebody watched to its end is never "done". Of a Codex at rest herdr 0.9.3 may know nothing: its record does
+        else if (one.works && (pane.status === "done" || (pane.status === "idle" && (one.ran || Date.now() - one.at > COMES_MS)) || (pane.status === "unknown" && (await this.chats.last(pane.id, true)).over))) {
           const text = await this.#done(one, pane.id);
           // these may be the words of whoever has its pane by now: the next look tells
           if (one.run === this.run()) changed.set(one, { ...one, works: false, ran: false, news: this.#news(text) });
