@@ -30,13 +30,15 @@ function inner(address: string): string | null {
 export function isOutside(address: string, interfaces: typeof networkInterfaces = networkInterfaces): boolean {
   const plain = address.replace(/%.*$/, ""), carried = inner(plain);
   if (isIP(plain) === 0 || within(NEAR, plain) || carried !== null && within(NEAR, carried)) return false;
-  const mine = Object.values(interfaces()).flatMap((all) => all ?? []), own = new BlockList();
-  if (within(STAND_IN, plain)) return mine.every(({ address: at }) => at !== plain);
-  for (const { address: at, cidr, family } of mine) {
-    const bits = Number(cidr?.split("/")[1]);
+  const own = new BlockList(), itself = new BlockList();
+  for (const { address, cidr, family } of Object.values(interfaces()).flatMap((all) => all ?? [])) {
+    const at = address.replace(/%.*$/, ""), kind = family === "IPv6" ? "ipv6" : "ipv4", bits = Number(cidr?.split("/")[1]);
+    itself.addAddress(at, kind);
     // a tunnel for everything has all addresses for its own
-    if (bits > 0) own.addSubnet(at.replace(/%.*$/, ""), bits, family === "IPv6" ? "ipv6" : "ipv4");
+    if (bits > 0) own.addSubnet(at, bits, kind);
   }
+  // a list knows an address however it is written, also an IPv4 one inside an IPv6 one
+  if (within(STAND_IN, plain)) return !within(itself, plain);
   return !within(own, plain) && (carried === null || !within(own, carried));
 }
 
@@ -59,7 +61,7 @@ const NOT_THERE = new Set(["ECONNREFUSED", "ConnectionRefused", "ENETUNREACH", "
 /** So long an address may be silent while there is another one. */
 const NEXT_MS = 4_000;
 
-/** Whether the person's proxy is not for this name. The program that asks sees the address alone, so it is read here. Bun before 1.5 takes no such word, and asks the proxy. */
+/** Whether the person's proxy is not for this name. The program that asks sees the address alone, so it is read here. An older Bun takes no such word, and asks the proxy. */
 export function pastProxy(name: string, port: string, list = process.env["no_proxy"] ?? process.env["NO_PROXY"] ?? ""): boolean {
   return list.toLowerCase().split(/[\s,]+/).filter(Boolean).some((one) => {
     const [, host = "", only] = /^(?:\*(?=\.))?\.?([^:]*)(?::(\d+))?$/.exec(one) ?? [];
