@@ -479,10 +479,10 @@ export class Talk {
         if (mayRun(agent, text)) return "command";
         const told = said(asWords(agent, text.trimEnd())), [, alone] = /^\/(\S+)$/.exec(told) ?? [];
         // "@src/a" last leaves the agent's list of files open, "$review" that of its skills, and Enter would take one of those; behind "\" it is a new line
-        const isOpen = /(?:^|\s)(?:[@$]\S*|@"[^"\n]*")$|\\$/.test(told) || (alone !== undefined && await look.agent?.completes?.(alone, await this.runtime.running(pane), this.runtime.elsewhere !== undefined));
+        const isOpen = /(?:^|\s)(?:[@$]\S*|@"[^"\n]*")$|\\$/.test(told), hasRow = alone === undefined ? null : await look.agent?.hasRow?.(alone, await this.runtime.running(pane), this.runtime.elsewhere !== undefined) ?? null;
         // where nothing that can be pressed keeps it for later, Enter would have it read at once
-        const words = isOpen ? `${told} ` : told, command = words.startsWith("/"), key = await this.#sendsBy(pane, look, command);
-        return key ? { told, words, command, key } : "working";
+        const words = isOpen || hasRow === false ? `${told} ` : told, command = words.startsWith("/"), key = await this.#sendsBy(pane, look, command);
+        return key ? { told, words, command, key, hasRow } : "working";
       };
       // what is there gives way only to what can go
       if (before && said() && this.#givesWay(pane, before, given)) {
@@ -508,7 +508,7 @@ export class Talk {
       if (held === null || !written) return { result: "refused", why: held === null ? "no_input" : "failed" };
       const how = await goes(before);
       if (typeof how === "string") return { result: "refused", why: how };
-      const { told, words, command, key } = how;
+      const { told, words, command, key, hasRow } = how;
       if (await hasLeft() || this.#isAnother(given.run)) return { result: "refused", why: "conversation" };
       access?.throwIfAborted();
       typed = true;
@@ -559,14 +559,31 @@ export class Talk {
       const confirm = into && !command && old.some((count) => count > 1)
         ? await this.chats.confirmation(pane, into, written, prior.map(({ text, written = text }) => written.trim())).catch(() => undefined) : undefined;
       // A conversation can change while the screen is read, or a dialog can appear during the lookup. Check both twice, the screen last.
-      for (let at = 0; at < 2; at++) {
-        if (await hasLeft(words)) return { result: "unclear", place };
-        if (conversation === undefined) break;
-        const now = await this.questions.look(pane);
-        if (!ready(now)) return await stopped(now);
-      }
+      const mayNot = async (isIt: (now: Look | null) => boolean): Promise<Result | null> => {
+        for (let at = 0; at < 2; at++) {
+          if (await hasLeft(words)) return { result: "unclear", place };
+          if (conversation === undefined) break;
+          const now = await this.questions.look(pane);
+          if (!isIt(now)) return await stopped(now);
+        }
+        return null;
+      };
+      // Enter takes the chosen row of an open list, which is another command where it has none of this name. Where none was ever open for it, nobody can tell
+      const [, name = ""] = /^\/(\S+)$/.exec(words) ?? [], own = (now: Look | null): boolean | null => now && name ? agent?.takes?.(now.screen, name, hasRow === true) ?? null : null;
+      let wasOpen = own(pasted.look) !== null;
+      const list = name && agent?.takes ? await this.#see(pane, (now) => { const is = own(now); wasOpen ||= is !== null; return ready(now) && is === true; }, 1, DRAWN_MS) : undefined;
+      if (list && !list.seen && wasOpen) return await stopped(list.look);
+      const not = await mayNot((now) => ready(now) && (list?.seen ? own(now) === true : own(now) !== false));
+      if (not) return not;
       if (agent?.clears?.(words)) this.#clears.set(pane, { from: into, at: Date.now(), run: this.run() });
       await this.#press(pane, key, access, given.run);
+      // a list that has let go of the command and left it in the line has only written it down. The key that keeps one for later does both at once, or nothing
+      const isWritten = (now: Look | null): boolean => ready(now) && own(now) === null;
+      if (list?.seen && key === "enter" && isWritten((await this.#see(pane, (now) => !now || line(now) !== "draft" || isWritten(now), 2, DRAWN_MS)).look)) {
+        const not = await mayNot(isWritten);
+        if (not) return not;
+        await this.#press(pane, key, access, given.run);
+      }
 
       let empty = 0;
       const { seen, look: after } = await this.#see(pane, (now) => {

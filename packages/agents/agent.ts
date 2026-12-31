@@ -201,11 +201,16 @@ interface Known {
   /** What it does for a message that starts with `/` and one of these names, in `folder`. The pane's `processes`, and its conversation where that is known, tell which of a person's settings they have. */
   commands?(folder: string, processes: Running["processes"], record?: string): Promise<Command[]>;
   /**
-   * Whether its list only writes down the command of this name, for what is to follow: a blank behind it closes that list, and
-   * Enter has it carried out then. Behind one that the list does at once, or that nobody here knows, a blank may make words to
-   * the model of it. `isElsewhere` as for `queueKey`.
+   * For one whose list of commands is open while one stands in its line, and whose Enter takes the chosen row then: whether that is
+   * `name`, or begins so where it is not `isWhole`, and null where no such list is. Where it has no command of that name the list may
+   * have any other one first. What is to have words behind it the list only writes down, and closes: one more Enter carries it out.
    */
-  completes?(name: string, running: Running, isElsewhere: boolean): Promise<boolean>;
+  takes?(screen: Screen, name: string, isWhole?: boolean): boolean | null;
+  /**
+   * Whether that list has a row for the command of this name. False for one that is there all the same: a blank behind it closes the
+   * list, and Enter carries it out then. null where nobody here knows of one: a blank may make words to the model of it. `isElsewhere` as for `queueKey`.
+   */
+  hasRow?(name: string, running: Running, isElsewhere: boolean): Promise<boolean | null>;
 
   /** Its own record of what was said. */
   records?: Records;
