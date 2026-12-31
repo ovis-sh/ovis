@@ -844,7 +844,7 @@ export const FILE_WAYS: Ways = {
     await page.mouse.move(200, 400);
     await until(async () => await keeps() !== "none");
   } },
-  "a swipe leads on by how far the fingers went, also where a busy page draws nothing of it until they have left (#NEW)": { size: { width: 1700, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk(given) {
+  "a swipe leads on by how far the fingers went, also where a busy page draws nothing of it until they have left (#8965)": { size: { width: 1700, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk(given) {
     const { page } = given, { box, goes } = await pictures(given);
     await goes("b.svg");
     await see(box.getByRole("img", { name: "b.svg" }));
