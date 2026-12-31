@@ -141,6 +141,8 @@ test("no key for a question goes to a shell or to what somebody runs there, and 
       ["claude: 2.1.356-approve-bash.txt", { argv: ["-bash"], left: LEFT[0]!, other: OTHERS[0]! }, { status: "idle", counts: false, runs: "itself" }, ["stop", "waits", "back"]],
       ["claude: 2.1.356-approve-bash.txt", { argv: ["-bash"], left: LEFT[0]!, other: OTHERS[0]! }, { status: "done", counts: false, runs: "itself" }, ["stop"]],
       ["claude: 2.1.356-approve-bash.txt", { argv: ["-bash"], left: LEFT[0]!, other: OTHERS[0]! }, { status: "blocked", counts: false, runs: "set" }, ["waits"]],
+      // what stands there of Codex reads like its line for messages, and an Ovis that has just begun knows nothing else of it
+      ["codex: 0.179.0-update-46-2.ansi", { argv: ["-bash"], left: LEFT[0]!, other: 0 }, { status: "blocked", counts: false, runs: "set" }, ["stop", "ovis anew"]],
       // the shell's own lines hide what it asked
       ["claude: 2.1.319-diff-panel-borderless-bash-196.txt", { argv: ["-bash"], left: LEFT[0]!, other: OTHERS[0]! }, { status: "done", counts: false, runs: "itself" }, ["stops silently"]],
     ] });
