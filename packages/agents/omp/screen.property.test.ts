@@ -46,6 +46,9 @@ test("omp's approval card has each line of what it is to do, or says that omp le
     const { screen, isWhole } = drawn(now), asked = omp.question!(screen) || null, { call, expanded } = now;
     // what it shows of a call may be less than that is, also where nothing says so
     expect([asked?.options.at(-1)?.label, asked?.called?.tool]).toEqual(["Deny", call.tool]);
+    // what is looked up in the record is of the call. Only 18.10 counts lines in their place, whose dialog had no answers yet
+    const letters = (text: string): string => text.replace(/[^\p{L}\p{N}]+/gu, "");
+    if (!call.rows.some((row) => / in the tool call$/.test(row))) expect(asked!.called!.part.split("\n").filter((row) => !letters(call.full).includes(letters(row)))).toEqual([]);
     if (!isWhole) expect(asked!.cut).toBe(true);
     // a command may have dots of its own, which nobody can tell from those
     else if (!call.full.includes("…")) {

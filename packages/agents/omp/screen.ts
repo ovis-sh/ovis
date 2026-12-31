@@ -50,7 +50,7 @@ const OMITS = /…|(?:^|· )\+\d+ more (?:op|task)s?(?: ·|$)|\b\d+ lines? in th
 const JOINS = /(?:^|· )(?:Command|Code): (?:.*[\s;&|(])?(?:(?:#|\/\/).*)?: \S/;
 
 /** What omp says itself beside what the calls of a tool were given: how many more parts of a command there are, a language by its other name, which helpers there are, and how many more changes or helpers. Of any other tool such a row is of the call. */
-const SAYS = new Map([["bash", /^ *… \(\d+ \w+ segments?\)$/], ["eval", /^Language: /], ["ast_edit", /^\+\d+ ?(?:m[\w ]*)?…?$/], ["task", /^(?:Batch agents: .*|\+\d+ ?(?:m[\w ]*)?…?)$/]]);
+const SAYS = new Map([["bash", /^ *… \(\d+ \w+ segments?\)$/], ["eval", /^Language: /], ["ast_edit", /^\+\d+ ?(?:m[\w ·]*)?…?$/], ["task", /^(?:Batch agents: .*|\+\d+ ?(?:m[\w ·]*)?…?)$/]]);
 /**
  * What of its rows is of the call itself: another one may be alike in all that is left out here. omp names each detail, puts them behind each other, where the pane may cut the last
  * name, says of each part of a command whether it may run, and has dots for what it leaves out.
