@@ -6,7 +6,7 @@ import { stateOf } from "./core.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
 import type { Input, Runtime } from "./runtime.ts";
-import { inNoTime } from "./talk.fixture.ts";
+import { inNoTime, pane } from "./talk.fixture.ts";
 import { Talk } from "./talk.ts";
 import { Turns } from "./turns.ts";
 
@@ -59,5 +59,22 @@ it("leaves an existing answer alone and keeps an unrecognized blocked dialog clo
       expect((await send("By sea")).result).toBe("refused");
       expect(typed).toEqual([]);
     });
+  }
+});
+
+it("leaves a reply untyped where the shell has taken the terminal from OmO (#8888)", async () => {
+  const stale = `${recorded[0]!}\n$ `;
+  const { message, typed } = pane("omo", () => stale, () => ({ status: "blocked" }), () => stale, { key: 0, look: 0, runs: "/bin/bash" });
+  expect(await inNoTime(() => message("By sea"))).toBe("refused");
+  expect(typed).toEqual([]);
+});
+
+it("never reuses the queue key from a different reply target during a redraw (#8888)", async () => {
+  for (const [first, other] of [[recorded[0]!, works], [works, recorded[0]!]] as const) {
+    let looks = 0;
+    const { message, typed } = pane("omo", (n) => n === 0 ? ++looks === 2 ? other : first : n === 1 ? draft(first, "By sea") : works,
+      (n) => ({ status: "working", mark: n > 1 ? "2" : "1" }), () => first);
+    expect(await inNoTime(() => message("By sea"))).toBe("refused");
+    expect(typed).toEqual([]);
   }
 });

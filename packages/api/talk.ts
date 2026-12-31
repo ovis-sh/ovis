@@ -462,6 +462,8 @@ export class Talk {
         return key ? { told, words, command, key, hasRow } : "working";
       };
       if (!before) return { result: "refused", why: "no_agent" };
+      // The key chosen here is valid only for the question we saw before looking up the conversation.
+      if (before.replyTo !== replyTo) return { result: "refused", why: "question" };
       // what is there gives way only to what can go
       const was = before, isGiven = Boolean(said()) && this.#givesWay(pane, was, given), found = await goes(was);
       if (isGiven && typeof found === "string") return { result: "refused", why: found };
