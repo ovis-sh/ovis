@@ -7,7 +7,7 @@ import { within } from "./outbox.ts";
 import { TOOL } from "./parts.tsx";
 import { recall, remember } from "./remember.ts";
 import { changed } from "./settings-told.ts";
-import { settingsVersion } from "./settings.ts";
+import { all } from "./settings.ts";
 import { isAwayIn, namesOf, shown, uses } from "./used.ts";
 import { APP, fetch, NARROW, PAGE, width } from "./way.ts";
 import { language } from "./words.ts";
@@ -80,7 +80,7 @@ function settle(): void {
 }
 /** Of which day and counting the PC has which of them. Those that all devices share it reads itself, as it is told: so any that was changed since is a reason to tell. */
 let has = "";
-const wanted = (): string => `${knownNow()} ${since} ${settingsVersion()} ${settled}`;
+const wanted = (): string => `${knownNow()} ${since} ${settled} ${JSON.stringify(all)}`;
 /** Two devices of one PC are told apart by a key that says nothing of them, another one for each PC. It stays here and on the PC, and goes as the counts are turned off. */
 const DEVICE = `ovis:count-device${PAGE === null ? "" : `:${PAGE}`}`;
 function device(): string {

@@ -190,9 +190,14 @@ export const SETTINGS_WAYS: Ways = {
     const [{ list, device, changed }] = settingsTold() as [{ list: number; device: string; changed: Record<string, string | null> }];
     deepEqual([list, changed], [1, { chatWidth: "wide", terminalFontFamily: null, wrapCode: null }]);
     match(device, /^[0-9a-f]{32}$/);
-    // once a day, and by the same device after it was loaded again
+    // once a day and not with every word of the PC, unless a setting is another by then, also one that all devices share
+    pc.put({ ...pc.entities.get("pc") as Pc });
     await tells();
     equal(settingsTold().length, 1);
+    pc.put({ ...pc.entities.get("pc") as Pc, settings: { theme: "light" } });
+    await see(page.locator("html[data-theme=light]"));
+    await tells();
+    equal(settingsTold().length, 2);
     // a shortcut, a field however much is written in it, a menu of a row and what is chosen there
     await page.keyboard.press("Control+Shift+K");
     await page.keyboard.type("a secret word");
