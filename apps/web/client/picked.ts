@@ -33,16 +33,31 @@ function called(options: readonly Option[], words: string): string | null {
   return !one ? null : found.length > 1 || options.some((other) => other !== one && looksLike(other.name, one.name)) ? "unclear" : one.id;
 }
 
+/** The answers whose names these words are, one behind the other: "unclear" where they can be read so in two ways, as `iOS Safari` where that is one and each of its words is too. */
+function listed(options: readonly Option[], words: readonly string[]): string[] | "unclear" | null {
+  const most = Math.max(...options.map(({ name }) => name.trim().split(/\s+/).length)), /** What so many of the words are. */ read: (string[] | "unclear" | null)[] = [[]];
+  for (let to = 1; to <= words.length; to++) {
+    const ways = Array.from({ length: Math.min(most, to) }, (_, i) => to - 1 - i).flatMap((from) => {
+      const before = read[from], one = before ? called(options, words.slice(from, to).join(" ")) : null;
+      return !before || one === null ? [] : [before === "unclear" || one === "unclear" ? "unclear" as const : [...before, one]];
+    });
+    read.push(ways.length > 1 ? "unclear" : ways[0] ?? null);
+  }
+  return read.at(-1)!;
+}
+
 /**
  * The answers that `text` names, by their ids; of `many` it may name several. A name goes before a place, as an answer may be called "2".
  * "unclear" where it may be one or another, and null where it is none of them.
  */
 export function pickedIn(options: readonly Option[], many: boolean, text: string): string[] | "unclear" | null {
-  const said = text.trim(), words = many ? said.split(/[\s,]+/).filter(Boolean) : [said];
-  for (const parts of many ? [[said], said.split(/\s*,\s*/), words] : [words]) {
+  const said = text.trim(), wordsIn = (part: string): string[] => part.split(/[\s,]+/).filter(Boolean), words = many ? wordsIn(said) : [said];
+  for (const parts of many ? [[said], said.split(/\s*,\s*/)] : [words]) {
     const names = parts.map((part) => called(options, part));
-    if (names.length > 0 && !names.includes(null)) return names.includes("unclear") ? "unclear" : [...new Set(names as string[])];
+    if (!names.includes(null)) return names.includes("unclear") ? "unclear" : [...new Set(names as string[])];
   }
+  const lists = many && words.length > 0 ? said.split(",").map((part) => listed(options, wordsIn(part))) : [null];
+  if (!lists.includes(null)) return lists.includes("unclear") ? "unclear" : [...new Set((lists as string[][]).flat())];
   const places = words.map((word) => options[(placeIn(word) ?? 0) - 1]?.id);
   if (places.length === 0 || places.includes(undefined)) return null;
   return words.every((word, i) => [null, places[i]].includes(called(options, word))) ? [...new Set(places as string[])] : "unclear";

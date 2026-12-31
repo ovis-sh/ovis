@@ -12,7 +12,7 @@ const LIKE: Record<string, readonly string[]> = {
 /** What a page does not draw, or nobody sees: also between letters, or where a name ends. */
 const UNSEEN = ["\u200b", "\u2060", "\u00ad", "\u034f", "\ufe0f", "\u200d", "\u007f"], ENDS = ["", "", ".", " ", "\u2800", "\u00a0"];
 /** Names of which none looks like another. */
-const NAMES = ["2", "4", "8", "1", "12", "Keep production", "Use local socket", "main", "Index", "Phone", "Don't ask", "opt-in", "C", "C++", "v1.5", "v15", "NEXT", "Straße", "Нет", "프로덕션", "입구 口", "力", "二つ", "3 7", "Lint, Types", "Ask"];
+const NAMES = ["2", "4", "8", "1", "12", "Keep production", "Use local socket", "main", "Index", "Phone", "Don't ask", "opt-in", "C", "C++", "v1.5", "v15", "NEXT", "Straße", "Нет", "프로덕션", "입구 口", "力", "二つ", "3 7", "Lint, Types", "Ask", "iOS", "Safari", "iOS Safari", "local"];
 const isNumber = (name: string): boolean => /^[\d ]+$/.test(name), wide = (digits: string): string => digits.replace(/\d/g, (digit) => String.fromCharCode(digit.charCodeAt(0) + 0xfee0));
 /** Another spelling that reads the same. One that is a number has none but the wide one: what only looks like a number may be a place. */
 const spelled = (name: string): fc.Arbitrary<string> => isNumber(name) ? fc.constantFrom(name, wide(name))
@@ -42,14 +42,21 @@ test("who types the name of an answer, in any spelling that reads the same, mean
   expect(pickedIn(given(plain("SQLite", "Postgres (Recommended)")), false, "postgres")).toEqual(["o2"]);
 });
 
-test("of several answers somebody may type some by their names, and it is none of them where one of these reads as two (#2220, #2320)", () => {
-  fc.assert(fc.property(asked, fc.array(fc.nat(), { minLength: 1, maxLength: 3 }), ([all], which) => {
-    const typed = which.map((at) => all[at % all.length]!);
+/** All the ways to read these words as names, one behind the other. */
+const readings = (all: readonly Named[], words: readonly string[]): string[][] => words.length === 0 ? [[]] : words.flatMap((_, i) => {
+  const root = words.slice(0, i + 1).join(" ");
+  return all.some((one) => one.root === root) ? readings(all, words.slice(i + 1)).map((rest) => [root, ...rest]) : [];
+});
+
+test("of several answers somebody may type some by their names, with commas or blanks between them, and it is none of them where these words read in two ways (#2220, #2320, #NEW)", () => {
+  fc.assert(fc.property(asked, fc.array(fc.nat(), { minLength: 1, maxLength: 3 }), fc.constantFrom(", ", ",", " ", "\n"), ([all], which, between) => {
+    const typed = which.map((at) => all[at % all.length]!), words = typed.flatMap(({ root }) => root.split(" "));
     // one that has a comma is no list
     fc.pre(!typed.some(({ root }) => root.includes(",") || isNumber(root)));
-    const each = typed.map(({ root }) => named(all, root));
-    expect(pickedIn(given(all), true, typed.map(({ name }) => name).join(", "))).toEqual(each.includes("unclear") ? "unclear" : [...new Set(each.flat() as string[])]);
-  }), { examples: [[[plain("Use local socket", "Phone", "main"), { root: "Phone", name: "Phone" }], [0, 2, 0]]] });
+    // all that is typed may be the name of one
+    const ways = between.includes(",") ? [typed.map(({ root }) => root)] : all.some(({ root }) => root === words.join(" ")) ? [[words.join(" ")]] : readings(all, words), each = ways[0]!.map((root) => named(all, root));
+    expect(pickedIn(given(all), true, typed.map(({ name }) => name).join(between))).toEqual(ways.length > 1 || each.includes("unclear") ? "unclear" : [...new Set(each.flat() as string[])]);
+  }), { examples: [[[plain("Use local socket", "Phone", "main"), { root: "Phone", name: "Phone" }], [0, 2, 0], ", "], [[plain("iOS", "Safari", "iOS Safari", "Phone"), { root: "iOS", name: "iOS" }], [2, 3], " "], [[plain("Use local socket", "Phone"), { root: "Phone", name: "Phone" }], [0, 1], " "]] });
 });
 
 test("a number that no answer is called is its place on the card, several name several answers, and what may be a name or a place is neither (#2220)", () => {
