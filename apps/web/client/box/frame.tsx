@@ -56,9 +56,13 @@ export const Rail = ({ before, tabs, tools, after }: Pick<Ends, "before" | "afte
   </div>
 </header>;
 
-/** The button of a head that had the keyboard as that went, by its words, and where its box stood. */
-let left: { place: Element | null; words: string } | null = null;
-const wordsOf = (one: Element): string => one.getAttribute("aria-label") ?? one.textContent;
+/** The button of a head that had the keyboard as that went, and where its box stood. */
+let left: { place: Element | null; button: string } | null = null;
+/** Which button of a head it is: by its tab and its place in that, as two files may have one name, and any other by its words. */
+function buttonOf(one: Element): string {
+  const tab = one.closest<HTMLElement>("[data-file]");
+  return tab ? `${tab.dataset["file"]} ${Array.from(tab.querySelectorAll("button")).indexOf(one as HTMLButtonElement)}` : one.getAttribute("aria-label") ?? one.textContent;
+}
 /**
  * What a box shows is drawn by another part as soon as it is known, with a head of its own: whoever had the keyboard at a button there has it at the same one of the new head.
  * That is as it is drawn: a folder takes the keyboard next, unless somebody has gone elsewhere.
@@ -66,12 +70,12 @@ const wordsOf = (one: Element): string => one.getAttribute("aria-label") ?? one.
 function useSameButton(): RefObject<HTMLElement | null> {
   const box = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    const own = box.current!, place = own.parentElement, had = left?.place === place ? left.words : null;
-    if (had !== null && document.activeElement === document.body) [...own.querySelectorAll<HTMLElement>("header button")].find((one) => wordsOf(one) === had)?.focus({ preventScroll: true });
+    const own = box.current!, place = own.parentElement, had = left?.place === place ? left.button : null;
+    if (had !== null && document.activeElement === document.body) [...own.querySelectorAll<HTMLElement>("header button")].find((one) => buttonOf(one) === had)?.focus({ preventScroll: true });
     return () => {
       const has = document.activeElement;
       if (!has?.closest("header button") || !own.contains(has)) return;
-      left = { place, words: wordsOf(has) };
+      left = { place, button: buttonOf(has) };
       // the new one is drawn in this very moment, or none is
       queueMicrotask(() => { left = null; });
     };
