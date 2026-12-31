@@ -221,8 +221,8 @@ const ESC = "\x1b", BELL = "\x07", KEY = new RegExp(String.raw`${ESC}(?:\[[0-?]*
 function drawnOf(given: Readonly<Record<string, unknown>>): string[][] {
   const lines: string[] = [], flat = JSON.stringify(given, (_, value: unknown) => { if (typeof value !== "string") return value; lines.push(...value.split(/\r?\n/)); return value.replace(/\s+/g, " "); });
   const all = [lines, lines.map((line) => line.replace(KEY, "")), lines.map((line) => Bun.stripANSI(line.slice(line.lastIndexOf("\r") + 1)))];
-  // a line may begin as the program's own name of a detail does, which `part` is without
-  return [...all, ...all.map((lines) => lines.map((line) => line.replace(/^[A-Z][\w -]{0,30}: ?/, ""))), [flat]].map((all) => all.map(bare));
+  // a line may begin as the program's own name of a detail does, which `part` is without, also behind a sign that no terminal draws
+  return [...all, ...all.map((lines) => lines.map((line) => line.replace(/\p{Cc}/gu, "").replace(/^[A-Z][\w -]{0,30}: ?/, ""))), [flat]].map((all) => all.map(bare));
 }
 /**
  * The same of a dialog that names its tool, `calls` being all of that one, and has nothing else in `part`: then the shortest row tells too. One row that is not cut has a whole line, or two where the first

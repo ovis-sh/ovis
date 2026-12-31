@@ -91,7 +91,7 @@ test("the whole command in a card is that of the very call that asks, whatever e
     // a program of Codex's stands under its one command
     if (card.options.length > 0) expect(card.about!.replace(/\nscript:\nconst r = [^]*$/, "")).toBe(`command:\n${asked}`.replaceAll("\x1b", "⟨U+001B⟩"));
     // it is there where nothing else waits, and where enough of it is drawn of which no other one has a row
-    const alone = others.every(({ name, input }) => name === "read" || (name === "bash" && !String(input["command"]).split("\n").some((row) => row.includes("\x1b") || asked.includes(row))));
+    const alone = others.every(({ name, input }) => name === "read" || (name === "bash" && !String(input["command"]).split("\n").some((row) => row.includes("\x1b") || Bun.stripANSI(asked).includes(row))));
     const lines = asked.split("\n"), drawn = (agent === "omp" ? lines.slice(0, 1) : agent === "claude" ? lines.slice(-rows) : lines.slice(0, rows)).filter((row) => row.replace(/\W/g, "").length > 3).length, tells = drawn > (others.length > 0 ? 4 : 0);
     if (alone && tells && typeof who === "string" && !(agent === "codex" && asked.includes("\x1b"))) expect([card.options.length > 0, asked, others]).toEqual([true, asked, others]);
   }), { numRuns: 120, examples: [
@@ -149,11 +149,13 @@ test("an approval has all that runs, as its record has it, whatever omp leaves o
       return;
     }
     const [input, details] = OMP[tool]!(text, more), asks = called(tool, details, version), { screen, isWhole } = drawn({ call: asks, ...how, bound: USUAL, signs: "unicode", at: how.grants ? 3 : 0 });
-    const card = await look("omp", screen, kept("omp", { name: tool, input: { i: "Look at it", ...input } })), hasCard = card.options.length > 0, isJoined = !how.expanded && /(?:#|\/\/|: )[^\n]*:\s*\n/.test(details.join("\n"));
+    const card = await look("omp", screen, kept("omp", { name: tool, input: { i: "Look at it", ...input } })), hasCard = card.options.length > 0;
+    // omp puts a second line right behind a colon, with one blank: a comment, or the command that does nothing, then reads as if what follows did not run. Nobody can tell that from one line that reads so
+    const own = /(?:^|· )(?:Command|Code): (.*)/m.exec(how.expanded ? asks.full : asks.rows.join("\n"))?.[1] ?? "", mayJoin = /(?:^|[\s;&|(])(?:(?:#|\/\/).*)?: \S/.test(own);
     // one that the screen shows whole has its card, whatever else is known. omp names one change of several, and how many more there are
     const isAll = isWhole && !details.some((detail) => /^\+\d+ more op/.test(detail));
-    if (isAll && !isOdd(text) && !isJoined && !details.join("").includes("…")) expect([tool, record, hasCard]).toEqual([tool, record, true]);
-    if (!isAll && !isOdd(text) && record !== "there") expect([tool, record, hasCard]).toEqual([tool, record, false]);
+    if (isAll && !isOdd(text) && !mayJoin && !details.join("").includes("…")) expect([tool, record, hasCard]).toEqual([tool, record, true]);
+    if ((!isAll || mayJoin) && !isOdd(text) && record !== "there") expect([tool, record, hasCard]).toEqual([tool, record, false]);
     // beside a program that runs, nobody knows whose call it is
     if (record !== "there" || (!isOdd(text) && tool !== "eval" && others.some(({ name }) => name === "eval"))) return;
     // a dialog that has no letter of its call proves nothing, nor one in which such a sign has swallowed the name of the next detail
