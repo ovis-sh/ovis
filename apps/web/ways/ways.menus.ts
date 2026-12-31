@@ -2765,7 +2765,7 @@ export const MENU_WAYS: Ways = {
     equal(await marks(), usual);
   } },
 
-  "Escape in the field for a name leaves the old one at once, also while the pointer rests on the pull requests of another row (#NEW)": { ...PC, async walk({ page, open }) {
+  "Escape in the field for a name leaves the old one at once, also while the pointer rests on the pull requests of another row (#8960)": { ...PC, async walk({ page, open }) {
     const written = page.locator(".list").getByRole("textbox", { name: "Workspace name" }), card = page.getByRole("link", { name: /^#471 / });
     await open("/pane/pay/terminal");
     await menuOf(page, row(page, "workspace", "|checkout"));
