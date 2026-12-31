@@ -24,6 +24,7 @@ type Line = { input?: undefined; typed?: undefined; written?: undefined } | {
   /**
    * What stands there row by row, as far as it is in sight, without the list of commands that may be open meanwhile: to know words
    * again that were just typed, and to take none there for the conversation's. A long paste reads `[paste #1 +30 lines]`, whatever its sign.
+   * It is asked of the rows that a terminal has stored too, which have no colours.
    */
   typed(screen: Screen): string | null;
   /**

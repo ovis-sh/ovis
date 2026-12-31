@@ -170,7 +170,8 @@ it("presses no Enter where a dialog came up in place of the line, also one that 
 it("sends a message of so many lines that nothing but them is on the screen, and calls it delivered though its turn is over at once", async () => {
   const idle = await recorded("codex/recordings/0.179.0-input-idle.ansi");
   const lines = Array.from({ length: 60 }, (_, at) => `line ${at + 1} of 60`);
-  const { message, typed } = pane("codex", (after) => after === 1 ? `${lines.slice(-39).join("\n")}\n${"─".repeat(80)}` : idle, (after) => ({ mark: after > 1 ? "3" : "1" }));
+  // and the terminal has no more of them stored
+  const shown = (after: number): string => after === 1 ? `${lines.slice(-39).join("\n")}\n${"─".repeat(80)}` : idle, { message, typed } = pane("codex", shown, (after) => ({ mark: after > 1 ? "3" : "1" }), shown);
   expect(await message(lines.join("\n"))).toBe("delivered");
   expect(typed.at(-1)).toEqual({ key: "enter" });
 }, 60_000);
@@ -615,7 +616,7 @@ it("does not take an AGY footer for a paste when focus moves to the task tray", 
 it("keeps the end-of-screen check when a long AGY paste covers the prompt", async () => {
   const rule = "─".repeat(40), idle = [rule, ">", rule, "? for shortcuts"].join("\n");
   const text = "Long line of words ".repeat(24) + "visible end of the message";
-  const { message, typed } = pane("agy", n => n === 1 ? text.slice(-120) : idle, n => ({ mark: n > 1 ? "2" : "1" }));
+  const shown = (n: number) => n === 1 ? text.slice(-120) : idle, { message, typed } = pane("agy", shown, n => ({ mark: n > 1 ? "2" : "1" }), shown);
   expect(await message(text)).toBe("delivered");
   expect(typed).toEqual([{ text }, { key: "enter" }]);
 });

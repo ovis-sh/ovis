@@ -102,12 +102,16 @@ export function proposes(screen: string, line: string, words: string): boolean {
   return holds(typed.join(""), words);
 }
 
+const rulesIn = (rows: readonly string[]): number[] => rows.flatMap((row, at) => /^─{8,}/.test(Bun.stripANSI(row)) ? [at] : []);
+/** Whether the rule over its line is in sight: then no row of the line has left the terminal. */
+export const isRuled = (screen: string): boolean => rulesIn(screen.split(/\r?\n/)).length > 1;
+
 /**
  * Whether these words fill the terminal, or the part over its lowest rule, and leave nothing by which its line is known. What
  * a program asks or lists there has more than one look, and nobody's words do.
  */
 export function fills(screen: string, words: string): boolean {
-  const rows = screen.split(/\r?\n/), rules = rows.flatMap((row, at) => /^─{8,}/.test(Bun.stripANSI(row)) ? [at] : []), those = rows.slice((rules.at(-2) ?? -1) + 1, rules.at(-1)).filter((row) => Bun.stripANSI(row).trim());
+  const rows = screen.split(/\r?\n/), rules = rulesIn(rows), those = rows.slice((rules.at(-2) ?? -1) + 1, rules.at(-1)).filter((row) => Bun.stripANSI(row).trim());
   const text = Bun.stripANSI(those.join("\n")), of = telling(text), drawn = drawnIn(those, of), here = drawn.map(({ sign }) => sign).join("");
   // its sign stands before the first one where all of them are in sight
   return here !== "" && of(words).endsWith(here) && begins(text.replace(/^\s*(?:[^\s!-~]|>)?\s*/, ""), words) && new Set(drawn.map(({ look }) => look)).size === 1 && (those.length >= ENDS || here.length >= MANY);
