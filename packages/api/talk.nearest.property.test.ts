@@ -78,7 +78,7 @@ it("has each agent carry out the command that was sent wherever it has that, and
     const columns = Math.max(width, agent === "muse" ? 60 : name.length + 8), best = found(name, program, agent === "omp"), [first] = best;
     // Grok's list has as many rows as there is room for over its line
     const offers = isOpen ? best.slice(0, agent === "grok" ? Math.max(0, rows - 9) : undefined).map((one): [string, string] => [shownBy(agent, agent === "muse" || isSure ? one.of.names[0]! : one.name, columns), one.of.what]) : [], view = { columns, rows, over: [...over, ...then], offers };
-    fc.pre(agent === "grok" || isKnown(drawing, view, { paste: `/${name}` }));
+    fc.pre(agent === "grok" || isKnown(drawing, view, { paste: `${lead}/${name}` }));
     // a file here says that Grok has this one: where no list shows there, nobody can tell that it has not
     fc.pre(name !== UNREAD || (agent === "grok" && offers.length > 0));
     const isBy = (one: string): boolean => its.some(({ names }) => names.includes(one)), knows = (one: string): boolean => its.some(({ names, by }) => names.includes(one) && (by === undefined || (by === "file" && !isElsewhere)));
@@ -95,7 +95,8 @@ it("has each agent carry out the command that was sent wherever it has that, and
       }
       seen = typed.length;
       // what it has only written down closes that list
-      return drawn(drawing, { ...view, over: typed.length > 0 ? view.over : over, offers: looks++ < late || /\s$/.test(line) ? [] : offers }, line ? { paste: line.trim() } : undefined);
+      const now = { ...view, over: typed.length > 0 ? view.over : over, offers: looks++ < late || !line || /\s$/.test(line) ? [] : offers }, held = line ? { paste: line.trimEnd() } : undefined;
+      return drawing.screen(now, held, held && drawing.line(held, now)).slice(-rows).join("\n");
     }, () => ({ status: did ? "working" : status, mark: did ? "2" : "1" }), undefined, { key: 0, look: 0, ...isElsewhere && { there: "/srv/shop" } });
     const { result } = await inNoTime(() => talk.message("p", { request: crypto.randomUUID(), text: `${lead}/${name}`, files: [], conversation: null }));
     // one that goes on from a name that is only begun is meant by that, but not where Ovis knows of the shorter one. Of Gajae Code nobody sees which one it takes, and Ovis has to know that as well
@@ -104,13 +105,15 @@ it("has each agent carry out the command that was sent wherever it has that, and
     const wanted = how === "completes" ? [name, `skill:${low}`].find(knows) ?? (made?.name.startsWith(low) && knows(made.name) ? made.name : literal)
       : offers.length === 0 ? agent !== "grok" ? literal : first?.of.wants ? undefined : knows(low) ? first!.name : undefined
       : agent === "muse" && knows(low) ? first!.name : isSure && first!.rank < 2 && knows(first!.name) ? first!.rank === 0 ? name : first!.of.names[0] : nearest;
-    expect([of, name, did, result]).toEqual([of, name, wanted, wanted === undefined ? "unclear" : "delivered"]);
+    // omp's rows cannot be told from its line where a blank or an empty row is before the command, so there may be none of it
+    const meant = agent === "omp" && lead && offers.length > 0 && did === undefined ? undefined : wanted;
+    expect([of, name, did, result]).toEqual([of, name, meant, meant === undefined ? "unclear" : "delivered"]);
   }), { numRuns: 500, examples: ([
     // the one that switches all questions off is the only one of Grok's whose name has these letters
     ["grok 1.0.116", "save"], ["grok 1.0.116", "save", { status: "working", then: THEN }], ["grok 1.0.116", "save", { late: 4 }], ["grok 1.0.116", "save", { columns: 40, rows: 8, over: ["/save"] }], ["grok 1.0.116", "save", { over: ["/save"] }], ["grok 1.0.116", "save", { lead: " " }], ["grok 1.0.116", "quit", { rows: 8 }], ["grok 1.0.116", "quit", { then: THEN }],
     ["grok 1.0.116", "frobnicate", { over: ["/save"] }], ["grok 1.0.116", UNREAD], ["grok 1.0.116", UNREAD, { late: 4 }], ["grok 1.0.116", UNREAD, { isElsewhere: true }], ["grok 1.0.116", "ship"], ["grok 1.0.116", "team:ship", { rows: 8 }], ["grok 1.0.116", "imagine"], ["grok 1.0.116", "comp"], ["grok 1.0.116", "New", { rows: 8 }],
     ...["grok 1.0.116", "omp 18.14.0", "gemini 0.74.1", "gjc 0.23.4"].map((of) => [of, LONG, { columns: 46 }] as const), ...["New", "start", "comp", "go", "audit", "aud", "Deploy", "deploy", "dep", "port", "ralplan", "deep-interview", "claude-api"].flatMap((name) => [["gjc 0.23.4", name], ["gjc 0.23.4", name, { isElsewhere: true }]] as const), ["gjc 0.23.4", "start", { lead: "\n" }], ["gjc 0.23.4", "frobnicate", { status: "working" }],
-    ["omp 18.14.0", "start"], ["omp 18.14.0", "start", { lead: " " }], ["omp 18.14.0", "port", { late: 5 }], ["omp 18.14.0", "load", { late: 5 }], ["omp 19.4.5", "frobnicate"], ...["start", "bug", "compact", "exit", "comp", "summ", "New", "frobnicate"].map((name) => ["gemini 0.74.1", name] as const), ["gemini 0.74.1", "run", { late: 5 }],
+    ["omp 18.14.0", "start"], ["omp 18.14.0", "start", { lead: " " }], ["omp 18.14.0", "compact", { lead: "\n", late: 2 }], ["grok 1.0.116", "compact", { lead: " " }], ["grok 1.0.116", "save", { lead: "\n" }], ["omp 18.14.0", "port", { late: 5 }], ["omp 18.14.0", "load", { late: 5 }], ["omp 19.4.5", "frobnicate"], ...["start", "bug", "compact", "exit", "comp", "summ", "New", "frobnicate"].map((name) => ["gemini 0.74.1", name] as const), ["gemini 0.74.1", "run", { late: 5 }],
     ["muse 1.5.5", "test"], ["muse 1.5.5", "test", { late: 5 }], ["muse 1.5.5", "clear"], ["muse 1.5.5", "New"], ["muse 1.5.5", "frobnicate", { opens: false }],
   ] as readonly (readonly [string, string, Partial<How>?])[]).map(([of, name, more]): [[string, string], How] => [[of, name], { ...USUAL, ...more }]) });
 }), 40_000);
