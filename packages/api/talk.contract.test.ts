@@ -312,9 +312,10 @@ it.skipIf(!herdr!.here || process.platform === "win32")("herdr: an agent that wa
   await runtime.type(pane, { text: "touch made" });
   expect(await talk.answer(pane, { request: "1", question: id, options: ["1"], text: null })).toMatchObject({ result: "gone" });
   await runtime.type(pane, { key: "ctrl+u" });
-  await runtime.type(pane, { command: "sleep 0.4" });
-  await until(() => runtime.running(pane), ({ processes }) => processes[0]?.argv[0] === "sleep");
+  await runtime.type(pane, { command: "sleep 300" });
+  const { processes: [other] } = await until(() => runtime.running(pane), ({ processes }) => processes[0]?.argv[0] === "sleep");
   expect(await questions.look(pane)).toBeNull();
+  process.kill(other!.pid);
   await until(() => runtime.running(pane), ({ processes }) => processes[0]?.argv[0] === "bash");
   await runtime.type(pane, { command: "fg" });
   expect((await until(asked) as Question).options).toEqual(options);

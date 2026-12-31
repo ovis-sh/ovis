@@ -1,12 +1,18 @@
 /** For tests of what a card shows of a command: how a terminal draws that, and whether a card has all of it. */
 
+/** As much of the beginning of a text as has room in so many columns: a letter may take two, and one at least stands there. */
+function fitting(text: string, columns: number): string {
+  let kept = "", width = 0;
+  for (const { segment } of new Intl.Segmenter().segment(text)) { width += Bun.stringWidth(segment); if (kept && width > columns) break; kept += segment; }
+  return kept;
+}
 /** The words of a line as a terminal wraps them at `columns`: behind a blank and behind what else `parts` ends a part with, and in the midst of one that is wider than a row. */
 export function wrapped(line: string, columns: number, parts = /[^ ]* *|$/g): string[] {
   const rows = [""];
   for (const part of line.match(parts) ?? []) {
     let rest = part;
     if (rows.at(-1) && Bun.stringWidth(rows.at(-1)! + rest.trimEnd()) > columns) rows.push("");
-    for (; Bun.stringWidth(rest.trimEnd()) > columns; rest = rest.slice(columns)) rows.splice(-1, 1, rows.at(-1)! + rest.slice(0, columns), "");
+    while (Bun.stringWidth(rest.trimEnd()) > columns) { const row = fitting(rest, columns); rows.splice(-1, 1, rows.at(-1)! + row, ""); rest = rest.slice(row.length); }
     rows[rows.length - 1] += rest;
   }
   return rows.map((row) => row.trimEnd());
