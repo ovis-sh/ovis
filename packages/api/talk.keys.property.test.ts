@@ -220,3 +220,16 @@ it.skipIf(process.platform === "win32")("keeps a message for later in an OpenCod
     }), { numRuns: 60, examples: [["1.2.27", "And this too", "working", false], ["1.2.27", "And this too", "working", true], ["2.7.0", "And this too", "working", false], ["unknown", "And this too", "working", false]] });
   } finally { process.env["PATH"] = path; }
 }, 30_000);
+
+it("types nothing into a line in which somebody begins to write while Ovis finds out which key keeps a message for later, and presses Enter where the agent rests by then (#8962)", async () => {
+  const names = DRAWINGS.filter(({ agent }) => typeof AGENTS.find(({ id }) => id === agent)!.queueKey === "function").map(({ agent, of }) => `${agent} ${of}`), view = { columns: 100, rows: 40, over: ["Fix the login"] };
+  expect(names.length).toBeGreaterThan(2);
+  await fc.assert(fc.asyncProperty(fc.constantFrom(...names), fc.constantFrom("half a thought", "first\nsecond", ""), fc.constantFrom("And this too", "/compact"), fc.boolean(), async (name, meanwhile, text, rests) => {
+    const drawing = DRAWINGS.find(({ agent, of }) => `${agent} ${of}` === name)!;
+    let theirs = "", isAsked = false;
+    const { talk, typed } = pane(drawing.agent, () => { const line = theirs + typed.flatMap((input) => "text" in input ? input.text : []).join(""), went = typed.some((input) => "key" in input); return drawn(drawing, went ? { ...view, over: [...view.over, text] } : view, line && !went ? { paste: line } : undefined); },
+      () => ({ status: isAsked && rests && !typed.some((input) => "key" in input) ? "idle" : "working", mark: typed.some((input) => "key" in input) ? "2" : "1" }), undefined, { key: 0, look: 0, knows: () => { [theirs, isAsked] = [meanwhile, true]; return true; } });
+    const receipt = await inNoTime(() => talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null }));
+    if (meanwhile) expect([name, receipt, typed]).toMatchObject([name, { result: "refused", why: "draft" }, []]); else expect([name, receipt.result, typed.some((input) => "key" in input && !/^(?:enter|space)$/.test(input.key))]).toEqual([name, "delivered", !rests]);
+  }), { numRuns: 60, examples: names.flatMap((name): [string, string, string, boolean][] => [[name, "half a thought", "And this too", false], [name, "", "And this too", true], [name, "", "And this too", false]]) });
+}, 30_000);

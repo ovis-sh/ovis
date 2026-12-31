@@ -453,14 +453,13 @@ export class Talk {
         const words = isOpen || hasRow === "none" ? `${told} ` : told, command = words.startsWith("/"), key = await this.#sendsBy(pane, look, command);
         return key ? { told, words, command, key, hasRow } : "working";
       };
+      if (!before) return { result: "refused", why: "no_agent" };
       // what is there gives way only to what can go
-      if (before && said() && this.#givesWay(pane, before, given)) {
-        const how = await goes(before);
-        if (typeof how === "string") return { result: "refused", why: how };
-        // that takes long enough for somebody to go on with it
-        before = await this.#look(pane);
-        if (before && this.#givesWay(pane, before, given)) before = await this.#clear(pane, before, access, given.run);
-      }
+      const was = before, isGiven = Boolean(said()) && this.#givesWay(pane, was, given), found = await goes(was);
+      if (isGiven && typeof found === "string") return { result: "refused", why: found };
+      // that may take seconds, long enough for somebody to go on with it, or to begin to type
+      before = await this.#look(pane);
+      if (isGiven && before && this.#givesWay(pane, before, given)) before = await this.#clear(pane, before, access, given.run);
       if (!before) return { result: "refused", why: "no_agent" };
       if (atRest && !before.question) {
         before = await this.#still(pane, before);
@@ -475,7 +474,7 @@ export class Talk {
       }
       const written = said();
       if (held === null || !written) return { result: "refused", why: held === null ? "no_input" : "failed" };
-      const how = await goes(before);
+      const how = agent === was.agent && state.status === was.state.status ? found : await goes(before);
       if (typeof how === "string") return { result: "refused", why: how };
       const { told, words, command, key, hasRow } = how;
       if (await hasLeft() || this.#isAnother(given.run)) return { result: "refused", why: "conversation" };
