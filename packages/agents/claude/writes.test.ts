@@ -64,7 +64,7 @@ it("tells nothing of an earlier answer that is made shorter", () => {
   expect(read(look)).not.toBeNull();
 });
 
-it("takes the same words after another message for another answer, whatever stands over them", () => {
+it.each([true, false])("takes the same words after a repeated message for another answer (intermediate frame seen: %s)", (sampled) => {
   const [before, on] = recorded("tools") as [string, string], lines = on.split("\n");
   const message = lines.findIndex((line) => Bun.stripANSI(line).startsWith("❯ ")), answer = lines.findIndex((line) => Bun.stripANSI(line).startsWith("● "));
   // the same message was sent once more: it stands under the first answer, and then over the next one
@@ -73,7 +73,7 @@ it("takes the same words after another message for another answer, whatever stan
   const read = writes();
   read(before);
   const first = read(on);
-  expect(read(sent)).toBeNull();
+  if (sampled) expect(read(sent)).toBeNull();
   const second = read(next);
   expect(second?.text).toBe(`${first!.text}\n\nAnd one more thing.`);
   expect(second!.part).toBeGreaterThan(first!.part);

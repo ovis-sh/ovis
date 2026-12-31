@@ -11,8 +11,9 @@ it("keeps a completed answer in one part through any sequence of blinks of the t
   fc.assert(fc.property(fc.array(fc.constantFrom("on", "off", "plain"), { minLength: 1, maxLength: 12 }), (sequence) => {
     const read = writes();
     read(before);
-    const first = read(on);
+    const first = read(frames[sequence[0]!]);
     expect(first?.text).toBe("먼저 테스트를 돌려 보겠습니다.");
+    expect(read(on)).toEqual(first);
     for (const frame of sequence) expect(read(frames[frame])).toEqual(first);
-  }), { numRuns: 40, examples: [[["plain", "on", "plain"]]] });
+  }), { numRuns: 40, examples: [[["plain", "on", "plain"]], [["on", "plain", "on"]]] });
 });

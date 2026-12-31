@@ -24,7 +24,7 @@ const SCROLLED = /(?:^|\s{2,})(?:Jump to bottom · \S+ to scroll|\d+ new message
 
 interface Row { text: string; cells: Cell[] }
 /** The lines of the answer that are there: `whole` from the first one with its dot on; `over`, something stands under them that comes only after an answer; `answered`, a message that was sent does. */
-interface Glimpse { rows: Row[]; /** The line over it. */ above: string | undefined; whole: boolean; over: boolean; answered: boolean; columns: number; sixteen: boolean }
+interface Glimpse { rows: Row[]; /** The two preceding nonempty lines, to distinguish repeated prompts. */ above: string; whole: boolean; over: boolean; answered: boolean; columns: number; sixteen: boolean }
 
 /** Reads one screen after the other, as an answer that is longer than the screen leaves it at the top. */
 export function writes(): (screen: Screen) => Written | null {
@@ -68,11 +68,16 @@ function glimpse(screen: Screen): Glimpse | null {
   const own = ({ cells: row, text }: Row, at: number): boolean => at === dot || !text
     || (row.slice(0, 2).every(({ char, color, back }) => char === " " && !color && !back) && row.some(({ char, color }) => char.trim() && !grey.test(color)));
   const end = all.findIndex((row, at) => at >= start && !own(row, at)), next = all.slice(end < 0 ? all.length : end).find(({ text }) => text);
-  const rows = all.slice(start, all.slice(0, end < 0 ? all.length : end).findLastIndex(({ text }) => text) + 1);
+  // Even on the first blink, a grey output rail immediately below a plain block identifies the tool title.
+  // Preserve any preceding paragraphs of the answer, including their blank separators.
+  const output = next?.text.startsWith("  ⎿") && grey.test(next.cells[2]!.color) && end > start && all[end - 1]!.text;
+  const gap = output ? all.findLastIndex(({ text }, at) => at > start && at < end && !text) : -1;
+  const stop = gap >= 0 ? gap : end < 0 ? all.length : end;
+  const rows = all.slice(start, all.slice(0, stop).findLastIndex(({ text }) => text) + 1);
   return {
     // the dot is there before the first word is
     rows: isDot(rows[0]?.text) || NEWS.test(rows[0]?.text ?? "") || rows.some(({ text, cells: row }) => SUMMARY.test(text) && grey.test(row.findLast(({ char }) => char === "·")!.color)) ? [] : rows, whole: dot >= 0, columns, sixteen,
-    above: all.slice(0, start).findLast(({ text }) => text)?.text,
+    above: all.slice(0, start).filter(({ text }) => text).slice(-2).map(({ text }) => text).join("\n"),
     over: next !== undefined && !WORKS.test(next.text) && !(isMessage(next) && waits(next)),
     answered: end >= 0 && all.slice(end).some((row) => isMessage(row) && !waits(row)),
   };
