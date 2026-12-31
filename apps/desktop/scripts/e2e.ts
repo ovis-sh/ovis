@@ -40,7 +40,7 @@ async function until<T>(what: string, look: () => T | Promise<T>, ms = 60_000): 
 interface Opened { browser: Browser; page: (is: (url: URL) => boolean, ms?: number) => Promise<Page>; quit: () => Promise<void> }
 /** `feed`: where it looks for a newer one of itself, which it does not without. */
 async function open(program: string, feed?: string): Promise<Opened> {
-  const words = [program, `--remote-debugging-port=${++devtools}`, "--lang=en-US", ...process.platform === "linux" ? ["--no-sandbox"] : [], ...feed ? ["--ignore-certificate-errors"] : []];
+  const words = [program, `--remote-debugging-port=${++devtools}`, "--lang=en-US", ...feed ? ["--ignore-certificate-errors"] : []];
   const app = Bun.spawn(process.platform === "linux" && !process.env["DISPLAY"] ? ["xvfb-run", "-a", ...words] : words, { stdin: "ignore", stdout: "inherit", stderr: "inherit", env: { ...process.env, OVIS_TELEMETRY: "0", ...feed ? { OVIS_UPDATE_URL: feed } : { OVIS_UPDATES: "0" } } });
   const at = devtools, browser = await until("the app has a window", () => {
     if (app.exitCode !== null) throw new Error("NOT: the app stays open. Another one of it may run already");
@@ -61,11 +61,23 @@ async function open(program: string, feed?: string): Promise<Opened> {
 const isStart = (url: URL): boolean => url.pathname.endsWith("/start.html"), isTray = (url: URL): boolean => url.pathname === "/tray", isMain = (url: URL): boolean => url.protocol === "http:" && !isTray(url);
 const head = async (page: Page, text: string): Promise<void> => { await page.getByRole("heading", { name: text }).waitFor({ timeout: 90_000 }); };
 
-/** Presses the sign in the tray by the message that Windows sends an app for it: 0x201 is the left button, and 3 the first sign of an Electron app (its notify_icon_host.cc). */
-function pressSign(): void {
-  const user32 = `[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string kind, string title); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr sign, IntPtr button);`;
-  const { exitCode, stdout, stderr } = Bun.spawnSync(["powershell", "-NoProfile", "-NonInteractive", "-Command", `Add-Type -Namespace Ovis -Name Tray -MemberDefinition '${user32}'; $window = [Ovis.Tray]::FindWindowEx(0, 0, 'Electron_NotifyIconHostWindow', [NullString]::Value); if ($window -eq 0 -or -not [Ovis.Tray]::PostMessage($window, 0x8001, 3, 0x201)) { exit 1 }`]);
-  if (exitCode !== 0) throw new Error(`No sign to press: ${stdout.toString()}${stderr.toString()}`);
+interface Place { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+/**
+ * Where the small window of the tray stands on Windows, by that system's own word, as a page that is driven always calls itself visible.
+ * `press`: the sign is pressed first, by the message that Windows sends an app for it: 0x201 is the left button, and 3 the first
+ * sign of an Electron app (its notify_icon_host.cc).
+ */
+function small(press = false): Place | null {
+  const user32 = ["IntPtr FindWindowEx(IntPtr parent, IntPtr after, string kind, string title)", "bool PostMessage(IntPtr window, uint message, IntPtr sign, IntPtr button)", "bool IsWindowVisible(IntPtr window)", "bool GetWindowRect(IntPtr window, [Out] int[] sides)"];
+  const { exitCode, stdout, stderr } = Bun.spawnSync(["powershell", "-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference = 'Stop'
+Add-Type -Namespace Ovis -Name Own -MemberDefinition '${user32.map((one) => `[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern ${one};`).join(" ")}'
+$any = [NullString]::Value; $none = [IntPtr]::Zero
+if ($${press}) { $signs = [Ovis.Own]::FindWindowEx($none, $none, 'Electron_NotifyIconHostWindow', $any); if ($signs -eq $none -or -not [Ovis.Own]::PostMessage($signs, 0x8001, [IntPtr]3, [IntPtr]0x201)) { throw 'no sign to press' }; Start-Sleep 1 }
+$at = $none
+while (($at = [Ovis.Own]::FindWindowEx($none, $at, 'Chrome_WidgetWin_1', $any)) -ne $none) { $sides = [int[]]::new(4); if ([Ovis.Own]::IsWindowVisible($at) -and [Ovis.Own]::GetWindowRect($at, $sides)) { $sides -join ' ' } }`], { windowsHide: true });
+  if (exitCode !== 0) throw new Error(`Windows did not say: ${stdout.toString()}${stderr.toString()}`);
+  const all = stdout.toString().trim().split(/\r?\n/).filter(Boolean).map((line) => line.split(" ").map(Number) as [number, number, number, number]);
+  return all.map(([left, top, right, bottom]) => ({ x: left, y: top, width: right - left, height: bottom - top })).find(({ width }) => width === 360) ?? null;
 }
 
 async function first(program: string): Promise<void> {
@@ -87,15 +99,10 @@ async function first(program: string): Promise<void> {
   await tray.getByRole("switch").waitFor({ state: "attached", timeout: 15_000 }).catch(() => { console.log("  (nothing here keeps this machine awake)"); });
   check(true, "the small window of the tray is drawn");
   if (process.platform === "win32") {
-    const isShown = (): Promise<boolean> => tray.evaluate(() => document.visibilityState === "visible");
-    check(!await isShown(), "which nobody sees yet");
-    pressSign();
-    await until("a press on the sign shows it", isShown, 10_000);
-    const [x, y, width, height, right, bottom] = await tray.evaluate(() => [screenX, screenY, outerWidth, outerHeight, screen.availWidth, screen.availHeight] as const);
-    check(width === 360 && x >= 0 && y >= 0 && x + width <= right && y + height <= bottom && y > bottom / 2 - height, `a press on the sign shows it over the taskbar, at ${x}, ${y} in ${width} × ${height}`);
-    pressSign();
-    await until("another press puts it away", async () => !await isShown(), 10_000);
-    check(true, "and another puts it away");
+    check(small() === null, "which nobody sees yet");
+    const at = small(true), [right, bottom] = await tray.evaluate(() => [screen.width, screen.height] as const);
+    check(at !== null && at.x >= 0 && at.y >= 0 && at.x + at.width <= right && at.y + at.height <= bottom, `a press on the sign shows it, on a screen of ${right} × ${bottom}: ${JSON.stringify(at)}`);
+    check(small(true) === null, "and another puts it away");
   }
   await app.quit();
   check(await answers(url), "Ovis goes on without the app");

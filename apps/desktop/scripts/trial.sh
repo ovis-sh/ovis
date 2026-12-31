@@ -12,6 +12,27 @@ former=https://github.com/ovis-sh/ovis/releases/download/v0.5.19
 temp=$(mktemp -d)
 tries() { bun scripts/e2e.ts "$@"; }
 fetch() { curl -fsSL --retry 3 -o "$2" "$former/$1"; }
+# A Mac puts only what the same hand has signed in the place of an app. Where nobody has signed this build, as in a pull request,
+# it and the former app get a hand that is made up for this machine, and `offered` is this build so.
+made_up_hand() {
+  local keys=$temp/hand.keychain-db built=dist/Ovis-mac-$cpu.zip
+  /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Ovis trial" -addext keyUsage=critical,digitalSignature -addext extendedKeyUsage=critical,codeSigning -keyout "$temp/hand.key" -out "$temp/hand.pem"
+  /usr/bin/openssl pkcs12 -export -inkey "$temp/hand.key" -in "$temp/hand.pem" -out "$temp/hand.p12" -passout pass:trial
+  security create-keychain -p trial "$keys"
+  security set-keychain-settings "$keys"
+  security unlock-keychain -p trial "$keys"
+  security import "$temp/hand.p12" -k "$keys" -P trial -T /usr/bin/codesign
+  security set-key-partition-list -S apple-tool:,apple: -s -k trial "$keys" > /dev/null
+  security list-keychains -d user -s "$keys" login.keychain-db
+  sudo security authorizationdb write com.apple.trust-settings.admin allow
+  sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$temp/hand.pem"
+  codesign --force --deep --sign "Ovis trial" "$temp/former/Ovis.app" "$temp/app/Ovis.app"
+  mkdir "$temp/offered"
+  offered=$temp/offered/Ovis-mac-$cpu.zip
+  ditto -c -k --keepParent "$temp/app/Ovis.app" "$offered"
+  sum() { /usr/bin/openssl dgst -sha512 -binary "$1" | /usr/bin/openssl base64 -A; }
+  sed -e "s|$(sum "$built")|$(sum "$offered")|" -e "s|size: $(stat -f %z "$built")|size: $(stat -f %z "$offered")|" dist/latest-mac.yml > "$temp/offered/latest-mac.yml"
+}
 case "$(uname -s)" in
 Linux)
   sudo apt-get update -qq
@@ -40,17 +61,10 @@ Darwin)
   tries gone
   fetch "Ovis-mac-$cpu.zip" "$temp/former.zip"
   ditto -x -k "$temp/former.zip" "$temp/former"
-  # a Mac puts only what the same hand has signed in the place of an app, and a pull request's build is signed by none
-  case "$(codesign -dv "$temp/app/Ovis.app" 2>&1)" in
-  *"TeamIdentifier=not set"*)
-    tries left "$temp/former/Ovis.app/Contents/MacOS/Ovis"
-    tries takes "$temp/app/Ovis.app/Contents/MacOS/Ovis"
-    ;;
-  *)
-    tries moves "$temp/former/Ovis.app/Contents/MacOS/Ovis" "dist/Ovis-mac-$cpu.zip"
-    tries updates "$temp/former/Ovis.app/Contents/MacOS/Ovis" "dist/Ovis-mac-$cpu.zip"
-    ;;
-  esac
+  offered=dist/Ovis-mac-$cpu.zip
+  case "$(codesign -dv "$temp/app/Ovis.app" 2>&1)" in *"TeamIdentifier=not set"*) made_up_hand ;; esac
+  tries moves "$temp/former/Ovis.app/Contents/MacOS/Ovis" "$offered"
+  tries updates "$temp/former/Ovis.app/Contents/MacOS/Ovis" "$offered"
   ;;
 *)
   home="$(cygpath "$LOCALAPPDATA")/Programs/ovis-desktop"
