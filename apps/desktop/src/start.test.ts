@@ -48,11 +48,10 @@ it("opens the Ovis of this PC as it is, whoever installed it, and asks nothing",
 });
 
 it("asks where there is none, sets one up here with what somebody said of the counts, and leads to new work", async () => {
-  const { seen, start, env, carries, folder } = pc(DONE());
-  // whatever runs on the PC that these tests run on
-  writeKept(folder, { url: "http://127.0.0.1:9" });
-  if ((await fetch("http://127.0.0.1:7317/api/health").catch(() => null)) === null) { await start.begin(); expect(seen.at(-1)).toEqual({ is: "where", here: true }); }
-  seen.length = 0;
+  const { seen, start, env, carries, folder, places } = pc(DONE());
+  usesPort(places, 9);
+  await start.begin();
+  expect(seen.splice(0).at(-1)).toEqual({ is: "where", here: true });
   start.press({ press: "here", counts: false });
   await start.begin();
   expect(is(seen)).toEqual(["works null", "works core", "works ovis", "works start", "ready"]);
@@ -116,4 +115,11 @@ it("takes only those presses from its page that it has", () => {
   for (const bad of [null, "here", {}, { press: "here" }, { press: "keep", which: "none" }, { press: "remove" }]) expect(isPress(bad)).toBe(false);
 });
 
-function writeKept(folder: string, kept: object): void { mkdirSync(folder, { recursive: true }); writeFileSync(join(folder, "app.json"), JSON.stringify(kept)); }
+it("opens one that runs here though none is installed, as from a checkout, at the port that the settings name", async () => {
+  const { seen, start, places } = pc();
+  usesPort(places, server.port!);
+  await start.begin();
+  expect(is(seen)).toEqual(["opening", [at(), true, undefined]]);
+});
+
+function usesPort(places: Places, port: number): void { mkdirSync(places.settings, { recursive: true }); writeFileSync(join(places.settings, "env"), `PORT=${port}\n`); }

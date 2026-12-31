@@ -1,9 +1,9 @@
 import { afterAll, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { formerApp, leftoverServer, markTaken } from "./former.ts";
-import { appMark, commandEnv, compareReleases, installedIn, type Places, placesOf, readStatus, runtimeMark, stateOf } from "./places.ts";
+import { appMark, commandEnv, compareReleases, installedIn, isOwnHome, type Places, placesOf, readStatus, runtimeMark, stateOf } from "./places.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ovis-places-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -38,6 +38,13 @@ it("finds the state that the settings name, quoted or not, and that of the setti
   expect(stateOf(places)).toBe("/home/me/.config/Ovis/server");
   put(join(places.settings, "env"), "OVIS_STATE_DIR=/srv/ovis\n");
   expect(stateOf(places)).toBe("/srv/ovis");
+});
+
+it("tells the home folder of whoever is signed in from one that was borrowed, also by another name of it", () => {
+  expect([isOwnHome(pc()), isOwnHome(placesOf({ HOME: userInfo().homedir }, "linux"))]).toEqual([false, true]);
+  const other = join(root, "link");
+  symlinkSync(userInfo().homedir, other);
+  expect(isOwnHome(placesOf({ HOME: other }, "linux"))).toBe(true);
 });
 
 it("reads what `ovis status` says first, and nothing out of anything else", () => {

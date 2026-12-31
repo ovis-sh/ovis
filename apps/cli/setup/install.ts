@@ -11,7 +11,7 @@ import { writeCommand } from "./command.ts";
 import { coreFor } from "./core.ts";
 import { type Former, leftoverServer, markTaken } from "./former.ts";
 import { appMark, commandEnv, compareReleases, type Env, type Installed, installedIn, type Places, readStatus, runtimeMark, serverIn } from "./places.ts";
-import { startAtSignIn, startOnWindows } from "./service.ts";
+import { type Run, startAtSignIn, startOnWindows, systemFor } from "./service.ts";
 import { saveSettings } from "./settings.ts";
 import type { Step } from "./steps.ts";
 
@@ -29,6 +29,8 @@ export interface SetUp {
   /** a build of our own is signed by a key of its own */
   readonly publicKey?: string | undefined;
   readonly begins?: (step: Step) => void;
+  /** what starts Ovis at sign-in, where that is not this system's own */
+  readonly system?: Run;
 }
 export interface SetUpDone { readonly url: string; readonly version: string; /** Why it does not start at the next sign-in. */ readonly signIn: string | null }
 
@@ -60,7 +62,7 @@ function writeMarks(places: Places, before: Installed | null): void {
 }
 
 export async function setUp(options: SetUp): Promise<SetUpDone> {
-  const { places, env, carried, version, takes, publicKey, begins } = options, before = installedIn(places);
+  const { places, env, carried, version, takes, publicKey, begins, system = systemFor(places, env) } = options, before = installedIn(places);
   begins?.("core");
   const core = await coreFor(places, env, join(carried, "hc"));
 
@@ -75,13 +77,13 @@ export async function setUp(options: SetUp): Promise<SetUpDone> {
   saveSettings(places.settings, { OVIS_HC_BIN: core, OVIS_RUNTIME: null, OVIS_FIRST_RUNTIME: "herdr-core", ...takes && { OVIS_STATE_DIR: takes.state, PORT: null, HC_SESSION: takes.session === "default" ? null : takes.session } });
   // its address stays, by which the app's page keeps who is signed in; the start finds another where that is taken by now
   if (takes?.port) writeFileSync(join(takes.state, "plugin-port"), `${takes.port}\n`, { mode: 0o600 });
-  writeCommand(places, takes?.app, env);
+  writeCommand(places, takes?.app, env, system);
 
   begins?.("start");
   mkdirSync(places.state, { recursive: true });
   if (before && (isNewer || takes)) stops();
   // the service starts it, so that it runs apart from the app; where the system has none, or does not take it, Ovis starts all the same
-  const signIn = startAtSignIn(places, env["PATH"] ?? "", env), started = answers(options) ? null : places.platform === "win32" ? startOnWindows(places, env) : command(options, "start");
+  const signIn = startAtSignIn(places, env["PATH"] ?? "", env, system), started = answers(options) ? null : places.platform === "win32" ? startOnWindows(places, env) : command(options, "start");
   const url = answers(options);
   if (url === null) throw new Error(started?.out || "Ovis did not start");
   if (takes) markTaken(takes.app, "app");

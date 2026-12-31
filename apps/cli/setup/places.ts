@@ -3,8 +3,8 @@
  * up at the very same ones (setup.ts): a PC has one Ovis, whichever way it came, and each way finds what another one put
  * there. Nothing here needs Bun, as the app's main process reads it too.
  */
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 
 export type Env = Readonly<Record<string, string | undefined>>;
@@ -65,11 +65,20 @@ export function installedIn(places: Places): Installed | null {
   return { server, version, onCore: line(runtimeMark(places)) === "herdr-core", byApp: existsSync(appMark(places)) };
 }
 
-/** Where the Ovis that is installed keeps its settings, its account and its devices, by its settings file. */
-export function stateOf({ settings }: Places): string {
-  const [, named] = /^OVIS_STATE_DIR=(.+)$/m.exec(line(join(settings, "env"))) ?? [];
-  return named?.trim().replace(/^(["'])(.*)\1$/, "$2") || settings;
+/** What the settings file says of `name`, or nothing. */
+export function settingOf({ settings }: Places, name: string): string | undefined {
+  const said = line(join(settings, "env")).split("\n").findLast((one) => one.startsWith(`${name}=`));
+  return said?.slice(name.length + 1).trim().replace(/^(["'])(.*)\1$/, "$2") || undefined;
 }
+/** Where the Ovis that is installed keeps its settings, its account and its devices. */
+export const stateOf = (places: Places): string => settingOf(places, "OVIS_STATE_DIR") ?? places.settings;
+
+const whole = (path: string): string => { try { return realpathSync.native(path); } catch { return path; } };
+/**
+ * Whether this is the home folder of whoever is signed in, and none that a trial has borrowed (`HOME=…`). What starts Ovis at
+ * sign-in has one name for each user, wherever its Ovis stands: one set up elsewhere would take the place of their own.
+ */
+export const isOwnHome = ({ home }: Places): boolean => { try { return whole(home) === whole(userInfo().homedir); } catch { return false; } };
 
 /** What the commands of an install on herdr-core are told, as its service and the `ovis` command tell them; one that herdr runs finds its folders itself. */
 export const commandEnv = (places: Places, onCore: boolean): Record<string, string> =>

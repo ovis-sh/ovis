@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { Env, Places } from "./places.ts";
-import { powershell, type Run, runIn } from "./service.ts";
+import { powershell, type Run, systemFor } from "./service.ts";
 
 /** By its second line install.sh knows the command as its own, and writes its newer one over it. */
 const MARK = "# ovis launcher, written by install.sh";
@@ -86,14 +86,14 @@ function onPath(places: Places, is: boolean, env: Env, runs: Run): void {
 }
 
 /** `ovis` for a terminal. What somebody else put under that name stays; that of a former `app` leads to this Ovis from now on. */
-export function writeCommand(places: Places, app?: string, env: Env = process.env, runs = runIn(env)): void {
+export function writeCommand(places: Places, app?: string, env: Env = process.env, runs = systemFor(places, env)): void {
   if (app !== undefined && existsSync(formerCommand(places, app))) write(formerCommand(places, app), commandText(places, "%LOCALAPPDATA%\\ovis\\bin"));
   if (lstatSync(commandFile(places), { throwIfNoEntry: false }) && !isOurs(places)) return;
   write(commandFile(places), commandText(places));
   onPath(places, true, env, runs);
 }
 
-export function removeCommand(places: Places, env: Env = process.env, runs = runIn(env)): void {
+export function removeCommand(places: Places, env: Env = process.env, runs = systemFor(places, env)): void {
   if (!existsSync(commandFile(places)) || !isOurs(places)) return;
   rmSync(commandFile(places));
   onPath(places, false, env, runs);

@@ -42,8 +42,9 @@ bun run start                  # a run from the sources
 ```
 
 A build of your own carries an Ovis of this checkout, signed by a key that is made for it, and looks for no updates. **It
-finds, opens and sets up Ovis for whoever runs it**: to leave your own alone, run it with another `HOME` and `PORT=<free
-port>` in that home's `.config/ovis/env`.
+finds, opens and sets up Ovis for whoever runs it.** To leave your own alone, run it with another `HOME`, a
+`--user-data-dir` in that home (a Mac goes by the user and not by `HOME`) and `PORT=<free port>` in its `.config/ovis/env`:
+in a borrowed home nothing is told to systemd or launchd, whose service has one name for each user.
 
 `scripts/e2e.ts` tries a built app as its user does, on a machine that is made for that:
 [desktop.yml](../../.github/workflows/desktop.yml) runs it on each system for a pull request that changes the app, and for

@@ -5,7 +5,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type Env, type Places, serverIn } from "./places.ts";
+import { type Env, isOwnHome, type Places, serverIn } from "./places.ts";
 
 export type Run = (program: string, args: readonly string[]) => { readonly ok: boolean; readonly out: string };
 /** By the PATH of `env`, as everything else of a setup. */
@@ -15,6 +15,9 @@ export const runIn = (env: Env): Run => (program, args) => {
     return { ok: done.exitCode === 0, out: `${done.stdout.toString()}${done.stderr.toString()}`.trim() };
   } catch (error) { return { ok: false, out: error instanceof Error ? error.message : String(error) }; }
 };
+
+/** The same for what the system keeps by the user and not by the folder: in a borrowed home it is told nothing. */
+export const systemFor = (places: Places, env: Env): Run => isOwnHome(places) ? runIn(env) : () => ({ ok: false, out: `${places.home} is not the home folder of whoever is signed in` });
 
 export const UNIT = "ovis.service", AGENT = "sh.ovis.server", RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", RUN_NAME = "Ovis on herdr-core";
 
@@ -116,7 +119,7 @@ const isOurs = (value: string): boolean => /[\\/]powershell\.exe" .*-File "[^"]*
 const user = (): string => `gui/${process.getuid?.() ?? 0}`;
 
 /** Whether Ovis starts at the next sign-in. `other`: something that is not ours stands at its place, and is left alone. */
-export function startsAtSignIn(places: Places, env: Env = process.env, runs = runIn(env)): "yes" | "no" | "other" {
+export function startsAtSignIn(places: Places, env: Env = process.env, runs = systemFor(places, env)): "yes" | "no" | "other" {
   if (places.platform === "darwin") return existsSync(agentFile(places)) ? "yes" : "no";
   if (places.platform !== "win32") return existsSync(unitFile(places, env)) && runs("systemctl", ["--user", "is-enabled", UNIT]).ok ? "yes" : "no";
   const value = /REG_(?:EXPAND_)?SZ\s+(.+?)\s*$/m.exec(runs("reg.exe", ["query", RUN_KEY, "/v", RUN_NAME]).out)?.[1];
@@ -124,7 +127,7 @@ export function startsAtSignIn(places: Places, env: Env = process.env, runs = ru
 }
 
 /** Null once it does; else why not, in the system's own words. Ovis runs all the same then, until somebody signs out. */
-export function startAtSignIn(places: Places, path: string, env: Env = process.env, runs = runIn(env)): string | null {
+export function startAtSignIn(places: Places, path: string, env: Env = process.env, runs = systemFor(places, env)): string | null {
   if (places.platform === "darwin") {
     const file = agentFile(places);
     mkdirSync(join(places.home, "Library", "Logs", "Ovis"), { recursive: true });
@@ -134,7 +137,8 @@ export function startAtSignIn(places: Places, path: string, env: Env = process.e
     return ok ? null : out || `launchd did not take ${file}`;
   }
   if (places.platform !== "win32") {
-    if (!runs("systemctl", ["--user", "show-environment"]).ok) return "this PC has no user service manager (systemd)";
+    const asked = runs("systemctl", ["--user", "show-environment"]);
+    if (!asked.ok) return asked.out || "this PC has no user service manager (systemd)";
     write(unitFile(places, env), unitFor(places, path));
     // restarted: the unit counts as active after its Ovis was stopped, and would start none
     for (const words of [["daemon-reload"], ["enable", UNIT], ["restart", UNIT]]) {
@@ -150,7 +154,7 @@ export function startAtSignIn(places: Places, path: string, env: Env = process.e
 }
 
 /** Takes that away again, and leaves what runs. */
-export function noStartAtSignIn(places: Places, env: Env = process.env, runs = runIn(env)): void {
+export function noStartAtSignIn(places: Places, env: Env = process.env, runs = systemFor(places, env)): void {
   if (places.platform === "darwin") {
     // the agent has ended by now and Ovis runs apart from it
     runs("launchctl", ["bootout", `${user()}/${AGENT}`]);

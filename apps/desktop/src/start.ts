@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hasIn, markTaken } from "../../cli/setup/former.ts";
 import { type Installed, type Places, stateOf } from "../../cli/setup/places.ts";
-import { answers, type Carries, find, setUp, SetupFailed, urlOf, USUAL } from "./ovis.ts";
+import { answers, type Carries, find, setUp, SetupFailed, urlOf, usualIn } from "./ovis.ts";
 import { HOSTED } from "./pages.ts";
 import type { Press, View } from "./view.ts";
 
@@ -69,7 +69,7 @@ export class Start {
         if (elsewhere) { this.hears.ovis(HOSTED, false); return; }
         // one that came in no way that is known here, as from a checkout
         this.hears.view({ is: "opening" });
-        for (const at of new Set([...url ? [url] : [], USUAL])) if (await answers(at)) { this.hears.ovis(at, true); return; }
+        for (const at of new Set([...url ? [url] : [], usualIn(this.places)])) if (await answers(at)) { this.hears.ovis(at, true); return; }
         this.hears.view({ is: "where", here: this.carries !== null });
       }
     }

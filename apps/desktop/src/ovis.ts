@@ -12,7 +12,7 @@ import { DEFAULT_PORT } from "../../../packages/protocol/protocol.ts";
 import type { Asked, SetupSays } from "../../cli/setup.ts";
 import { type Former, formerApp } from "../../cli/setup/former.ts";
 import type { SetUpDone } from "../../cli/setup/install.ts";
-import { commandEnv, compareReleases, type Installed, installedIn, type Places, readStatus } from "../../cli/setup/places.ts";
+import { commandEnv, compareReleases, type Installed, installedIn, isOwnHome, type Places, readStatus, settingOf } from "../../cli/setup/places.ts";
 import { agentFile, launcherFile, unitFile } from "../../cli/setup/service.ts";
 import type { Step } from "../../cli/setup/steps.ts";
 
@@ -46,8 +46,8 @@ export async function answers(url: string, waitMs = 1_500): Promise<boolean> {
     return said.ok === true && typeof said.bridge_protocol === "number";
   } catch { return false; }
 }
-/** Where one stands that nobody chose another place for, however it came to run: from a checkout, say. */
-export const USUAL = `http://127.0.0.1:${DEFAULT_PORT}`;
+/** Where one stands however it came to run, from a checkout, say: at the port that the settings name, or at the usual one. */
+export const usualIn = (places: Places): string => `http://127.0.0.1:${settingOf(places, "PORT") ?? DEFAULT_PORT}`;
 
 interface Ran { readonly ok: boolean; readonly out: string }
 const runs = (program: string, args: readonly string[], env: Record<string, string>, timeout: number): Promise<Ran> => new Promise((done) => {
@@ -66,9 +66,9 @@ export async function urlOf(installed: Installed, places: Places, env: Record<st
   const now = async (): Promise<string | null> => { const said = readStatus((await command("status")).out); return said?.running ? said.url : null; };
   const there = await now();
   if (there !== null) return there;
-  if (!installed.onCore && await answers(USUAL)) return USUAL;
+  if (!installed.onCore && await answers(usualIn(places))) return usualIn(places);
   // its service keeps it apart from this app; without one, or where that does not do it, its own command starts it as well
-  if (installed.onCore) await byService(places, env);
+  if (installed.onCore && isOwnHome(places)) await byService(places, env);
   const begun = await now();
   if (begun !== null) return begun;
   const { out } = await command("start"), url = await now();

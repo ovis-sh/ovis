@@ -9,7 +9,7 @@ import { formerApp } from "./former.ts";
 import { setUp, type SetUp } from "./install.ts";
 import { appMark, installedIn, type Places, placesOf, runtimeMark } from "./places.ts";
 import { takeOff } from "./remove.ts";
-import { unitFile } from "./service.ts";
+import { runIn, unitFile } from "./service.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ovis-set-up-")), keys = generateKeyPair();
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -50,7 +50,7 @@ function pc(core = "0.1.23", hasServices = false): { places: Places; env: Record
 }
 const told = ({ home }: Places): string[] => existsSync(join(home, "told")) ? readFileSync(join(home, "told"), "utf8").trim().split("\n").filter((line) => !line.endsWith("status")) : [];
 const settings = (places: Places): Record<string, string> => Object.fromEntries(readFileSync(join(places.settings, "env"), "utf8").trim().split("\n").map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1).replace(/^(["'])(.*)\1$/, "$2")]));
-const sets = (on: { places: Places; env: Record<string, string> }, carried: string, more: Partial<SetUp> = {}) => setUp({ ...on, carried, version: carried.slice(carried.lastIndexOf("-") + 1), publicKey: keys.publicKey, ...more });
+const sets = (on: { places: Places; env: Record<string, string> }, carried: string, more: Partial<SetUp> = {}) => setUp({ ...on, carried, version: carried.slice(carried.lastIndexOf("-") + 1), publicKey: keys.publicKey, system: runIn(on.env), ...more });
 
 it("sets Ovis up on a PC with none, starts it, and says each step and why it does not start at sign-in", async () => {
   const on = pc(), steps: string[] = [];
@@ -58,6 +58,13 @@ it("sets Ovis up on a PC with none, starts it, and says each step and why it doe
   expect([steps, told(on.places)]).toEqual([["core", "ovis", "start"], ["0.6.0 start"]]);
   expect(installedIn(on.places)).toMatchObject({ version: "0.6.0", onCore: true, byApp: true });
   expect(settings(on.places)).toEqual({ OVIS_HC_BIN: join(on.places.home, "tools", "herdr-core"), OVIS_FIRST_RUNTIME: "herdr-core" });
+});
+
+it("tells the system nothing of an Ovis in a borrowed home folder, whose name there is that of somebody's own", async () => {
+  const on = pc("0.1.23", true), { signIn } = await setUp({ ...on, carried: old, version: "0.6.0", publicKey: keys.publicKey });
+  expect(signIn).toContain("not the home folder");
+  expect(takeOff(on.places, on.env)).toBe(true);
+  expect(existsSync(join(on.places.home, "services"))).toBe(false);
 });
 
 it("changes nothing where the same one is set up again, and takes a newer one over the older", async () => {
@@ -110,7 +117,7 @@ it("takes its own off again with its start at sign-in and its command, and leave
   expect((await sets(on, old)).signIn).toBeNull();
   expect(existsSync(unitFile(places, env))).toBe(true);
   writeFileSync(join(places.settings, "devices.json"), "{}");
-  expect(takeOff(places, env)).toBe(true);
+  expect(takeOff(places, env, runIn(env))).toBe(true);
   expect(told(places).at(-1)).toBe("0.6.0 stop");
   expect([places.ovis, unitFile(places, env), join(places.home, ".local", "bin", "ovis"), runtimeMark(places)].map((path) => existsSync(path))).toEqual([false, false, false, false]);
   expect([join(places.settings, "devices.json"), join(places.settings, "env"), places.state].map((path) => existsSync(path))).toEqual([true, true, true]);
