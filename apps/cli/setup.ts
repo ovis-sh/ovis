@@ -5,9 +5,10 @@
  */
 import { formerApp } from "./setup/former.ts";
 import { CoreTooOld } from "./setup/core.ts";
-import { setUp, type SetUpDone, type Step } from "./setup/install.ts";
+import { setUp, type SetUpDone } from "./setup/install.ts";
 import { placesOf } from "./setup/places.ts";
 import { takeOff } from "./setup/remove.ts";
+import type { Step } from "./setup/steps.ts";
 import { loginPathProbe, loginShell } from "../host/platform/login-shell.ts";
 
 export interface Asked {

@@ -16,8 +16,8 @@ const repo = resolve(import.meta.dir, "..", "..", "..");
 /** 78 of the server's 181 MB in 2 s; the best there is takes 15 s for 6 MB less. */
 const LEVEL = 9;
 
-/** `key`: whose signature the files have, where that is not the release's (`own`). */
-export interface Carried { readonly version: string; readonly key?: string }
+/** What `carried.json` says. `server`: the file with the server for this PC; `key`: whose signature the files have, where that is not the release's (`ownRelease`). */
+export interface Carried { readonly version: string; readonly server: string; readonly key?: string }
 
 /** `from`: a folder with a whole release. */
 export function carryRelease(from: string, to: string, platform: ServerPlatform, key: string = RELEASE_PUBLIC_KEY): Carried {
@@ -28,7 +28,7 @@ export function carryRelease(from: string, to: string, platform: ServerPlatform,
   for (const name of [MANIFEST, SIGNATURE, LAUNCHER_MANIFEST, `${LAUNCHER_MANIFEST}.sig`, DIST_ARCHIVE]) copyFileSync(join(from, name), join(to, name));
   for (const name of [releaseFile(platform), launcher, ...host ? [ptyFile(host)] : []]) writeFileSync(join(to, `${name}.zst`), Bun.zstdCompressSync(readFileSync(join(from, name)), { level: LEVEL }));
   const { version } = JSON.parse(readFileSync(join(from, MANIFEST), "utf8")) as { version: string };
-  return { version, ...key !== RELEASE_PUBLIC_KEY && { key } };
+  return { version, server: `${releaseFile(platform)}.zst`, ...key !== RELEASE_PUBLIC_KEY && { key } };
 }
 
 /** A release of this checkout for the PC it is built on, signed by a key that nobody else has: only an app built with it takes it. */

@@ -4,7 +4,7 @@ import { canAlert, stayOn } from "./alerts.ts";
 import type { PcView } from "./pc.ts";
 import { paneOf, pcOf, type Pcs, questionIn } from "./pcs.ts";
 import { speaks, subscribeSettings } from "./settings.ts";
-import { SERVED } from "./way.ts";
+import { alerts as given, SERVED } from "./way.ts";
 import { language } from "./words.ts";
 
 /** What the tag of an alert begins with that a page showed by itself (alone.ts). */
@@ -39,7 +39,8 @@ async function isOver({ mark, pane: id = "", question: asks }: Kept, view: PcVie
  * open page may do it in all of them.
  */
 export function tidy(pcs: Pcs): void {
-  if (!SERVED || !canAlert()) return;
+  // an app has its own, and takes them back itself
+  if (!SERVED || given || !canAlert()) return;
   /** By its address, since when each PC tells what it has. */
   let since = new Map<string, number>(), said = "", timer: ReturnType<typeof setTimeout> | undefined, due = Infinity;
   const warn = (error: unknown): void => { console.warn(error); };

@@ -13,10 +13,7 @@ import { type Former, leftoverServer, markTaken } from "./former.ts";
 import { appMark, commandEnv, compareReleases, type Env, type Installed, installedIn, type Places, readStatus, runtimeMark, serverIn } from "./places.ts";
 import { startAtSignIn, startOnWindows } from "./service.ts";
 import { saveSettings } from "./settings.ts";
-
-/** What takes its time, in this order, for whoever watches. */
-export const STEPS = ["core", "ovis", "start"] as const;
-export type Step = (typeof STEPS)[number];
+import type { Step } from "./steps.ts";
 
 export interface SetUp {
   readonly places: Places;
