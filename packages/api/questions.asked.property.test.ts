@@ -1,14 +1,18 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, setSystemTime, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentOf } from "../agents/index.ts";
 import { type Ask, askDrawn } from "../agents/omp/drawn.fixture.ts";
+import { Rpiv } from "../agents/pi/drawn.fixture.ts";
 import { fc } from "../protocol/property.test-helpers.ts";
 import type { Question } from "../wire/v1.ts";
 import { Chats } from "./chats.ts";
 import { Questions } from "./questions.ts";
+import { Receipts } from "./receipts.ts";
 import type { Runtime } from "./runtime.ts";
+import { Talk } from "./talk.ts";
+import { Turns } from "./turns.ts";
 
 const none = (): never => { throw new Error("Only looks and types"); };
 
@@ -113,4 +117,38 @@ test("the card of a question that omp cuts has all that its agent wrote, with ea
       expect(answers.map(({ detail }, i) => { const { description: { raw, text } = { raw: "", text: "" }, preview = "" } = asked.options[i]!; return either(detail, raw + preview, text + preview); })).toEqual(asked.options.map(() => true));
     }), { examples: [[RECORDED, undefined, undefined, 1, 0, 120, "unicode"], [RECORDED, undefined, undefined, 1, 0, 60, "unicode"]] });
   } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
+test("a question of rpiv's has all of its words on the card where the record has them, or says that some are missing, and is answered from there in a low pane too while its answers stay in sight (#NEW)", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "rpiv-")), said = "Please ask me about the shop.", flat = (text: string): string => text.replace(/\s+/g, " ").trim();
+  let now = Date.UTC(2026, 11, 1), record = "", files = 0;
+  using _slept = spyOn(Bun, "sleep").mockImplementation(async (ms) => { setSystemTime(now += 4 * Number(ms)); });
+  using _of = spyOn(agentOf("pi")!.records!, "of").mockImplementation(async () => [record]);
+  const words = (least: number, most: number): fc.Arbitrary<string> => fc.array(fc.string({ unit: fc.constantFrom("a", "e", "7", "한"), minLength: 1, maxLength: 8 }).map((word) => `x${word}`), { minLength: least, maxLength: most }).map((all) => all.join(" "));
+  const ask = fc.record({ header: words(1, 2), question: words(1, 90).map((text) => `${text}?`), many: fc.constant(false), options: fc.uniqueArray(fc.record({ label: words(1, 3), description: fc.oneof(fc.constant(""), words(1, 9)) }), { selector: ({ label }) => label, minLength: 2, maxLength: 4 }) });
+  try {
+    await fc.assert(fc.asyncProperty(ask, fc.integer({ min: 44, max: 120 }), fc.integer({ min: 14, max: 40 }), fc.boolean(), fc.nat(), fc.nat(), async (ask, columns, high, has, moved, chosen) => {
+      const app = new Rpiv([ask], columns, "dark"), pick = chosen % ask.options.length, call = { type: "toolCall", id: "c", name: "ask_user_question", arguments: { questions: [{ ...ask, multiSelect: false }] } };
+      app.high = high;
+      setSystemTime(now += 5_000);
+      for (let i = 0; i < moved % ask.options.length; i++) app.key("down");
+      const line = (id: string, parentId: string | null, message: object): string => JSON.stringify({ type: "message", id, parentId, timestamp: "2026-12-01T00:00:00.000Z", message });
+      writeFileSync(record = join(folder, `${files++}.jsonl`), `${[JSON.stringify({ type: "session", version: 3, id: "s", cwd: folder }), line("1", null, { role: "user", content: [{ type: "text", text: said }] }), line("2", "1", { role: "assistant", content: has ? [call] : [{ type: "text", text: "I ask you." }] })].join("\n")}\n`);
+      const runtime: Runtime = {
+        kind: "herdr", read: none, open: none, change: none, watched: none, seen: none, state: async () => ({ agent: "pi", status: app.sent ? "working" : "blocked", mark: app.sent ? "a.2" : "a.1", since: 1 }), screen: async () => app.sent ? "● Done" : app.screen, history: async () => `${said}\n${app.screen}`,
+        running: async () => ({ folder, processes: [{ pid: 2 ** 30, argv: ["pi"] }], session: record, held: () => record }), type: async (_, input) => { if ("key" in input) app.key(input.key); },
+      };
+      const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns()), card = (await questions.look("a"))!.question!, isCut = app.isCut;
+      // where even its answers have no room there the terminal's screen stands there instead
+      if (card.options.length === 0) return expect([isCut, card.screen !== undefined]).toEqual([true, true]);
+      expect(card.options.map(({ label }) => label)).toEqual(ask.options.map(({ label }) => label));
+      const told = flat(card.text), isWhole = told === ask.question;
+      if (has || !isCut) expect(told).toBe(ask.question); else if (!isWhole) expect([told.slice(0, 1), ask.question.endsWith(told.slice(1).trim())]).toEqual(["…", true]);
+      setSystemTime(now += 1_000);
+      const { result } = await talk.answer("a", { request: crypto.randomUUID(), question: card.id, options: [String(pick + 1)], text: null });
+      if (app.sent) return expect([result, app.sent.get(0)]).toEqual(["delivered", { options: [pick], text: null }]);
+      // on the way to that row its answers went out of sight, or another part of the question came there, of which only the record tells that it is the same one
+      expect([result, isCut, (await questions.look("a"))!.question!.options.length > 0 && has]).toEqual(["unclear", true, false]);
+    }), { numRuns: 80, examples: [[{ header: "Orders", question: `This deletes all orders before 2026 for good. ${Array.from({ length: 75 }, (_, i) => `w${i}`).join(" ")} Go on?`, many: false, options: [{ label: "Yes", description: "" }, { label: "No", description: "" }] }, 80, 24, true, 0, 1]] });
+  } finally { setSystemTime(); rmSync(folder, { recursive: true, force: true }); }
 });
