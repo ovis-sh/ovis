@@ -78,7 +78,7 @@ $at = $none
 while (($at = [Ovis.Own]::FindWindowEx($none, $at, 'Chrome_WidgetWin_1', $any)) -ne $none) { $sides = [int[]]::new(4); if ([Ovis.Own]::IsWindowVisible($at) -and [Ovis.Own]::GetWindowRect($at, $sides)) { $sides -join ' ' } }`], { windowsHide: true });
   if (exitCode !== 0) throw new Error(`Windows did not say: ${stdout.toString()}${stderr.toString()}`);
   const all = stdout.toString().trim().split(/\r?\n/).filter(Boolean).map((line) => line.split(" ").map(Number) as [number, number, number, number]);
-  return all.map(([left, top, right, bottom]) => ({ x: left, y: top, width: right - left, height: bottom - top })).find(({ width }) => width === 360) ?? null;
+  return all.map(([left, top, right, bottom]) => ({ x: left, y: top, width: right - left, height: bottom - top })).find(({ width }) => width < 400) ?? null;
 }
 
 async function first(program: string): Promise<void> {

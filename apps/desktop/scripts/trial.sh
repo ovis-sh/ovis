@@ -16,17 +16,16 @@ fetch() { curl -fsSL --retry 3 -o "$2" "$former/$1"; }
 # it and the former app get a hand that is made up for this machine, and `offered` is this build so.
 made_up_hand() {
   local keys=$temp/hand.keychain-db built=dist/Ovis-mac-$cpu.zip
-  /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Ovis trial" -addext keyUsage=critical,digitalSignature -addext extendedKeyUsage=critical,codeSigning -keyout "$temp/hand.key" -out "$temp/hand.pem"
+  /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Ovis trial" -addext keyUsage=critical,digitalSignature -addext extendedKeyUsage=critical,codeSigning -keyout "$temp/hand.key" -out "$temp/hand.pem" 2> /dev/null
   /usr/bin/openssl pkcs12 -export -inkey "$temp/hand.key" -in "$temp/hand.pem" -out "$temp/hand.p12" -passout pass:trial
   security create-keychain -p trial "$keys"
   security set-keychain-settings "$keys"
   security unlock-keychain -p trial "$keys"
   security import "$temp/hand.p12" -k "$keys" -P trial -T /usr/bin/codesign
-  security set-key-partition-list -S apple-tool:,apple: -s -k trial "$keys" > /dev/null
+  security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k trial "$keys" > /dev/null
   security list-keychains -d user -s "$keys" login.keychain-db
-  sudo security authorizationdb write com.apple.trust-settings.admin allow
-  sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$temp/hand.pem"
-  codesign --force --deep --sign "Ovis trial" "$temp/former/Ovis.app" "$temp/app/Ovis.app"
+  # by its number, as nobody trusts it, and by its name codesign finds only one that somebody does
+  codesign --force --deep --sign "$(security find-identity -p codesigning "$keys" | sed -n 's/^ *1) \([0-9A-F]*\) .*/\1/p' | head -1)" "$temp/former/Ovis.app" "$temp/app/Ovis.app"
   mkdir "$temp/offered"
   offered=$temp/offered/Ovis-mac-$cpu.zip
   ditto -c -k --keepParent "$temp/app/Ovis.app" "$offered"
