@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 import { fc } from "../../protocol/property.test-helpers.ts";
 import { agentOf } from "../index.ts";
-import { upTo } from "../screen.ts";
+import { recordings } from "../recordings.ts";
+import { UNREADABLE, upTo } from "../screen.ts";
 import { wrapped } from "../shown.fixture.ts";
+import { covers } from "./screen.ts";
 
 const claude = agentOf("claude")!;
 
@@ -63,4 +66,70 @@ test("a question of Claude's that is out of sight has one answer, which brings i
     // the same words further up are only said
     expect(claude.question!(`${screen}\n${"─".repeat(60)}\n❯ \n${"─".repeat(60)}\n  ? for shortcuts\n`)).toBeNull();
   }), { examples: [[readFileSync(new URL("recordings/2.1.352-ask-scrolled-110.txt", import.meta.url), "utf8").split("\n").slice(0, -2), "75", "Waiting for your answer · fn+↓ to scroll", "", ""]] });
+});
+
+const rowsOf = (screen: string): string[] => screen.split(/\r?\n/), plain = (row: string): string => Bun.stripANSI(row), width = (row: string): number => Bun.stringWidth(plain(row));
+/** What goes across all of Claude's part of the screen. */
+const ACROSS = /^(?:─|▔|╌){8,}/;
+/** Every recorded screen of Claude's, but the one that has a panel already. */
+const recorded = new Map(recordings().filter(({ agent, file }) => agent.id === "claude" && /\.(?:txt|ansi)$/.test(file) && !file.includes("diff-panel")).map(({ file }) => [basename(file), readFileSync(file, "utf8").trimEnd()]));
+/** Under a dialog stands the lower rule of the line for messages where a session has a name. */
+const named = (pane: number, name: string): string => `${"─".repeat(pane - Bun.stringWidth(name) - 3)} ${name} ─`;
+/**
+ * Claude's panel of changes, as high as the pane. Recorded are one with a line at its edge (2.1.303) and one with a blank there (2.1.319), and with both a `✕` ends one of its
+ * first rows, which the line may do without. `more`: rows of the pane under Claude's last one. `room`: so much wider than its words its part is. `off`: a terminal draws a sign of
+ * that row one column wider than it is measured, or narrower, and all behind it stands elsewhere.
+ */
+interface Panel { line: boolean; closes: number; wide: number; code: string[]; more: number; room: number; off: { row: number; by: number } | null }
+function beside(screen: string, { line, closes, wide, code, more, room, off }: Panel): string {
+  const rows = [...rowsOf(screen), ...Array<string>(more).fill("")], own = Math.max(...rows.map(width)) + (rows.some((row) => ACROSS.test(plain(row))) ? 0 : room), first = line ? closes : closes % 3;
+  return rows.map((row, at) => {
+    const beside = at === first ? "✕".padStart(wide) : at === off?.row ? " 12 +let sum = 0;" : first < 3 && at < first ? "" : upTo(code[at % code.length]!, wide);
+    return `${row}\x1b[0m${" ".repeat(Math.max(0, own - width(row) + (at === off?.row ? off.by : 0)))}${line ? "│" : " "}${beside}`;
+  }).join("\n");
+}
+/** What stands in such a panel: code, what is about it, and what reads like a part of Claude's own. */
+const like = ["❯ 1. Yes", "  2. No", " ❯ 3. Type something else", " Do you want to proceed?", "  Ask · Database", " Esc to cancel · Tab to amend", "  enter to select · esc to cancel", "↑ 5 more lines", " ↑ 5 more lines", "+3 more options", "  Planning: /home/me/plan.md", "Waiting for your answer · fn+↓ to scroll",
+  "─".repeat(90), "▔".repeat(20), "╌".repeat(90), "──────────── my-session ─", " my-session ─", "▔▔▔▔ stop hook problem ▔", "123 +// ──── Tests ────", "│ one │ two │", "✕", "❯ ", "  2 shells still running", "2 tasks", "Continuing shortly", "1 file changed +2          source: Current ▾", "+5 files edited before this session (show)"];
+const code = fc.oneof(fc.constant(""), fc.constantFrom(...like), line, fc.tuple(fc.nat({ max: 999 }), fc.string({ unit: fc.constantFrom("a", "x", "=", ">", "{", "}", " ", "\"", "│", "─", "❯", "…", "+", "-", "한", "🎉"), maxLength: 40 })).map(([number, text]) => ` ${number} +${text}`));
+const panel: fc.Arbitrary<Panel> = fc.record({ line: fc.boolean(), closes: fc.nat({ max: 3 }), wide: fc.integer({ min: 20, max: 100 }), code: fc.array(code, { minLength: 1, maxLength: 12 }), more: fc.nat({ max: 3 }), room: fc.nat({ max: 3 }), off: fc.constant(null) });
+const changes = ["1 file changed +2 -1", "src/cart.ts", "  12 + const total = 0;", "❯ 1. Yes"];
+
+test("a question of Claude's beside its panel of changes is the same as without that, with the same keys, or the terminal's where nothing tells how wide its own part is, and never has a word of the panel in it (#1984)", () => {
+  const session = fc.constantFrom(null, "shop", "my-session", "fix the cart"), asks = [...recorded.values()].filter((screen) => claude.input!(screen) === null);
+  // its own words may have such a line too
+  const barred = words.map((words) => `a ${words.replaceAll(" ", " │ ")}`), pane = fc.integer({ min: 40, max: 150 });
+  const own = fc.record({ asks: barred, answers: fc.array(fc.record({ label: barred.map((words) => upTo(`Use ${words}`, 24)), detail: barred }), { minLength: 2, maxLength: 4 }), many: fc.boolean(), ticks: fc.constant<boolean[]>([]), at: fc.nat({ max: 2 }), pane }).map(drawn);
+  // of an approval that is higher than the pane the rule is out of sight
+  const higher = fc.tuple(words, pane).map(([words, pane]) => [" Do you want to proceed?", " ❯ 1. Yes", ...wrapped(`Yes, and ${words}`, pane - 7).map((row, at) => `   ${at === 0 ? "2. " : "   "}${row}`), "   3. No", " ↑ 15 more lines", " tab to amend · esc to cancel"].join("\n"));
+  // the rule of a view may have a hint in it
+  const hinted = fc.constantFrom(...asks.filter((screen) => /^▔{100,}$/m.test(plain(screen)))).map((screen) => screen.replace(/▔{100,}/, (rule) => `${rule.slice(0, 80)} ${"stop hook problem · ctrl+o to see".padStart(rule.length - 83, "x")} ▔`));
+  const dialog = fc.tuple(fc.oneof({ weight: 6, arbitrary: fc.constantFrom(...asks) }, { weight: 2, arbitrary: own }, higher, hinted), session).map(([screen, name]) => {
+    const rows = rowsOf(screen).map(plain), pane = Math.max(...rows.map((row) => Bun.stringWidth(row)));
+    return name === null || pane < 40 || / ─$/.test(rows.at(-1)!) || AWAY.test(rows.at(-1)!) ? screen : `${screen}\n${named(pane, name)}`;
+  });
+  const AWAY = /Waiting for your answer/, off = fc.option(fc.record({ row: fc.nat({ max: 40 }), by: fc.constantFrom(-1, 1) }), { freq: 3 });
+  fc.assert(fc.property(dialog, panel, off, (alone, panel, off) => {
+    const asked = claude.question!(alone) || null, rows = rowsOf(alone).map(plain), opens = rows.findLastIndex((row) => /^(?:─{8,}$|▔{8,})/.test(row));
+    // that a question is out of sight stands on the last row of the pane
+    const screen = beside(alone, { ...panel, off, more: asked?.away ? 0 : panel.more }), now = claude.question!(screen) || null;
+    const isHigher = rows.some((row) => /^ {0,2}↑ \d/.test(row)), isTold = panel.line || asked?.away || (isHigher ? rows.some((row) => /^╌{8,}/.test(row)) : opens >= 0);
+    // where nothing tells whose words those are, they may be that a question is out of sight. What is off over the dialog is none of it
+    if ((!isTold || (off && (isHigher || off.row >= opens))) && (!now || now.away || JSON.stringify(now) === JSON.stringify(UNREADABLE))) return;
+    expect(now).toEqual(asked);
+    for (const { id } of now?.options ?? []) expect([id, claude.press!(screen, { options: [id], text: null })]).toEqual([id, claude.press!(alone, { options: [id], text: null })]);
+  }), { numRuns: 400, examples: [...["2.1.340-ask-one-50.ansi", "2.1.340-ask-multi-120.ansi", "2.1.357-ask-in-plan-45.ansi", "2.1.357-ask-in-plan-88.ansi", "2.1.354-approve-write-tall.ansi", "2.1.357-approve-ends-low.ansi", "2.1.352-ask-scrolled-110.txt"].flatMap((name): [string, Panel, Panel["off"]][] => [true, false].map((line) =>
+    [recorded.get(name)!, { line, closes: Number(!line), wide: 70, code: changes, more: 1, room: 0, off: null }, null])),
+    // a name in the only rule in sight, and a blank where that seems to end
+    [[" Do you want to proceed?", " ❯ 1. Yes", "   2. Yes, and always allow access to /home/me/shop in this session", "   3. No", " ↑ 15 more lines", " tab to amend · esc to cancel", named(67, "my-session")].join("\n"), { line: false, closes: 0, wide: 70, code: [""], more: 0, room: 0, off: null }, null] satisfies [string, Panel, Panel["off"]]] });
+});
+
+test("what somebody has written in Claude's line, what stands under that, and whether something lies over it is the same beside its panel of changes (#1984)", () => {
+  const reads = (screen: string): unknown[] => [claude.input!(screen), ...[claude.written!(screen), claude.typed!(screen)].map((text) => text?.replace(/ +$/gm, "") ?? null), claude.suggestion!(screen), claude.background!.shown!(screen), claude.staysPut!(screen), claude.readsNow!(screen, ["Bash"]), covers(screen)];
+  const lines = [...recorded].filter(([, screen]) => claude.input!(screen) !== null).map(([name]) => name);
+  fc.assert(fc.property(fc.constantFrom(...lines), fc.boolean(), panel, (name, isNamed, panel) => {
+    // the rule under it may have the name of the session in it
+    const rows = rowsOf(recorded.get(name)!), at = rows.findLastIndex((row) => /^─{20,}$/.test(plain(row))), alone = (isNamed ? rows.with(at, named(width(rows[at]!), "my-session")) : rows).join("\n");
+    expect([name, ...reads(beside(alone, panel))]).toEqual([name, ...reads(alone)]);
+  }), { examples: [["2.1.354-input-draft.ansi", false, { line: false, closes: 0, wide: 90, code: ["─".repeat(90)], more: 0, room: 0, off: null }], ["2.1.354-input-draft.ansi", true, { line: true, closes: 0, wide: 90, code: [""], more: 0, room: 0, off: null }]] });
 });
