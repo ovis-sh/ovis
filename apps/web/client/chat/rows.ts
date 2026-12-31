@@ -263,7 +263,7 @@ type Message = Extract<Sent["what"], { kind: "message" }>;
 const row = (sent: Sent): SentRow => ({ kind: "sent", id: sent.request, sent });
 
 /** Claude's record has a blank after the `!` of a command for the shell. */
-const words = (text: string): string => text.replace(/[^\P{Cc}\s]/gu, "").replace(/\s+/g, " ").trim().replace(/^! ?/, "! ");
+const words = (text: string): string => text.replace(/[^\P{Cc}\t\n\r]/gu, "").replace(/\s+/g, " ").trim().replace(/^! ?/, "! ");
 
 /** What stands in a chat for an agent of which no record is found: it is no conversation yet. */
 const SCREEN = "terminal";
