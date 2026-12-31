@@ -93,6 +93,8 @@ describe("a cookie of the same name that another page of this host planted", () 
   it("hides neither the token nor a device's cookie, wherever it stands, and lets nobody in", () => {
     for (const cookie of [`ovis_token=${TOKEN}; ovis_token=planted`, `ovis_token=planted; ovis_token=${TOKEN}`]) expect(presentedToken(asks(cookie), TOKEN, null)).toBe("match");
     expect(presentedToken(asks("ovis_token=planted; ovis_token=other"), TOKEN, null)).toBe("wrong");
+    // it is one guess, so it may not bring a list of them
+    expect(presentedToken(asks([...Array.from({ length: 8 }, () => "planted"), TOKEN].map((value) => `ovis_token=${value}`).join("; ")), TOKEN, null)).toBe("wrong");
     // one request is one guess, however many values it carries
     for (let request = 0; request < 4; request++) { expect(presentedToken(asks("ovis_token=a; ovis_token=b; ovis_token=c"), TOKEN, "10.0.0.77")).toBe("wrong"); recordPresentedTokenFailure("10.0.0.77"); }
     expect(presentedToken(asks(`ovis_token=${TOKEN}; ovis_token=planted`), TOKEN, "10.0.0.77")).toBe("match");

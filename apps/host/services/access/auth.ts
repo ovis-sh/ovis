@@ -25,9 +25,12 @@ export const TOKEN_COOKIE = "ovis_token";
 /** a paired device's own credential; the same flags as the token cookie */
 export const DEVICE_COOKIE = "ovis_device";
 
-/** The values of the token cookie a request carries (cookieValues). */
+/** So many values of the token cookie are compared: a request counts as one guess (presentedToken), so it may not bring many. */
+const TOKEN_COOKIES_MAX = 8;
+
+/** The first values of the token cookie a request carries (cookieValues). */
 export function tokenCookies(request: Request): string[] {
-  return cookieValues(request, TOKEN_COOKIE);
+  return cookieValues(request, TOKEN_COOKIE).slice(0, TOKEN_COOKIES_MAX);
 }
 
 /** The values of the paired device's cookie a request carries (cookieValues). */

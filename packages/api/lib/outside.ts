@@ -30,9 +30,9 @@ function inner(address: string): string | null {
 export function isOutside(address: string, interfaces: typeof networkInterfaces = networkInterfaces): boolean {
   const plain = address.replace(/%.*$/, ""), carried = inner(plain);
   if (isIP(plain) === 0 || within(NEAR, plain) || carried !== null && within(NEAR, carried)) return false;
-  if (within(STAND_IN, plain)) return true;
-  const own = new BlockList();
-  for (const { address: at, cidr, family } of Object.values(interfaces()).flatMap((all) => all ?? [])) {
+  const mine = Object.values(interfaces()).flatMap((all) => all ?? []), own = new BlockList();
+  if (within(STAND_IN, plain)) return mine.every(({ address: at }) => at !== plain);
+  for (const { address: at, cidr, family } of mine) {
     const bits = Number(cidr?.split("/")[1]);
     // a tunnel for everything has all addresses for its own
     if (bits > 0) own.addSubnet(at.replace(/%.*$/, ""), bits, family === "IPv6" ? "ipv6" : "ipv4");
