@@ -1,4 +1,4 @@
-import { expect, it, setSystemTime } from "bun:test";
+import { expect, it, setSystemTime, spyOn } from "bun:test";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { OPTIONS } from "../agents/options.fixture.ts";
 import { BESIDE, FED, FRONTS, LAUNCHERS, LIKE_OMO, OTHERS, SERVES, STARTS, TOLD, WORDS } from "../agents/starts.fixture.ts";
 import { fc } from "../protocol/property.test-helpers.ts";
 import type { Status } from "../wire/v1.ts";
+import * as activities from "./activity.ts";
 import { Chats } from "./chats.ts";
 import { herdr } from "./herdr.ts";
 import { List } from "./list.ts";
@@ -180,13 +181,14 @@ it("has an OmO at work for as long as its own record says so, whatever herdr say
   const folder = mkdtempSync(join(tmpdir(), "omo-works-")), status = fc.constantFrom<Status[]>("idle", "working", "blocked", "done", "unknown");
   const step = fc.oneof(fc.record({ told: fc.constantFrom("claude", null), status, works: fc.boolean() }), fc.boolean().map((works) => ({ told: "pi", status: works ? "working" as const : "idle" as const, works })));
   let run = 0;
+  // a look goes on after the record has been read, to the screen and to the last words
+  const { activity } = activities, looks: Promise<unknown>[] = [], spy = spyOn(activities, "activity").mockImplementation((...of) => { const look = activity(...of); looks.push(look); return look; });
   try {
     // issue #286: herdr called it a Claude at rest through a whole turn
     await fc.assert(fc.asyncProperty(fc.array(step, { minLength: 1, maxLength: 8 }), async (steps) => {
-      const record = join(folder, `${run++}.jsonl`), pane: Told = { told: "pi", commands: [["omo"], FED["claude"]![0]!], title: TITLE }, looks: Promise<unknown>[] = [];
+      const record = join(folder, `${run++}.jsonl`), pane: Told = { told: "pi", commands: [["omo"], FED["claude"]![0]!], title: TITLE };
       using there = telling("herdr", [pane]);
-      const own = herdr(there.socket, undefined, false), runtime: Runtime = { ...own, running: async (id) => ({ ...await own.running(id), held: () => record }) }, chats = new Chats(runtime), list = new List(runtime, "desk", 1_000, chats), look = chats.activity.bind(chats);
-      chats.activity = (...of) => { const asked = look(...of); looks.push(asked); return asked; };
+      const own = herdr(there.socket, undefined, false), runtime: Runtime = { ...own, running: async (id) => ({ ...await own.running(id), held: () => record }) }, list = new List(runtime, "desk", 1_000);
       let time = Date.parse("2026-12-30T10:00:00Z"), at = 0;
       const add = (message: object): void => appendFileSync(record, `${JSON.stringify({ type: "message", id: `m${++at}`, parentId: at > 1 ? `m${at - 1}` : null, timestamp: new Date(time).toISOString(), message })}\n`);
       for (const { works, ...said } of steps) {
@@ -198,5 +200,5 @@ it("has an OmO at work for as long as its own record says so, whatever herdr say
         expect([agent?.id, works ? status : ["idle", "done"].includes(status)]).toEqual(["omo", works ? "working" : true]);
       }
     }), { numRuns: 25, examples: [[[{ told: "claude", status: "idle", works: true }, { told: "claude", status: "idle", works: false }, { told: "claude", status: "idle", works: true }]]] });
-  } finally { setSystemTime(); rmSync(folder, { recursive: true, force: true }); }
+  } finally { spy.mockRestore(); setSystemTime(); rmSync(folder, { recursive: true, force: true }); }
 }, 60_000);
