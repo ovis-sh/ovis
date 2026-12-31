@@ -105,11 +105,12 @@ test("whatever comes between two looks, another call, another conversation or a 
       const lacks = (card: Question, i: number): string[] => { const has = letters(`${card.text}\n${card.about ?? ""}`), { given, from = "" } = all[i]!; return [...given, from].filter((words) => !has.includes(letters(words))); };
       /** It says under the answer that allows it that other files may change too. */
       const hinted = ({ options }: Question): boolean => options[0]?.detail?.endsWith(", …") === true;
-      let card: Question | null = null;
+      let card: Question | null = null, isOf: Wanted | null = null;
       for (const { events, gives } of steps) {
         for (const event of events) happens(event);
         setSystemTime(now += 1_000);
-        const old = card, asked = all[app.now];
+        const old = card, wasOf = isOf, asked = all[app.now];
+        isOf = asked ?? null;
         card = (await questions.look("a"))!.question;
         if (!asked || app.why !== null) { expect(card === null || card.text.startsWith("Tell OpenCode")).toBe(true); continue; }
         // a file is named, so that the call which changes it is known among others too
@@ -132,8 +133,9 @@ test("whatever comes between two looks, another call, another conversation or a 
         [loses, keys] = [gives.loses ?? Infinity, 0];
         ours.length = 0;
         const isShown = option.detail === SHOWS, { result } = await talk.answer("a", { request: crypto.randomUUID(), question: given.id, options: [option.id], text: null }), disturbed = given !== card || (gives.amid !== undefined && amid === undefined) || loses < keys || /* herdr says nothing new, and the same words stand there again */ wishes[app.now]?.again === true || /* its call does not say it in these words */ (covers && asked.title.startsWith("Access "));
-        // each that it was given to is the one on the card, which has all of it, and got what was chosen there, without a word that somebody else has begun
-        for (const { request, label, why } of ours) expect([all[request], label, why || null, hinted(given) && all[request]!.title.startsWith("Edit ") ? [] : lacks(given, request), isShown]).toEqual([all[request], option.label, null, [], false]);
+        // each that it was given to is the one that this card was made for, or asks the very same, and got what was chosen there, without a word that somebody else has begun. The card has all of it
+        const meant = (given === old ? wasOf : isOf)!, wordsOf = ({ title, about, given, from }: Wanted): unknown[] => [title, about, given, from];
+        for (const { request, label, why } of ours) expect([wordsOf(all[request]!), label, why || null, hinted(given) && meant.title.startsWith("Edit ") ? [] : lacks(given, request), isShown]).toEqual([wordsOf(meant), option.label, null, [], false]);
         expect([result, ours.length <= (result === "unclear" || (result === "delivered" && !isShown) ? 1 : 0)]).toEqual([result, true]);
         if (result === "delivered" && !isShown) expect([option.label, ours.length]).toEqual([option.label, 1]);
         // or it stands there now what that would allow
