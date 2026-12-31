@@ -190,7 +190,7 @@ test("a message goes to an omp in each shape of its line, drawn with any signs a
   }), { examples: [
     ["box", 119, [], false, "plain", FULL, undefined], ["claude", 119, [], true, "plain", FULL, undefined], ["pi", 119, ["fix the cart"], false, "plain", FULL, undefined], ["field", 119, ["", "fix the cart"], false, "usual", FULL, undefined], ["rail", 119, ["", `${" ".repeat(10)}fix the cart`], false, "usual", FULL, undefined],
     ["claude", 119, [], false, "bare", FULL, undefined], ["claude", 119, [], true, "bare", FULL, undefined],
-    // it was just shortened, or its model says nothing of its window
+    // omp has just opened it, or its model says nothing of its window
     ...["usual", "nerd", "plain", "later"].flatMap((signs) => [{ percent: null, window: 131_072 }, { percent: null, window: 0 }].map((full): [string, number, string[], boolean, string, Full, undefined] => ["claude", 119, [], false, signs, full, undefined])),
   ] });
 });
