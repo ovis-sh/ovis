@@ -72,7 +72,7 @@ test("of several questions that rpiv asks each says which one it is, what it was
       if (now) last.set(at, { options, text });
     }
     expect([...app.sent ?? []].sort(([a], [b]) => a - b)).toEqual([...last].sort(([a], [b]) => a - b));
-  }), { examples: [
+  }), { numRuns: 150, examples: [
     [["Cache", "Queue", "Store"].map((header) => ({ header, question: `Which ${header.toLowerCase()}?`, many: false, options: [{ label: "Redis", description: "In memory" }, { label: "Postgres", description: "" }] })), [
       { back: false, picks: [1], own: null }, { back: true, picks: [0], own: null }, { back: false, picks: [0], own: "neither" }, { back: true, picks: [0], own: null }, { back: false, picks: [0], own: "both" },
     ].map((step) => ({ skips: false, high: 99, moved: 0, typed: "", ...step })), 100, "dark"],

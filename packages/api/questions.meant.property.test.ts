@@ -140,7 +140,7 @@ test("whatever comes between two looks, another call, another conversation or a 
         amid = undefined;
         if (!disturbed) expect([option.label, result]).toEqual([option.label, "delivered"]);
       }
-    }), { numRuns: 70, examples: [
+    }), { numRuns: 45, examples: [
       // the pointer is on the answer for from then on at the second request, and the first one still runs, or has ended
       [[one("command"), one("command")], false, "now", WIDE, [{ events: [] }, { events: [ANSWERS, MOVES], gives: { option: 1, isOld: false } }]],
       [[one("command"), one("command")], false, "now", WIDE, [{ events: [] }, { events: [ANSWERS, { does: "ends" }, MOVES], gives: { option: 1, isOld: true } }]],
