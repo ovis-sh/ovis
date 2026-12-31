@@ -24,7 +24,7 @@ function areKeys(line: string, pane: number): boolean {
 }
 /**
  * Under the keys stand `esc to cancel` and the model at the right, a line that somebody has it draw there, or both. That line may
- * say anything, but where a shell has its prompt there Antigravity is gone or stopped. `82%` is no prompt.
+ * say anything, but where a shell has its prompt there Antigravity is gone or stopped. `82%` is no prompt, nor is a line that has a dot between its parts.
  */
 const READY = "(?:[$#>❯➜]|(?<!(?:^|[^\\w./-])\\d+(?:\\.\\d+)? ?)%)";
 const PROMPT = new RegExp(`^ *${READY}(?: |$)|^ *(?:\\(\\S+\\) )?\\[?[^\\s@]+@[^\\s@]+(?: \\S+)*? ?${READY}(?: |$)|${READY}(?: {2,}|$)`);
@@ -41,7 +41,7 @@ function dialogOn(screen: Screen): Dialog | null {
   const pane = Math.max(...lines.map((line) => Bun.stringWidth(line)));
   const keysAt = lines.findLastIndex((line) => /^ *(?:↑\/↓ Navigate|enter Submit)\b/.test(line));
   const keys = lines[keysAt] ?? "", under = lines.slice(keysAt + 1).filter(Boolean);
-  if (keysAt < 0 || !areKeys(keys, pane) || under.length > 2 || under.some((line) => PROMPT.test(line))) return null;
+  if (keysAt < 0 || !areKeys(keys, pane) || under.length > 2 || under.some((line) => PROMPT.test(line) && !/\S · \S/.test(line))) return null;
 
   // its own words are bold as its keys are. Where a command goes on at the left edge it may have the very same ones, and draw a title over a rule
   const isBold = (at: number): boolean => cells(drawn[at] ?? "").some(({ bold }) => bold), isOwn = (at: number): boolean => isBold(at) || !isBold(keysAt);

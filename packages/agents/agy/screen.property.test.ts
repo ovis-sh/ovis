@@ -72,13 +72,15 @@ test("the same question is read over whatever status line somebody has Antigravi
   const screens = new Map(recordings().filter(({ agent, file }) => agent === agy && /\.(?:txt|ansi)$/.test(file)).map(({ file }) => [basename(file), readFileSync(file, "utf8").trimEnd()] as const).filter(([, screen]) => agy.question!(screen)));
   const name = fc.string({ unit: fc.constantFrom("a", "B", "7", "é", "한", "🌿", "-", "_", "/", "."), minLength: 1, maxLength: 12 });
   const part = fc.oneof({ weight: 3, arbitrary: name }, { weight: 2, arbitrary: fc.constantFrom("Gemini 4 Neon (High)", "READY", "82%", "1.0%", "ctx 26%", "82 %", "[main]", "$0.12", "↑3 ↓1", "✓", "PR #12", "12:30") });
-  const own = fc.tuple(fc.array(part, { minLength: 1, maxLength: 6 }), fc.constantFrom(" · ", " | ", " │ ", " • ", " ", "   ", " \ue0b1 "), fc.constantFrom("", "\x1b[32m", "\x1b[1m\x1b[48;5;4m"));
+  /** What may end a prompt too stands behind a dot. */
+  const sign = fc.constantFrom("0.12 $", "C#", "issue #", "main ❯", "5 %", ">");
+  const own = fc.oneof({ weight: 1, arbitrary: fc.tuple(fc.tuple(part, fc.array(fc.oneof(part, sign), { minLength: 1, maxLength: 4 })).map(([first, more]) => [first, ...more]), fc.constant(" · "), fc.constantFrom("", "\x1b[32m")) }, { weight: 3, arbitrary: fc.tuple(fc.array(part, { minLength: 1, maxLength: 6 }), fc.constantFrom(" · ", " | ", " │ ", " • ", " ", "   ", " \ue0b1 "), fc.constantFrom("", "\x1b[32m", "\x1b[1m\x1b[48;5;4m")) });
   expect(screens.size).toBeGreaterThan(15);
   fc.assert(fc.property(fc.constantFrom(...screens.keys()), own, fc.boolean(), (name, [parts, between, style], isUnder) => {
     const screen = screens.get(name)!, rows = screen.split("\n"), pane = Math.max(...linesOf(screen).map((row) => Bun.stringWidth(row)));
     const line = parts.map((_, at) => parts.slice(0, at + 1).join(between)).findLast((line) => Bun.stringWidth(line) <= pane)!;
     expect(agy.question!([...isUnder ? rows : rows.slice(0, -1), `${style}${line}\x1b[0m`, ""].join("\n"))).toEqual(agy.question!(screen));
-  }), { examples: ["Gemini 4 Neon (High) · Auto · ctx 26% · 5h 4% · 7d 3% · bilby", "READY | Gemini 4 Argon (Medium) | 1.0% | git", "Gemini 4 Neon | 82%", "Hindsight"].map((own) => ["1.5.19-command-review.txt", [[own], "", ""], false]) });
+  }), { examples: ["Gemini 4 Neon (High) · Auto · ctx 26% · 5h 4% · 7d 3% · bilby", "READY | Gemini 4 Argon (Medium) | 1.0% | git", "Gemini 4 Neon | 82%", "Hindsight", "Gemini 4 Neon · high · 0.12 $", "~/shop · main ❯", "C# · issue #"].map((own) => ["1.5.19-command-review.txt", [[own], "", ""], false]) });
 });
 
 test("no question of Antigravity's is read where a shell has the terminal by now (#6716)", () => {

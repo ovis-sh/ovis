@@ -79,8 +79,9 @@ function approval({ title: named, parts: [body = [], keys = []], columns }: Box)
 
 /** The questions of omp 18: a page for each, the answers under a line, and a page with a button at the end. */
 function ask({ parts: [heading = [], body = [], keys = []], columns }: Box): Dialog | null {
-  // over it stand the names of all its questions, set in, in as many rows as they need, and last where the answers go in
-  const from = heading.findIndex((line) => !line.startsWith(" ")), tabs = heading.slice(0, from < 0 ? undefined : from).findLastIndex((line) => line.endsWith(" Submit")) + 1;
+  // over it stand the names of all its questions, set in, in as many rows as they need, and last where the answers go in. Each has 16 columns at most, and four blanks before the next: a line of the question that is set in may end in that word too
+  const from = heading.findIndex((line) => !line.startsWith(" ")), over = heading.slice(0, from < 0 ? undefined : from), isNames = (line: string): boolean => /^(?: | {3})\S/.test(line) && line.trim().split(/ {4}/).every((name) => Bun.stringWidth(name) <= 16);
+  const tabs = over.findLastIndex((line, at) => line.trim().split(/ {4}/).at(-1) === "Submit" && over.slice(0, at + 1).every(isNames)) + 1;
   // at the right edge it says that there is more of the question
   const words = heading.slice(tabs), cut = words.some((line) => / {2,}…$/.test(line)), text = asProse(paragraphs(words), columns).replace(/ {2,}…/g, " …");
   if (!/(?:⏎|Enter|\u{f0311}) \w/u.test(joined(keys)) || !text) return null;
