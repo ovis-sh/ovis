@@ -180,8 +180,7 @@ export const AGENT_WAYS: Ways = {
     await see(news.getByText("Stopped on an error"));
   } },
 
-  // in two walks: each choice is made in the settings and looked at twice, and WebKit on a small computer takes nine seconds for one
-  ...Object.fromEntries(([["the Herdr app's, those of Ovis and points", ["herdr", "classic", "dots"]], ["those of earlier Ovis and symbols, and what an agent at rest has", ["earlier", "symbols"]]] as const).map(([which, chosen]): [string, Ways[string]] => [`the signs of the agents are drawn as somebody chose in the list, on the tabs and in the head, at once and after a reload, and are heard as the same words: ${which}`, { ...DESK, async walk({ page, pc, open }) {
+  "the signs of the agents are drawn as somebody chose in the list, on the tabs and in the head, at once and after a reload, and are heard as the same words": { ...DESK, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("retry", { background: true });
     pc.change("count", { failed: true });
@@ -196,7 +195,7 @@ export const AGENT_WAYS: Ways = {
       symbols: { blocked: "×", failed: "!", done: "✓", working: "◐", background: "◐" }, herdr: { blocked: "!", failed: "icon", done: "point behind", working: "turns", background: "ring behind" },
     };
     await see(tabs);
-    for (const signs of chosen) {
+    for (const signs of ["herdr", "classic", "dots", "earlier", "symbols"] as const) {
       const is = looks[signs], all = async (): Promise<void> => {
         const wanted = [`Question: ${is.blocked}`, `Stopped on an error: ${is.failed}`, `Done: ${is.done}`, `Working: ${is.working}`, `Working: ${is.working}`, `Background: ${is.background}`].sort();
         let now: string[] = [];
@@ -214,7 +213,6 @@ export const AGENT_WAYS: Ways = {
       await page.reload();
       await all();
     }
-    if (chosen[0] === "herdr") return;
     // one at rest whose jobs go on has the sign of those
     pc.change("retry", { status: "idle", background: undefined, backgroundCount: 1 });
     await draws(tabs, ["Question: ×", "Done: ✓", "Background: ◐"]);
@@ -228,7 +226,7 @@ export const AGENT_WAYS: Ways = {
     await signed(page, SIGNS.classic);
     await open("/pane/pay");
     await draws(tabs, ["Question: ?"]);
-  } }])),
+  } },
 
   ...Object.fromEntries((["dark", "light", "own"] as const).map((theme): [string, Ways[string]] => [`with the signs of earlier Ovis an agent at work has a point that grows lighter and darker, all of them as one and in the colour of the theme, stands where less is to move, and is told from the ring of work in the background: ${{ dark: "a dark one", light: "a light one", own: "one that somebody brought along" }[theme]}`, { async walk({ page, pc, open }) {
     pc.gone("question:q1");
