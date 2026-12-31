@@ -1,5 +1,5 @@
 import { isAbsolute, join } from "node:path";
-import type { Command, Running } from "../agent.ts";
+import type { Agent, Command, Running } from "../agent.ts";
 import { files, json, listed, own, skills, upwards } from "../commands.ts";
 import { homedir, run, settingsOf } from "../homes.ts";
 
@@ -20,8 +20,8 @@ const written = async (folder: string): Promise<Command[]> => (await Promise.all
 /** The version of the one that this `PATH` finds, null while nobody knows. */
 const versions = new Map<string, Promise<string | null>>();
 const isFrom = (version: string, since: string): boolean => Bun.semver.order(version, since) >= 0;
-/** The commands of the one that works in `folder`, and which of them are skills of its first version. */
-async function known(folder: string, processes: Running["processes"]): Promise<{ all: Command[]; skilled: Command[] }> {
+/** The commands of the one that works in `folder`, and which of them are its own, and which are skills of its first version. */
+async function known(folder: string, processes: Running["processes"]): Promise<{ all: Command[]; its: Command[]; skilled: Command[] }> {
   const project = await upwards(folder), itself = processes.filter(({ argv }) => argv.slice(0, 2).some((word) => /(?:^|[\\/])\.?opencode(?:\.exe)?$/i.test(word)));
   // a shell that started it with settings of its own has others. Where nobody may see what it was given, ours count
   const given = (await Promise.all((itself.length > 0 ? itself : processes).map(({ pid, argv }) => settingsOf(pid, argv)))).find((one) => one), told = (name: string): string => (given?.(name) ?? process.env[name]) || "", isOn = (name: string): boolean => /^(?:1|true)$/.test(told(name));
@@ -40,14 +40,14 @@ async function known(folder: string, processes: Running["processes"]): Promise<{
     Promise.all(places.flatMap((at) => ["commands", "command"].map((kind) => files(join(at, kind), { between: "/" })))),
     isSecond !== false ? [] : Promise.all([...places.flatMap((at) => ["skills", "skill"].map((kind) => join(at, kind))), ...shared.map((at) => join(at, "skills"))].map((root) => skills(root, { deep: 4, strict: true }))),
   ]);
-  const skilled = isSecond === false ? [...ofSkills.flat(), ...isFrom(version!, "1.14.46") ? [BROUGHT] : []] : [];
-  return { all: listed(own(isSecond ? { ...OWN, ...SECOND } : OWN), ofSettings.flat(), ofFiles.flat(), skilled), skilled };
+  const skilled = isSecond === false ? [...ofSkills.flat(), ...isFrom(version!, "1.14.46") ? [BROUGHT] : []] : [], its = own(isSecond ? { ...OWN, ...SECOND } : OWN);
+  return { all: listed(its, ofSettings.flat(), ofFiles.flat(), skilled), its, skilled };
 }
 export const commands = async (folder: string, processes: Running["processes"] = []): Promise<Command[]> => (await known(folder, processes)).all;
 
-export async function hasRow(name: string, { folder, processes }: Pick<Running, "folder" | "processes">, isElsewhere: boolean): Promise<boolean | null> {
+export async function hasRow(name: string, { folder, processes }: Pick<Running, "folder" | "processes">, isElsewhere: boolean): ReturnType<NonNullable<Agent["hasRow"]>> {
   // of another PC neither its version nor its files are here
   if (isElsewhere) return null;
-  const { all, skilled } = await known(isAbsolute(folder) ? folder : homedir(), processes), one = all.find((one) => one.name === name);
-  return one ? !skilled.includes(one) : null;
+  const { all, its, skilled } = await known(isAbsolute(folder) ? folder : homedir(), processes), one = all.find((one) => one.name === name);
+  return !one ? null : skilled.includes(one) ? "none" : its.includes(one) ? "own" : "added";
 }

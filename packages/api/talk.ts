@@ -481,7 +481,7 @@ export class Talk {
         // "@src/a" last leaves the agent's list of files open, "$review" that of its skills, and Enter would take one of those; behind "\" it is a new line
         const isOpen = /(?:^|\s)(?:[@$]\S*|@"[^"\n]*")$|\\$/.test(told), hasRow = alone === undefined ? null : await look.agent?.hasRow?.(alone, await this.runtime.running(pane), this.runtime.elsewhere !== undefined) ?? null;
         // where nothing that can be pressed keeps it for later, Enter would have it read at once
-        const words = isOpen || hasRow === false ? `${told} ` : told, command = words.startsWith("/"), key = await this.#sendsBy(pane, look, command);
+        const words = isOpen || hasRow === "none" ? `${told} ` : told, command = words.startsWith("/"), key = await this.#sendsBy(pane, look, command);
         return key ? { told, words, command, key, hasRow } : "working";
       };
       // what is there gives way only to what can go
@@ -569,18 +569,20 @@ export class Talk {
         return null;
       };
       // Enter takes the chosen row of an open list, which is another command where it has none of this name. Where none was ever open for it, nobody can tell
-      const [, name = ""] = /^\/(\S+)$/.exec(words) ?? [], own = (now: Look | null): boolean | null => now && name ? agent?.takes?.(now.screen, name, hasRow === true) ?? null : null;
+      const [, name = ""] = /^\/(\S+)$/.exec(words) ?? [], own = (now: Look | null): number | null => now && name ? agent?.takes?.(now.screen, name, hasRow !== null) ?? null : null;
       let wasOpen = own(pasted.look) !== null;
-      const list = name && agent?.takes ? await this.#see(pane, (now) => { const is = own(now); wasOpen ||= is !== null; return ready(now) && is === true; }, 1, DRAWN_MS) : undefined;
+      const list = name && agent?.takes ? await this.#see(pane, (now) => { const rows = own(now); wasOpen ||= rows !== null; return ready(now) && Boolean(rows); }, 1, DRAWN_MS) : undefined;
       if (list && !list.seen && wasOpen) return await stopped(list.look);
-      const not = await mayNot((now) => ready(now) && (list?.seen ? own(now) === true : own(now) !== false));
+      const not = await mayNot((now) => ready(now) && (list?.seen ? Boolean(own(now)) : own(now) !== 0));
       if (not) return not;
       if (agent?.clears?.(words)) this.#clears.set(pane, { from: into, at: Date.now(), run: this.run() });
-      await this.#press(pane, key, access, given.run);
+      // of two rows one is the added one, which is meant then: behind a blank the list lets go of both, and Enter carries that one out
+      const first = hasRow === "added" && Number(own(list?.look ?? null)) > 1 ? "space" : key;
+      await this.#press(pane, first, access, given.run);
       // a list that has let go of the command and left it in the line has only written it down. The key that keeps one for later does both at once, or nothing.
       // To the sign, as another command may have the same letters
       const isWritten = (now: Look | null): boolean => now !== null && ready(now) && own(now) === null && bare(typedIn(now)) === bare(words);
-      if (list?.seen && key === "enter" && isWritten((await this.#see(pane, (now) => !now || line(now) !== "draft" || isWritten(now), 2, DRAWN_MS)).look)) {
+      if (list?.seen && (first !== key || key === "enter") && isWritten((await this.#see(pane, (now) => !now || line(now) !== "draft" || isWritten(now), 2, DRAWN_MS)).look)) {
         const not = await mayNot(isWritten);
         if (not) return not;
         await this.#press(pane, key, access, given.run);

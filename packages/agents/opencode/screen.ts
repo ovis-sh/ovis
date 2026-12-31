@@ -151,13 +151,14 @@ const ROWS: ReadonlyMap<string, string> = new Map(Object.entries({ sessions: ["r
  * `Agent.takes`. The row that Enter takes has another ground than the line under the list; without colours it is the first, as
  * whenever the list is made anew. A name without room is cut in its midst.
  */
-export function takes(screen: Screen, name: string, isWhole = false): boolean | null {
+export function takes(screen: Screen, name: string, isWhole = false): number | null {
   const lines = linesOf(screen), { from, isListed } = edgesOf(lines), inside = (row = ""): Cell[] => { const all = cells(row); return all.slice(all.findIndex(({ char }) => char === "┃") + 1); };
   if (from === 0) return null;
   const all = screen.split(/\r?\n/), rows = all.slice(lines.findLastIndex((line, at) => at < from && !isListed(line)) + 1, from).map(inside), ground = inside(all[from])[0]?.back;
-  const others = rows.filter(([first]) => first?.back !== ground), row = words(others.length === 1 ? others[0]! : rows[0]!).normalize("NFC").toLowerCase(), called = name.normalize("NFC").toLowerCase();
-  const [head = "", tail] = (/^ *\/(\S*)/.exec(row)?.[1] ?? "").split("…");
-  return tail !== undefined ? head !== "" && called.startsWith(head) && called.endsWith(tail) : [called, ROWS.get(called)].includes(head) || (!isWhole && head.startsWith(called));
+  const others = rows.filter(([first]) => first?.back !== ground), named = (row: readonly Cell[]): string[] => (/^ *\/(\S*)/.exec(words(row).normalize("NFC").toLowerCase())?.[1] ?? "").split("…"), called = name.normalize("NFC").toLowerCase();
+  const isIt = ([head = "", tail]: string[]): boolean => tail === undefined && [called, ROWS.get(called)].includes(head), chosen = named(others.length === 1 ? others[0]! : rows[0]!), [head = "", tail] = chosen;
+  if (isIt(chosen)) return rows.map(named).filter(isIt).length;
+  return Number(tail !== undefined ? head !== "" && called.startsWith(head) && called.endsWith(tail) : !isWhole && head.startsWith(called));
 }
 
 /** The line to write on: a box closed by `╹▀▀▀`, its last line saying who works with which model. */

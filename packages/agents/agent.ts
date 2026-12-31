@@ -201,16 +201,18 @@ interface Known {
   /** What it does for a message that starts with `/` and one of these names, in `folder`. The pane's `processes`, and its conversation where that is known, tell which of a person's settings they have. */
   commands?(folder: string, processes: Running["processes"], record?: string): Promise<Command[]>;
   /**
-   * For one whose list of commands is open while one stands in its line, and whose Enter takes the chosen row then: whether that is
-   * `name`, or begins so where it is not `isWhole`, and null where no such list is. Where it has no command of that name the list may
-   * have any other one first. What is to have words behind it the list only writes down, and closes: one more Enter carries it out.
+   * For one whose list of commands is open while one stands in its line, and whose Enter takes the chosen row then: how many rows are
+   * `name` where the chosen one is, or begins so and is not `isWhole`; 0 where that is another command, which any may be where it has
+   * none of that name, and null where no such list is. What is to have words behind it the list only writes down, and closes: one more
+   * Enter carries it out.
    */
-  takes?(screen: Screen, name: string, isWhole?: boolean): boolean | null;
+  takes?(screen: Screen, name: string, isWhole?: boolean): number | null;
   /**
-   * Whether that list has a row for the command of this name. False for one that is there all the same: a blank behind it closes the
-   * list, and Enter carries it out then. null where nobody here knows of one: a blank may make words to the model of it. `isElsewhere` as for `queueKey`.
+   * Whose row that list has for the command of this name: its own, or that of one which somebody added, beside which may be one of its
+   * own too. "none" for one that is there all the same: a blank behind it closes the list, and Enter carries it out then, as it does
+   * the added one of two. null where nobody here knows of one: a blank may make words to the model of it. `isElsewhere` as for `queueKey`.
    */
-  hasRow?(name: string, running: Running, isElsewhere: boolean): Promise<boolean | null>;
+  hasRow?(name: string, running: Running, isElsewhere: boolean): Promise<"own" | "added" | "none" | null>;
 
   /** Its own record of what was said. */
   records?: Records;

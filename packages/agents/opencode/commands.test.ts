@@ -38,14 +38,14 @@ it.skipIf(process.platform === "win32")("offers what its first version brings al
       const stands = async ({ pid }: { pid: number }): Promise<void> => { while (!(await Bun.file(`/proc/${pid}/environ`).text()).includes("PATH=")) await Bun.sleep(1); };
       try { await Promise.all([runs, shell].map(stands)); await offered(); expect([await others(["opencode"]), await others(["node", "/usr/bin/opencode"]), await others(["another"])]).toEqual([false, false, true]); } finally { for (const one of [runs, shell]) { one.kill(); await one.exited; } }
     }
-    // its list has a row for each but the skills, unless one is called as another command. Of `/nobodys` nobody knows, nor of any on another PC
+    // its list has a row for each but the skills, unless one is called as another command, and one of its own for one of them. Of `/nobodys` nobody knows, nor of any on another PC
     put("shop/.opencode/command/ship.md", "Do it"); put("shop/.opencode/command/shared.md", "Do it");
     const ASKED = ["init", "ship", "shared", "own", "of-claude", "customize-opencode", "nobodys"];
-    const rows = async (isElsewhere = false): Promise<(boolean | null)[]> => await Promise.all(ASKED.map(async (name) => await hasRow(name, { folder: join(home, "shop"), processes: [] }, isElsewhere)));
+    const rows = async (isElsewhere = false): Promise<(string | null)[]> => await Promise.all(ASKED.map(async (name) => await hasRow(name, { folder: join(home, "shop"), processes: [] }, isElsewhere)));
     await offered();
-    expect([await rows(), await rows(true)]).toEqual([[true, true, true, false, false, false, null], ASKED.map(() => null)]);
+    expect([await rows(), await rows(true)]).toEqual([["own", "added", "added", "none", "none", "none", null], ASKED.map(() => null)]);
     // one that is older brings no skill along, and the second version has all of them elsewhere
-    for (const [version, all, has] of [["1.14.45", ["of-claude", "own"], [true, true, true, false, false, null, null]], ["2.4.5", [], [true, true, true, null, null, null, null]]] as const) {
+    for (const [version, all, has] of [["1.14.45", ["of-claude", "own"], ["own", "added", "added", "none", "none", null, null]], ["2.4.5", [], ["own", "added", "added", null, null, null, null]]] as const) {
       put(`${version}/opencode`, `#!/bin/sh\necho ${version}\n`, 0o755);
       expect([version, await names({ PATH: `${join(home, version)}:${before["PATH"]}` }), await rows()]).toEqual([version, [...all], [...has]]);
     }
