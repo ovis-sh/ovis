@@ -50,30 +50,33 @@ function placesIn(box: HTMLElement, names: Names): Range[] {
   return all;
 }
 
-/** By where a PC tells them, the names that it told last. They hold until it has told them anew, so that a chat which is opened again has them at once. */
-const told = new Map<string, { names: Names; asked: number; comes: Promise<void> }>();
+/** By where a PC tells them, the names that it told last, and who draws by them. They hold until it has told them anew, so that a chat which is opened again has them at once. */
+const told = new Map<string, { names: Names; asked: number; draws: Set<() => void> }>();
 /** So long nobody asks again. */
 const HOLDS_MS = 60_000;
-function ask(at: string): Promise<void> {
-  const last = told.get(at);
-  if (last && Date.now() - last.asked < HOLDS_MS) return last.comes;
-  const now = { names: last?.names ?? new Map<string, boolean>() as Names, asked: Date.now(), comes: Promise.resolve() };
-  now.comes = fetch(at, { signal: within(PATIENCE_MS) }).then(async (answer) => {
-    // an agent without a list has none
-    if (answer.ok) now.names = new Map(Commands.parse(await answer.json()).commands.map(({ name, sign, inside }) => [(sign ?? "/") + name, inside === true]));
-  }).catch(() => { now.asked = 0; });
+function namesAt(at: string): { names: Names; draws: Set<() => void> } {
+  const now = told.get(at) ?? { names: new Map(), asked: 0, draws: new Set() };
   told.set(at, now);
-  return now.comes;
+  if (Date.now() - now.asked < HOLDS_MS) return now;
+  now.asked = Date.now();
+  fetch(at, { signal: within(PATIENCE_MS) }).then(async (answer) => {
+    // an agent without a list has none
+    if (!answer.ok) return;
+    now.names = new Map(Commands.parse(await answer.json()).commands.map(({ name, sign, inside }) => [(sign ?? "/") + name, inside === true]));
+    for (const draw of now.draws) draw();
+  }).catch(() => { now.asked = 0; });
+  return now;
 }
 
-/** Marks what stands in `box` of the names that are told `at` that address, also once it is drawn anew, until what it gives back is called. */
+/** Marks what stands in `box` of the names that are told `at` that address, also once it is drawn anew or the names are others, until what it gives back is called. */
 export function mark(box: HTMLElement, at: string): () => void {
-  let places: Range[] = [], over = false;
+  const known = namesAt(at);
+  let places: Range[] = [];
   const clear = (): void => { for (const place of places) MARKED?.delete(place); };
-  const draw = (): void => { clear(); places = placesIn(box, told.get(at)?.names ?? new Map()); for (const place of places) MARKED?.add(place); };
+  const draw = (): void => { clear(); places = placesIn(box, known.names); for (const place of places) MARKED?.add(place); };
+  known.draws.add(draw);
   draw();
-  void ask(at).then(() => { if (!over) draw(); });
   const changes = new MutationObserver(draw);
   changes.observe(box, { childList: true, characterData: true, subtree: true });
-  return () => { over = true; changes.disconnect(); clear(); };
+  return () => { known.draws.delete(draw); changes.disconnect(); clear(); };
 }

@@ -339,6 +339,9 @@ export function found(sent: readonly Sent[], view: Of): Map<string, string | num
 const UNWRITTEN = /^\s*(?:\/[^\s/]*(?:\s|$)|[!<]|\$\$?\s|[.c]\s*$)/;
 export const isUnwritten = ({ what }: Sent): boolean => what.kind === "message" && UNWRITTEN.test(what.text);
 
+/** Whether it may call a command or a skill, so that the names of the agent's own are asked for (called.ts). */
+export const mayCall = (text: string): boolean => /(?:^|[^\w/.:~$@#\\-])[/$]\S/.test(text);
+
 /** By what they are here, the words of the messages from here. */
 const ownIn = (sent: readonly Sent[], has: Places): Map<string | number | undefined, string> => new Map(sent.flatMap(({ request, what, entry = has.get(request) }) => what.kind === "message" ? [[entry, words(what.text)] as const] : []));
 

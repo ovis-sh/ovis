@@ -25,7 +25,7 @@ import { Folded, NoteRow, Tries } from "./notes.tsx";
 import { Answer, keepLast, useOpened } from "./left-open.ts";
 import { sharedEnds } from "./paths.ts";
 import type { ChatReader } from "./reader.ts";
-import type { Row, UnreadRow } from "./rows.ts";
+import { mayCall, type Row, type UnreadRow } from "./rows.ts";
 import { upTo } from "./scroll.ts";
 import { toolsOf, type TurnRow } from "./turns.ts";
 
@@ -108,8 +108,6 @@ function Foot(what: { text: string; at: number | null; own?: boolean }) {
 /** Where the PC tells the commands and skills of the pane's agent, which stand out in what somebody said; null where nobody asks. */
 export const NamesAt = createContext<string | null>(null);
 const useCalled = later(() => import("./called.ts"));
-/** What may be one of them, and no price. */
-const CALLS = /(?:^|[^\w/.:~$@#\\-])[/$][^\s\d]/;
 
 /** So long a message of one's own is shown by its beginning. */
 const LONG_LINES = 12, LONG_SIGNS = 900;
@@ -128,7 +126,7 @@ function Said({ text }: { text: string }) {
     sizes.observe(box);
     return () => sizes.disconnect();
   }, [long, open, text]);
-  const names = useContext(NamesAt), calls = names !== null && CALLS.test(text), called = useCalled(calls);
+  const names = useContext(NamesAt), calls = names !== null && mayCall(text), called = useCalled(calls);
   useLayoutEffect(() => calls ? called?.mark(words.current!, names) : undefined, [called, calls, names, text]);
   const fold = (): void => { setOpen(!open); if (open) upTo(words.current!); };
   return <>
