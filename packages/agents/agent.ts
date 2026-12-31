@@ -154,8 +154,12 @@ interface Known {
   tells?(record: string | null, hear: (written: Written | null) => void): () => void;
   /** The next message it proposes by itself. */
   suggestion?(screen: Screen): string | null;
-  /** The key, or two parted by a space, that keeps a message for after this turn, where Enter does something else with it. */
-  queueKey?: string;
+  /**
+   * The key, or two parted by a space, that keeps a message for after this turn, where Enter does something else with it. One
+   * that is not the same everywhere, or that a person can set, is asked for by the pane: any of these does it, and none where
+   * nothing does. `isElsewhere`: it runs on another PC, whose files are not here.
+   */
+  queueKey?: string | ((running: Running, isElsewhere: boolean) => Promise<readonly string[]>);
   /** Its queue takes a command for words to the model: while it works one goes in with Enter, which has it done at once, as in its terminal. */
   queuesWords?: true;
   /** How many messages wait in its own queue, for an agent that shows their number, or a part of each, in place of all their words. */

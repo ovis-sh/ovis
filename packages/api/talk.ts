@@ -493,12 +493,15 @@ export class Talk {
       const words = /(?:^|\s)(?:[@$]\S*|@"[^"\n]*")$|\\$/.test(told) ? `${told} ` : told;
       if (held === null || !told) return { result: "refused", why: held === null ? "no_input" : "failed" };
       if (mayRun(agentNow, text)) return { result: "refused", why: "command" };
+      const command = words.startsWith("/"), key = await this.#sendsBy(pane, before, command);
+      // nothing that can be pressed keeps it for later, and Enter would have it read at once
+      if (!key) return { result: "refused", why: "working" };
 
       if (await hasLeft() || this.#isAnother(given.run)) return { result: "refused", why: "conversation" };
       access?.throwIfAborted();
       typed = true;
       this.writes(pane);
-      const command = words.startsWith("/"), prev = this.#said.get(pane);
+      const prev = this.#said.get(pane);
       const sameTurn = prev !== undefined && (!rests(state) || (prev.before !== null && prev.before === state.mark));
       const prior = sameTurn ? prev.items : [];
       const note = { before: sameTurn ? prev.before : null, at: sameTurn ? prev.at : 0, items: [...prior, { request, text: words, ...told !== written && { written } }] };
@@ -551,7 +554,7 @@ export class Talk {
         if (!ready(now)) return await stopped(now);
       }
       if (agent?.clears?.(words)) this.#clears.set(pane, { from: into, at: Date.now(), run: this.run() });
-      await this.#press(pane, state.status === "working" && !(command && agent?.queuesWords) && agent?.queueKey || "enter", access, given.run);
+      await this.#press(pane, key, access, given.run);
 
       let empty = 0;
       const { seen, look: after } = await this.#see(pane, (now) => {
@@ -584,6 +587,14 @@ export class Talk {
     } catch {
       return typed ? { result: "unclear", place } : { result: "refused", why: this.#isAnother(given.run) ? "conversation" : "failed" };
     }
+  }
+
+  /** The key that sends what stands in the line: while the agent works one that keeps it for after that, where it has such; undefined where none can be pressed. */
+  async #sendsBy(pane: string, { state, agent }: Look, command: boolean): Promise<string | undefined> {
+    const queues = state.status === "working" && !(command && agent?.queuesWords) && agent?.queueKey || "enter";
+    if (typeof queues === "string") return queues;
+    for (const key of await queues(await this.runtime.running(pane), this.runtime.elsewhere !== undefined)) if (await this.runtime.knows?.(pane, key) ?? true) return key;
+    return undefined;
   }
 
   /** Takes out of its line what `stop` put back there, or `over`, and gives the look after that. Any other words stay, or the same with other blanks: nobody may have them. */
