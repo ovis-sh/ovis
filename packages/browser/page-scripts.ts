@@ -44,6 +44,9 @@ export const nothingScript = same("nothing", "0");
 /** And that once it is through with all that it has to do before, as with sending a form that was pressed. */
 export const turnScript = same("turn", "new Promise((goes) => { setTimeout(goes); })");
 
+/** Answered once the page has drawn itself a few times: with the second one Chrome has the frames in it where they are again. */
+export const drawsScript = same("draws", "new Promise((resolve) => { let left = 3; const next = () => { if (left-- > 0) requestAnimationFrame(next); else resolve(0); }; next(); })");
+
 export const HELPERS = String.raw`
   // what a page draws in an open shadow root is as much a part of it as all else: what it stands in, what is under it, and what a click meets there
   const up = (element) => element.parentElement ?? element.getRootNode?.().host ?? null;
@@ -597,6 +600,34 @@ export const focusedScript = same("focused", `(() => {
   let element = document.activeElement;
   while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
   return element === null || element === document.body ? null : factsOf(element);
+})()`);
+
+/**
+ * Marks that text where it ends at the caret of the field that has the keyboard, so that what is written next takes its place. Nothing where
+ * something else stands there, or where the field is in a frame of another site.
+ */
+export const overScript = script("over", z.tuple([words]), (text) => `(() => {
+  const text = ${JSON.stringify(text)};
+  let view = window, at = document.activeElement;
+  for (;;) {
+    if (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+    else if (at?.localName === "iframe" || at?.localName === "frame") {
+      if (!at.contentDocument) return;
+      view = at.contentWindow;
+      at = view.document.activeElement;
+    } else break;
+  }
+  if (at?.localName === "input" || at?.localName === "textarea") {
+    // one of a kind without a caret, as for a number, says null
+    const to = at.selectionStart;
+    if (to !== null && to === at.selectionEnd && at.value.slice(0, to).endsWith(text)) at.setSelectionRange(to - text.length, to);
+    return;
+  }
+  const marks = view.getSelection();
+  if (!at?.isContentEditable || !marks?.isCollapsed) return;
+  const { focusNode, focusOffset } = marks;
+  for (let left = [...text].length; left > 0; left--) marks.modify("extend", "backward", "character");
+  if (marks.toString() !== text) marks.collapse(focusNode, focusOffset);
 })()`);
 
 /**

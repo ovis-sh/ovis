@@ -1,7 +1,8 @@
 import * as z from "zod/mini";
 import type { Alert, AlertWishes, Entity, Event, OtherPc, Pane, Question } from "../wire/v1.ts";
 import { entitiesIn, keyOf, OWN_CHROME } from "../wire/v1.ts";
-import { asksToAllow, onlyForPage, plain } from "../wire/plain.ts";
+import { askedIn, asksToAllow, onlyForPage, plain } from "../wire/plain.ts";
+import { concealed } from "../wire/secrets.ts";
 import type { Counts } from "./counts.ts";
 import { Document } from "./private.ts";
 import type { Listener, Push } from "./push.ts";
@@ -275,8 +276,7 @@ export class Alerts {
 
 const tagOf = ({ id }: Pick<Source, "id">, pane: { id: string }): string => id === null ? pane.id : `${id} ${pane.id}`;
 
-/** By what it asks, for its id is another one after each start of Ovis. One that Ovis asks itself does not outlast that, and another one of the same page is of another conversation. */
-const markOf = ({ id, tool, text, about, options }: Question): string => new Bun.CryptoHasher("sha256").update(JSON.stringify([text, about, options.map(({ label }) => label), ...tool === OWN_CHROME ? [id] : []])).digest("base64url").slice(0, 16);
+const markOf = (question: Question): string => new Bun.CryptoHasher("sha256").update(askedIn(question)).digest("base64url").slice(0, 16);
 
 const WORDS = {
   en: { chrome: (pc: string, browser = "Chrome") => `Work in your own ${browser} on ${pc}?`, finished: "Finished.", failed: "Stopped on an error", question: "Waits for an answer", yes: "Yes", no: "No", computer: "You can do this at a computer." },
@@ -286,15 +286,17 @@ const WORDS = {
 };
 
 function alertOf(of: Source, { kind, mark, pane, question }: Call, { language, answers, pages }: { language: string; answers: boolean; pages: boolean }, since: number | undefined): Alert {
-  const words = language === "ko" ? WORDS.ko : language === "ja" ? WORDS.ja : language === "zh" ? WORDS.zh : WORDS.en, title = [...of.id === null ? [] : [of.name], pane.title || pane.agent?.name || "Ovis"].join(" · ");
+  const words = language === "ko" ? WORDS.ko : language === "ja" ? WORDS.ja : language === "zh" ? WORDS.zh : WORDS.en, named = [...of.id === null ? [] : [of.name], pane.title || pane.agent?.name || "Ovis"].join(" · "), title = safe(named);
   const base = { language, tag: tagOf(of, pane), mark, ...of.id !== null && { pc: of.id }, pane: pane.id, title: short(title, 200), since };
-  if (!question && pane.handed) return { kind: "call", ...base, text: `“${pane.handed.reason}”${answers && !pages ? `\n${words.computer}` : ""}`, ...answers && pages && { page: true } };
-  if (!question) return { kind: "call", ...base, text: short(pane.said ?? (words[kind]), MOST_TEXT) };
+  if (!question && pane.handed) return { kind: "call", ...base, text: `“${safe(pane.handed.reason)}”${answers && !pages ? `\n${words.computer}` : ""}`, ...answers && pages && { page: true } };
+  if (!question) return { kind: "call", ...base, text: short(safe(pane.said ?? words[kind]), MOST_TEXT) };
   const whole = [question.tool === OWN_CHROME ? words.chrome(question.topic ?? "", question.browser) : question.text, question.about ?? ""].map((text) => text.trim()).filter(Boolean).join("\n");
-  const fits = whole.length <= MOST_TEXT && whole.split("\n").length <= MOST_LINES && !/[\p{Cc}\p{Cf}]/u.test(whole.replaceAll("\n", ""));
+  const told = safe(whole), fits = told === whole && title === named && whole.length <= MOST_TEXT && whole.split("\n").length <= MOST_LINES && !/[\p{Cc}\p{Cf}]/u.test(whole.replaceAll("\n", ""));
   // to be answered here it must have a plain yes and a plain no, and what it is about must be read whole
   const answer = fits && answers ? plain(question) : null, buttons = answer ? [{ option: answer.yes, label: words.yes }, { option: answer.no, label: words.no }] : [];
-  return { kind: "call", ...base, text: short(whole || words.question, MOST_TEXT), question: question.id, buttons };
+  return { kind: "call", ...base, text: short(told || words.question, MOST_TEXT), question: question.id, buttons };
 }
 
+/** An alert lies on a locked phone, where others may read it. */
+const safe = (text: string): string => concealed(text, MOST_TEXT);
 const short = (text: string, most: number): string => { const signs = Array.from(text); return signs.length > most ? `${signs.slice(0, most - 1).join("")}…` : text; };

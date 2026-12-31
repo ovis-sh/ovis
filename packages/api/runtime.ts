@@ -54,7 +54,12 @@ export interface Running {
   /** As in `Running` of agents/agent.ts, from the host. */
   held?(agent?: string, fresh?: boolean): Claim | Promise<Claim>;
   crowded?(): boolean;
+  /** Whether this agent runs there in a command of the person's own, as a sandbox, and keeps its conversations where one without that finds them. From the host too. */
+  wrapped?(agent: string): Promise<boolean>;
 }
+
+/** Which agent has a pane though no command there says so, as only the host can find out: by what a program notes of itself, or by what runs below the `shell`, where the runtime names that alone. */
+export type Owner = (pane: { folder: string; shell: number | null; processes: Running["processes"] }) => Promise<string | undefined>;
 
 /** The program that owns the terminals: herdr 1 (herdr.ts) or herdr-core (core.ts). Nothing else in next/ knows which. */
 export interface AgyDisplay {
@@ -97,8 +102,8 @@ export interface Runtime {
   open(pane: string, wanted: Grid | null, take: boolean): Promise<Terminal>;
   /** Changes the tabs, and answers the pane it made. When it fails, the error says why, for a person. `access` ends when whoever wants it may not any more. */
   change(change: Change, access?: AbortSignal, /** Throws where another one has begun since somebody saw it: asked right before each word of a move. */ still?: () => void): Promise<string | null>;
-  /** The checkouts of the repository a workspace is in. */
-  worktrees?(workspace: string): Promise<Worktree[]>;
+  /** The checkouts of the repository a workspace is in, or of one inside its folder. */
+  worktrees?(workspace: string, repository?: string): Promise<Worktree[]>;
   /** The id it has for a pane itself, where that is not the one it tells. */
   own?(pane: string): string;
   /** The id by which the one is told that the runtime itself has as `own`; none where that is told of another one. */

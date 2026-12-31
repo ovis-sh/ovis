@@ -38,6 +38,7 @@ import { HOME, isOwn, screenAt, today } from "../way.ts";
 import { None, useAway } from "../why.tsx";
 import { t } from "../words.ts";
 import { nameOf as spaceOf, onOf } from "../workspaces.ts";
+import { useGoesOn } from "./goes-on.ts";
 import { Head } from "./head.tsx";
 import { Panes } from "./split.tsx";
 import { plusMakes, Strip, useLayout } from "./tabs.tsx";
@@ -148,6 +149,7 @@ export function PaneScreen(props: ScreenProps) {
   const count = narrow && !covered ? elsewhere.length : 0;
   const workspace = pc && pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id)), pulls = workspace?.pulls;
   const tab = pc && workspace && tabsOf(pc, workspace).find(({ shape }) => panesIn(shape).includes(pane!.id)), own = tab ? panesIn(tab.shape) : pane ? [pane.id] : [];
+  useGoesOn(pane && `${address}|${pane.id}`, own.map((id) => `${address}|${id}`), narrow);
   const home = pc && workspace ? `${pc.address}|${workspace.id}` : "", kept = useOpen(home), out = useOpen(SHOWN), busy = useRef(new Set<number>()), loaded = useBoxes(!narrow), boxFailed = useBoxes.useFailed(), noBoxes = useRef(false), latest = useRef<Element>(null), [asked, ask] = useState<string>(), [, turned] = useState(0);
   if (boxFailed) noBoxes.current = true;
   // a device that may only watch is given no files: what it had open comes back once it may, and what somebody writes in one stays. What a helper says is of its own pane alone, and so is the page in the browser of the PC
@@ -230,7 +232,7 @@ export function PaneScreen(props: ScreenProps) {
     choices={[
       ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],
       // the list's search field is out of sight
-      ...narrow || folded ? [{ icon: Search, label: t.search, keys: written("search"), act: () => { /* the list of a phone may still be on its way */ if (!press("search", narrow) && narrow) go(`${HOME}/`); } }] : [],
+      ...narrow || folded ? [{ icon: Search, label: t.search, keys: written("search"), act: () => { /* the list of a phone may still be on its way */ if (!press("search", narrow ? () => true : undefined) && narrow) go(`${HOME}/`); } }] : [],
       ...offered.filter(({ id }) => id === "find"),
       ...narrow && files ? [files] : [],
       ...narrow ? [] : changesOf,

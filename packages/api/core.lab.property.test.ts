@@ -4,6 +4,7 @@ import { extname, join } from "node:path";
 import { fc } from "../protocol/property.test-helpers.ts";
 import { Lab } from "./core-lab.fixture.ts";
 import { createNext, type Next, type Until } from "./index.ts";
+import { truly } from "./upload.ts";
 
 const name: fc.Arbitrary<string> = fc.oneof(fc.constantFrom("shot.png", "사진 1.png", "a'b \"c\" $HOME.jpg", "../../.ssh/config", ".env", "two\nlines.txt", "", "-n", `${"긴 이름 ".repeat(60)}.pdf`), fc.string({ maxLength: 12, unit: "grapheme" }));
 /** How it is sent: all of it at once, or in pieces that end at these parts of it, each of which may come twice, as after an answer that was lost. */
@@ -37,10 +38,12 @@ it.skipIf(process.platform === "win32")("hands a file for a pane on another mach
       for (const before of readdirSync(lab.files)) rmSync(join(lab.files, before));
       const { path } = await send(next, name, bytes, how);
       expect([path === undefined ? undefined : readFileSync(path).equals(bytes), readdirSync(lab.files).map((name) => join(lab.files, name)), readdirSync(lab.folder)]).toEqual([true, [path!], []]);
-      // an agent knows a picture by the end of its name
-      if (/^\.(?:png|jpg|pdf|txt)$/.test(extname(name))) expect(extname(path!)).toBe(extname(name));
+      // an agent knows a picture by the end of its name, which says what it is as on this PC
+      if (/^\.(?:png|jpg|pdf|txt)$/.test(extname(name))) expect(extname(path!)).toBe(extname((await truly(name, new Blob([bytes]).stream()))[0]));
     }), { numRuns: 60, examples: [
       ["shot.png", new Uint8Array([1, 2, 3]), "at once"], ["shot.png", new Uint8Array([1, 2, 3]), [{ to: 0.5, twice: true }]],
+      // a phone calls it by another kind than it is
+      ["shot.png", new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), "at once"],
       // more than herdr-core takes at once
       ["film.mp4", 8 * 1024 * 1024 + 5, []], ["film.mp4", 20_000_000, "at once"],
     ] });
@@ -78,11 +81,11 @@ it.skipIf(process.platform === "win32")("waits no longer for a file that falls s
   using lab = new Lab();
   const next = createNext(lab.runtime);
   try {
-    await fc.assert(fc.asyncProperty(fc.array(fc.nat({ max: 3_000 }), { maxLength: 3 }), async (parts) => {
+    await fc.assert(fc.asyncProperty(fc.constantFrom("shot.png", "notes.txt"), fc.array(fc.nat({ max: 3_000 }), { maxLength: 3 }), async (name, parts) => {
       let ends = (): void => {}, isLeft = false;
       // it has sent these, and says nothing more
       const body = new ReadableStream<Uint8Array>({ pull(to) { const size = parts.shift(); if (size === undefined) { setTimeout(() => { ends(); }, 1); return new Promise(() => {}); } to.enqueue(new Uint8Array(size + 1)); }, cancel() { isLeft = true; } }, { highWaterMark: 0 });
-      const answer = next.fetch(new Request("http://pc/v1/panes/t1/files?name=shot.png", { method: "POST", body }), (end) => { ends = end; return () => {}; });
+      const answer = next.fetch(new Request(`http://pc/v1/panes/t1/files?name=${name}`, { method: "POST", body }), (end) => { ends = end; return () => {}; });
       expect(await Promise.race([answer.then((answer) => answer!.status), Bun.sleep(2_000).then(() => "nobody answers")])).toBe(403);
       expect([isLeft, readdirSync(lab.files)]).toEqual([true, []]);
     }), { numRuns: 20 });
