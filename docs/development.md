@@ -37,7 +37,9 @@ When a job fails:
 - No Rust PTY host on the release: run **Actions → Attach the Rust PTY host** with its tag.
 - The hosted shell was not deployed: see [its deploy](#the-hosted-shells-deploy).
 - `desktop`: nothing is published before the desktop app is built and has passed its trial on each system
-  ([desktop.yml](../.github/workflows/desktop.yml)). **Re-run failed jobs** where a machine failed.
+  ([desktop.yml](../.github/workflows/desktop.yml)). **Re-run failed jobs** where a machine failed. After a change to
+  what the app carries, **Actions → Desktop app → Run workflow** on `main` signs one beforehand and has Apple
+  notarize it, and publishes nothing.
 
 Installed desktop apps take a release in stages: a quarter of them at once, all a day later. A bad one is held
 back with **Actions → Desktop rollout → Run workflow** and `0`; whoever has it by then waits for the next release.
