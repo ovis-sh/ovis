@@ -253,6 +253,21 @@ it("sends nothing into a dialog or a list that came up in the place of the line,
   }), { numRuns: 120, examples: [["claude: one row", SMALL, { quotes: 1, over: 0 }], ["claude: 2.1.354-resume.ansi", SMALL, { quotes: 10, over: 0 }], ["pi: 1.4.0-settings.ansi", SMALL, { quotes: 13, over: 2 }], ["codex: 0.179.0-model.ansi", SMALL, { quotes: 12, over: 0 }], ["grok: 1.0.92-resume.ansi", SMALL, { quotes: 22, over: 0 }]] });
 });
 
+/** Each question that was recorded, by its rows. */
+const asking = new Map(recordings().flatMap(({ agent, file }): [string, { agent: typeof agent; rows: string[] }][] => { const rows = /\.(?:txt|ansi)$/.test(file) ? readFileSync(file, "utf8").trimEnd().split(/\r?\n/) : []; return agent.question?.(rows.join("\n")) ? [[`${agent.id}: ${basename(file)}`, { agent, rows }]] : []; }));
+/** Gemini leaves its line under an approval where somebody has set that, and in a pane this low nothing in sight tells that from what a tool said. */
+const least = (of: string): number => of === "gemini: 0.74.1-approve-drawer.ansi" ? 14 : 3;
+it("types nothing into a question of any agent, however few of its last rows the pane has and whatever the runtime calls it (#8951)", async () => {
+  const lowest = (of: string, rows: number): string => asking.get(of)!.rows.slice(-Math.max(least(of), rows)).join("\n");
+  // each of them at each height of a low pane, and then through the chat at any
+  expect([...asking].flatMap(([of, { agent }]) => Array.from({ length: 22 }, (_, at) => at + 3).filter((rows) => agent.input?.(lowest(of, rows)) !== null).map((rows) => `${of} in ${rows} rows`))).toEqual([]);
+  await fc.assert(fc.asyncProperty(fc.constantFrom(...asking.keys()), fc.integer({ min: 3, max: 60 }), fc.constantFrom("idle", "done", "working", "blocked", "unknown"), message, async (of, rows, status, text) => {
+    const { talk, typed } = pane(asking.get(of)!.agent.id, () => lowest(of, rows), () => ({ status }));
+    await inNoTime(() => talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null }));
+    expect(typed).toEqual([]);
+  }), { examples: [["omp: 18.13.2-approval-grants.txt", 13, "working", "Fix it"], ["omp: 19.1.0-form-number.txt", 9, "idle", "Fix it"]] });
+});
+
 const omps = DRAWINGS.filter(({ agent }) => agent === "omp").map(nameOf), tool = fc.oneof(fc.constantFrom("bash", "ast_edit"), fc.stringMatching(/^[a-z_]{20,70}$/).map((name) => `mcp__${name}`));
 /** Keys as somebody may set them in omp: of long names a narrow pane shows no word behind them. */
 const omKey = fc.constantFrom("up", "down", "enter", "escape", "ctrl+enter", "ctrl+q", "y", "tab", "ctrl+shift+alt+pageUp", "ctrl+shift+alt+backspace"), bound = fc.oneof(fc.constant(USUAL), fc.record({ up: omKey, down: omKey, select: omKey, deny: omKey, approve: fc.uniqueArray(omKey, { minLength: 1, maxLength: 3 }) }));
