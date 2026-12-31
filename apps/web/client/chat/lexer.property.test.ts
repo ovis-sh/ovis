@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import type { Token, Tokens } from "marked";
 import { fc } from "../../../../packages/protocol/property.test-helpers.ts";
 import { numbersOf } from "./footnotes.ts";
-import { reader, tokensOf } from "./lexer.ts";
+import { reader, takenOf, tokensOf } from "./lexer.ts";
 import { pathsIn } from "./paths.ts";
 
 /** What means something in Markdown, in an address or in a path, and what stands between two of them. */
@@ -20,6 +20,7 @@ it("reads a text in the time that its length says, whatever few signs it has ove
   const took = (text: string): number => {
     const from = performance.now(), tokens = tokensOf(text);
     numbersOf((each) => { void reader.walkTokens(tokens, each); });
+    takenOf(tokens);
     void reader.walkTokens(tokens, (token: Token) => { if (token.type === "text") pathsIn(token["text"]); });
     return performance.now() - from;
   };
@@ -65,6 +66,16 @@ it("finds code in a line as the reader's own rule does, though each sign of it l
     const read = (text: string): string => shown((tokensOf(text)[0] as Tokens.Paragraph).tokens);
     expect(read(`${"[ ".repeat(100)}x ${line} *a* _b_ x`)).toBe(`${"[ ".repeat(100)}${read(`x ${line} *a* _b_ x`)}`);
   }), { numRuns: 1_000, examples: [["\\```a``"], ["``a`b``"]] });
+});
+
+it("leaves out the place where a link leads only if a link of the text takes it (#7938)", () => {
+  // a name, and how a link may write it
+  const name = fc.constantFrom<[string, string][]>(["x", "x"], ["a b", "A\n  b"], ["X y", "x\tY"], ["a\\]b", "a\\]b"], ["docs/a", "docs/A"], ["Größe", "GRÖSSE"], ["Größe", "größe"], ["kapı", "KAPı"], ["ΟΔΟΣ", "οδος"], ["a\u00a0b", "a\u00a0b"]);
+  const linked = fc.constantFrom("[N]", "[words][N]", "[*so*][N]", "[a [b] c][N]", "[N][]", "![N]", "![a picture][N]", "[![a picture][N]](https://b.dev)", "[ N ][]", "- see [N] there", "| a |\n|---|\n| [so][N] |", "> # [N]", "so[^1]\n\n[^1]: see [N]"), named = fc.constantFrom("`[N]`", "`` [ N ] ``", "\\[N]", "N", "[N](https://b.dev)", "https://b.dev/[N]", "```\n[N]\n```");
+  fc.assert(fc.property(name, fc.array(fc.oneof(linked, named), { maxLength: 4 }), ([name, again], uses) => {
+    const tokens = tokensOf(`${uses.map((use) => use.replace("N", /^[|>]/.test(use) ? again.replace(/[ \t\n]+/, " ") : again)).join("\n\n")}\n\n[${name}]: https://a.dev`), taken = takenOf(tokens);
+    expect(tokens.filter(({ type }) => type === "def").map((token) => taken.has((token as Tokens.Def).tag))).toEqual([uses.some((use) => !/^[`\\Nh]|N\]\(/.test(use))]);
+  }), { examples: [[["x", "x"], ["`[ N ]`"]], [["x", "x"], ["`[N]`"]], [["Größe", "GRÖSSE"], ["[words][N]"]]] });
 });
 
 it("takes a line separator for a sign like any other, wherever it stands in the words of a text (#547)", () => {

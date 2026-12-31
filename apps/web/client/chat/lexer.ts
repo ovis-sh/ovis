@@ -174,12 +174,16 @@ export function tokensOf(text: string, grows = false, opens: (n: number) => unkn
   } finally { isNote = isLabel = () => false; isGrowing = false; }
 }
 
-/** The names under which a text says where its links lead, of those that a link takes. */
+/** A name as the reader compares it with others: `Größe` and `GRÖSSE` are one. */
+const tagOf = (name: string): string => name.trim().replace(/[ \t\r\n]+/g, " ").toLowerCase().split("ı").map((part) => part.toUpperCase().toLowerCase()).join("ı");
+/** The names under which a text says where its links lead, of those that a link takes: `[words][name]`, `[name][]` or `[name]`. */
 export function takenOf(tokens: readonly Token[]): ReadonlySet<string> {
-  const times = new Map<string, number>(), text = tokens.some(({ type }) => type === "def") ? tokens.map(({ raw }) => raw).join("") : "";
-  for (const [, name] of text.matchAll(/\[((?:\\[^]|[^\\[\]])+)\]/g)) { const tag = name!.trim().replace(/\s+/g, " ").toLowerCase(); times.set(tag, (times.get(tag) ?? 0) + 1); }
-  // where it says so it stands once itself
-  return new Set([...times.keys()].filter((tag) => times.get(tag)! > 1));
+  const taken = new Set<string>();
+  if (tokens.some(({ type }) => type === "def")) void reader.walkTokens([...tokens], ({ type, raw }: Token) => {
+    const [, words, name] = type === "link" || type === "image" ? /^!?\[([^]*?)\](?:\[((?:\\[^]|[^\\[\]])*)\])?$/.exec(raw) ?? [] : [], own = name || words;
+    if (own) taken.add(tagOf(own));
+  });
+  return taken;
 }
 export const isHtml = ({ type }: Token): boolean => type === "html";
 /** Tags that nothing has to close. */
