@@ -6182,6 +6182,22 @@ export const WAYS: Ways = {
     equal(await chip.count(), 0);
   } },
 
+  "a formula in a passage is quoted as it was written, alone as well as with the words around it (#5257)": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.another("pay", talk({ type: "text", text: "So:\n\n$$\n  u = 1 % so\n  v = 2\n$$\n\nThe end." }));
+    await open();
+    await see(page.locator(".katex-display .katex"));
+    const quote = page.getByRole("button", { name: "Quote", exact: true }), formula = "> $$\n>   u = 1 % so\n>   v = 2\n> $$";
+    for (const [marked, wanted] of [['document.querySelector(".katex-display .katex-html")', formula], ['document.querySelector(".says:has(.katex)")', `> So:\n${formula}\n> The end.`]] as const) {
+      await box(page).fill("");
+      // what the PC tells may be drawn over what was selected
+      await until(async () => { await page.evaluate(`{ const all = ${marked}; getSelection().setBaseAndExtent(all, 0, all, all.childNodes.length); }`); await Bun.sleep(100); return quote.isVisible(); });
+      await quote.click();
+      // WebKit leaves no empty line between two paragraphs
+      equal((await box(page).inputValue()).replaceAll("\n>\n", "\n"), `${wanted}\n\n`);
+    }
+  } },
+
   "two windows that change different settings before either has heard of the other lose none of them": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     // what one window writes the other is told of only later, as on a busy PC
