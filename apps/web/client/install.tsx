@@ -43,10 +43,17 @@ const listen = (read: () => void): (() => void) => { readers.add(read); return (
 const read = (pc: PcView, over?: AbortSignal): Promise<AgentCatalogResponse | null> => fetch(pcApi(pc, "agent-catalog"), { signal: within(ANSWER_MS, over) }).then((r) => r.ok ? r.json() as Promise<AgentCatalogResponse> : null).catch(() => null);
 
 /** The installs of one PC. `there`: what the PC has now, with the agent that has come. */
-export function useInstalls(pc: PcView, there: (found: AgentCatalogResponse, agent: string) => void): { of: (agent: string) => Install | undefined; begin: (agent: string) => void } {
+export function useInstalls(pc: PcView, catalog: AgentCatalogResponse | null, there: (found: AgentCatalogResponse, agent: string) => void): { of: (agent: string) => Install | undefined; begin: (agent: string) => void } {
   useSyncExternalStore(listen, () => version);
   const latest = useRef({ there, pc }), at = (agent: string): string => `${pc.address}|${agent}`, mine = (): [string, Install][] => [...installs].filter(([key]) => key.startsWith(at("")));
   latest.current = { there, pc };
+  // Failed attempts no longer poll. Check again can find an agent the user finished installing by hand.
+  useEffect(() => {
+    for (const row of catalog?.agents ?? []) {
+      const key = at(row.id);
+      if (installs.get(key)?.is === "failed" && agentRuns(row)) keep(key, null);
+    }
+  }, [pc.address, catalog]);
   const looks = pc.connection === "live" && mine().some(([, { is }]) => is === "runs" || is === "unsure");
   useEffect(() => {
     if (!looks) return;

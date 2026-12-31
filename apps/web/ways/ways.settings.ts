@@ -491,6 +491,23 @@ export const SETTINGS_WAYS: Ways = {
     await gone(press("Try installing Codex again"));
   } },
 
+  "checking again after a manual install clears the earlier failure (#8730, #8979)": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.catalog = { ...catalogOf(["claude"]), installs: { codex: { pane_id: "count", ended: true } } };
+    await open("/settings/agents");
+    const press = (name: string) => sheet(page).getByRole("button", { name, exact: true });
+    await sheet(page).getByText("Install another agent (2)", { exact: true }).click();
+    await press("Install Codex").click();
+    await see(press("Try installing Codex again"));
+    const failure = sheet(page).getByRole("alert").getByText(/Codex did not install/);
+    await see(failure);
+    pc.catalog = catalogOf(["claude", "codex"]);
+    await press("Check again").click();
+    await see(sheet(page).getByText("Install another agent (1)", { exact: true }));
+    await gone(failure);
+    deepEqual(pc.installs, ["codex"]);
+  } },
+
   "closing an install terminal lets the user start over (#8730, #8979)": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.catalog = { ...catalogOf(["claude"]), installs: { codex: { pane_id: "count", ended: false } } };
