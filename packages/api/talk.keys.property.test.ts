@@ -238,14 +238,14 @@ it("types nothing into a line in which somebody begins to write while Ovis finds
   }), { numRuns: 60, examples: names.flatMap((name): [string, string, string, boolean][] => [[name, "half a thought", "And this too", false], [name, "half a thought", SKILLED, false], [name, "", "And this too", true], [name, "", "And this too", false]]) });
 }, 30_000);
 
-it("sends a message to each agent also where that draws itself anew at one of the looks before (#8962)", async () => {
+it("sends a message to each agent also where that draws itself anew just before, for however many looks (#8962)", async () => {
   const names = DRAWINGS.map(({ agent, of }) => `${agent} ${of}`), view = { columns: 100, rows: 40, over: ["Fix the login"] };
-  await fc.assert(fc.asyncProperty(fc.constantFrom(...names), fc.integer({ min: 1, max: 4 }), fc.constantFrom("And this too", "/compact"), fc.constantFrom(null, undefined), async (name, at, text, conversation) => {
+  await fc.assert(fc.asyncProperty(fc.constantFrom(...names), fc.integer({ min: 1, max: 4 }), fc.integer({ min: 1, max: 6 }), fc.constantFrom("And this too", "/compact"), fc.constantFrom(null, undefined), async (name, at, lasts, text, conversation) => {
     const drawing = DRAWINGS.find(({ agent, of }) => `${agent} ${of}` === name)!, went = (): boolean => typed.some((input) => "key" in input);
     let looks = 0;
-    const { talk, typed } = pane(drawing.agent, () => typed.length === 0 && ++looks === at ? "" : drawn(drawing, went() ? { ...view, over: [...view.over, text] } : view, typed.length > 0 && !went() ? { paste: text } : undefined), () => went() ? { status: "working", mark: "2" } : {});
-    expect([name, at, (await inNoTime(() => talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation }))).result]).toEqual([name, at, "delivered"]);
-  }), { numRuns: 200, examples: names.flatMap((name) => [2, 3].map((at): [string, number, "And this too", null] => [name, at, "And this too", null])) });
+    const { talk, typed } = pane(drawing.agent, () => typed.length === 0 && ++looks >= at && looks < at + lasts ? "" : drawn(drawing, went() ? { ...view, over: [...view.over, text] } : view, typed.length > 0 && !went() ? { paste: text } : undefined), () => went() ? { status: "working", mark: "2" } : {});
+    expect([name, (await inNoTime(() => talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation }))).result]).toEqual([name, "delivered"]);
+  }), { numRuns: 200, examples: names.flatMap((name) => ([[1, 6], [2, 4], [3, 1]] as const).map(([at, lasts]): [string, number, number, "And this too", null] => [name, at, lasts, "And this too", null])) });
 }, 30_000);
 
 it("types nothing where a question stood, though somebody has answered that once Ovis knows how the message goes (#8962)", async () => {
