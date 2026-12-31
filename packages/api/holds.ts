@@ -4,8 +4,12 @@ import { cells } from "../agents/screen.ts";
 export const squeezed = (text: string): string => Bun.stripANSI(text).normalize("NFC").replace(/[^\p{L}\p{N}!-~]+/gu, "");
 /** Its words without what parts them: a line wraps them as it likes. */
 export const bare = (text: string): string => text.normalize("NFC").replace(/\s+/g, "");
-/** Its letters and digits alone, which every program draws as they are. A tab may stand there as `^I`, on one row or two. */
-export const letters = (text: string): string => text.normalize("NFC").replace(/\^\s*I/g, " ").replace(/[^\p{L}\p{N}]+/gu, "");
+/** Words as they were written, where a tab may stand as `^I`, on one row or two. */
+const plain = (text: string): string => text.normalize("NFC").replace(/\^\s*I/g, " ");
+/** Its letters and digits alone, which every program draws as they are. */
+export const letters = (text: string): string => plain(text).replace(/[^\p{L}\p{N}]+/gu, "");
+/** The same with its signs, as far as a keyboard has them, but without those that a program may change in a path: Gemini puts an "@" before one, and a "\" before a blank in it. */
+const signed = (text: string): string => squeezed(plain(text)).replace(/[@'"`\\]/g, "");
 
 /** What tells such words again: their letters, or all their signs where they have none. */
 const telling = (words: string): ((text: string) => string) => letters(words) ? letters : bare;
@@ -18,6 +22,8 @@ const PICTURE = /\[(?:image|svg|pdf|video|audio|file)\b[^[\]]*\]/gi;
 const FOLDS = 100;
 /** By so many rows of their end, or so many letters, words are known where a line has no room for the others. */
 const ENDS = 3, MANY = 40;
+/** With fewer letters than this their signs tell words too: `a != b` is not `a = b`. */
+const FEW = 6;
 
 /** Whether that sign is one for these words. Each program has so many blanks for a tab, and counts a sign of two units as one or two. */
 function counts(sign: string, words: string): boolean {
@@ -34,6 +40,23 @@ function folds(line: string, ...texts: readonly string[]): boolean | undefined {
   return signs.length > 0 ? signs.some((sign) => texts.some((text) => counts(sign, text))) : undefined;
 }
 
+/**
+ * Whether the signs before the first letter in sight are those that these words have there. With one more they are no message: behind a "!"
+ * the agent runs them in the shell, behind a "/" as a command of its own, and behind an "&" Devin hands them to its cloud. The rows over it
+ * may be out of sight.
+ */
+function begins(line: string, words: string): boolean {
+  const here = signed(/^[^\p{L}\p{N}]*/u.exec(plain(line))![0]);
+  let hidden = letters(words).length - letters(line).length;
+  for (const [, signs = "", part = ""] of plain(words).matchAll(/([^\p{L}\p{N}]*)([\p{L}\p{N}]+|$)/gu)) {
+    if (hidden < part.length || part === "") return (hidden > 0 ? "" : signed(signs)).endsWith(here);
+    hidden -= part.length;
+  }
+  return false;
+}
+/** Whether what stands there is all of these words. */
+const isAll = (typed: string, words: string): boolean => letters(typed) === letters(words) && (letters(words).length < FEW ? signed(typed) === signed(words) : begins(typed, words));
+
 /** A path that somebody wrote, and how the name of a picture ends. */
 const PATH = /^\s*\S*[\\/]/, NAMED = /\.(?:png|jpe?g|gif|webp|bmp|heic|svg|pdf)["'`]?\s*$/i;
 /** In the place of a path that was taken out. No control character is ever typed. */
@@ -49,7 +72,7 @@ function pictured(typed: string, words: string, paths: readonly string[]): boole
     for (const path of [...paths, ...own]) if (!here.includes(letters(path)) && rest.includes(path)) { rest = rest.replace(path, GONE); taken++; }
     // a sign that somebody wrote themselves is one of their words
     if (taken === 0 || signs(typed) !== taken + (isFolded ? 0 : signs(words))) return false;
-    if (!isFolded) return letters(others) === letters(rest.replace(PICTURE, " "));
+    if (!isFolded) return isAll(others, rest.replace(PICTURE, " "));
     // no recording tells whether a row that had nothing but the path goes with it
     const whole = rest.split("\n").filter((row) => !row.includes(GONE) || row.replaceAll(GONE, "").trim()).join("\n");
     return folds(others, rest.replaceAll(GONE, ""), whole.replaceAll(GONE, "")) === true;
@@ -57,30 +80,13 @@ function pictured(typed: string, words: string, paths: readonly string[]): boole
 }
 
 /**
- * Whether a sign stands before what is in sight of these words that is none of theirs and gives them to somebody else: behind a "!" of the
- * program's the agent runs them as a command, and behind an "&" Devin hands them to its cloud. A row of theirs may begin with one, where the
- * rows over it are out of sight.
- */
-function goesElsewhere(typed: string, words: string): boolean {
-  const [sign] = /^[!&]/.exec(typed) ?? [];
-  if (!sign) return false;
-  const all = Array.from(words.normalize("NFC"));
-  let at = all.length;
-  for (let left = Array.from(letters(typed)).length; left > 0 && at > 0;) if (letters(all[--at]!)) left--;
-  return !/[^\p{L}\p{N}]*$/u.exec(all.slice(0, at).join(""))![0].includes(sign);
-}
-
-/**
  * Whether the line of an agent that reads so holds these words and nothing else. Their letters tell it: where a row ends, and
- * what is drawn for any other sign, is each program's own. `paths`: those of the files that go along, as the words have them.
+ * what is drawn for most other signs, is each program's own. `paths`: those of the files that go along, as the words have them.
  */
 export function holds(line: string, words: string, paths: readonly string[] = []): boolean {
-  const typed = line.trim(), here = letters(typed), ours = letters(words);
-  if (goesElsewhere(typed, words)) return false;
-  // without a letter all signs count, but for those that a terminal draws in its own way, as an emoji
-  if (here === ours) return ours !== "" || bare(typed) === bare(words) || (typed !== "" && squeezed(words) === "");
-  const of = telling(typed);
-  return folds(typed, words) ?? (pictured(typed, words, paths) || typed !== "" && of(words).endsWith(of(typed)) && (typed.split("\n").length >= ENDS || here.length >= MANY));
+  const typed = line.trim(), of = telling(typed);
+  if (typed === "") return false;
+  return isAll(typed, words) || (folds(typed, words) ?? (pictured(typed, words, paths) || of(words).endsWith(of(typed)) && begins(typed, words) && (typed.split("\n").length >= ENDS || letters(typed).length >= MANY)));
 }
 
 /** The letters of these rows, each with how it looks: "" for the terminal's own look. */
@@ -90,7 +96,7 @@ const drawnIn = (rows: readonly string[], of: (text: string) => string): { sign:
 /** Whether what stands there behind these words looks otherwise than they do: the program proposes how they may go on, or left a letter of its own, and nobody typed that. */
 export function proposes(screen: string, line: string, words: string): boolean {
   const of = telling(words), here = of(line), ours = of(words);
-  if (here.length <= ours.length || !here.startsWith(ours)) return false;
+  if (here.length <= ours.length || !here.startsWith(ours) || !begins(line, words)) return false;
   const drawn = drawnIn(screen.split(/\r?\n/), of), at = drawn.map(({ sign }) => sign).join("").lastIndexOf(here) + ours.length;
   return at >= ours.length && drawn.slice(at, at + here.length - ours.length).every(({ look }) => look !== "" && look !== drawn[at - 1]?.look);
 }
@@ -103,5 +109,5 @@ export function fills(screen: string, words: string): boolean {
   const rows = screen.split(/\r?\n/), rules = rows.flatMap((row, at) => /^─{8,}/.test(Bun.stripANSI(row)) ? [at] : []), those = rows.slice((rules.at(-2) ?? -1) + 1, rules.at(-1)).filter((row) => Bun.stripANSI(row).trim());
   const text = Bun.stripANSI(those.join("\n")), of = telling(text), drawn = drawnIn(those, of), here = drawn.map(({ sign }) => sign).join("");
   // its sign stands before the first one where all of them are in sight
-  return here !== "" && !goesElsewhere(text.replace(/^\s*(?:[^\s!-~]|>)?\s*/, ""), words) && of(words).endsWith(here) && new Set(drawn.map(({ look }) => look)).size === 1 && (those.length >= ENDS || here.length >= MANY);
+  return here !== "" && of(words).endsWith(here) && begins(text.replace(/^\s*(?:[^\s!-~]|>)?\s*/, ""), words) && new Set(drawn.map(({ look }) => look)).size === 1 && (those.length >= ENDS || here.length >= MANY);
 }

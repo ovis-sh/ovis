@@ -20,12 +20,13 @@ function box(lines: readonly string[]): { top: number; end: number; cut: boolean
   return top < 0 || !(cut || LINE.test(first)) || lines.slice(end + 1).some((line) => RULE.test(line)) || (RULE.test(lines[top - 2] ?? "") && lines.slice(Math.max(0, top - 6), top).some((line) => BESIDE.test(line))) ? null : { top, end, cut };
 }
 
-/** What stands in its line, as far as it is in sight; null where that is not on the screen. A long paste stands there by its number. */
+/** What stands in its line, as far as it is in sight, behind a "!" where it goes to a shell or to Python; null where that is not on the screen. A long paste stands there by its number. */
 export function typed(screen: Screen): string | null {
   const lines = linesOf(screen), found = box(lines);
   if (!found) return null;
   if (input(screen) === "empty") return "";
-  return lines.slice(found.top + 1, found.end).map((line, at) => (at === 0 && !found.cut ? line.replace(LINE, "") : line.slice(4)).replace(/ *[│|]$/, "")).join("\n").trimEnd();
+  const text = lines.slice(found.top + 1, found.end).map((line, at) => (at === 0 && !found.cut ? line.replace(LINE, "") : line.slice(4)).replace(/ *[│|]$/, "")).join("\n").trimEnd();
+  return /^[│|] [sp]/.test(lines[found.top + 1]!) && !/^[!$]/.test(text) ? `!${text}` : text;
 }
 
 /** The same, where that is all of it. */

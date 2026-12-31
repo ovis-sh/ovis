@@ -1,7 +1,7 @@
 import { expect, it, setSystemTime, spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { AGENTS, agentOf } from "../agents/index.ts";
+import { AGENTS, agentOf, mayRun } from "../agents/index.ts";
 import { type Drawing, DRAWINGS, drawn, type Held, isKnown, type View } from "../agents/pastes.fixture.ts";
 import { recordings } from "../agents/recordings.ts";
 import { fc } from "../protocol/property.test-helpers.ts";
@@ -11,7 +11,7 @@ import { pane } from "./talk.fixture.ts";
 const PLAIN = ["Fix the login", "hi", "y", "ok", "no", "this", "cancel", "환불 버튼을 누르면", "안녕하세요", "환불되는 문제가 있어요.", "ログイン画面を直して", "请修复登录页面", "Look at this:", "1", "42"];
 const ODD = [
   "(2/2) say what is there", "It says: press Enter to confirm, esc to cancel", "Esc to cancel · Tab to amend", "❯ 1. Yes", "› 2. No, and say why", "→ an arrow", "> quoted", "$ ls -la", "? for shortcuts", "ctrl+o transcript", "☤", "What is it   esc",
-  "─".repeat(12), "─".repeat(200), "┌──────┐", "│ ab   │", "╰─ x", "[Image #1]", "[Pasted text #1 +3 lines]", "[Pasted Content 1234 chars]", "[paste #1 +30 lines]", "a\tb\tc", "\tfmt.Println(\"x\")", "```ts", "so !important", "ls && ls", "# Title", "👍🏽", "👨‍👩‍👧‍👦 on", "?", "…", "\x1b[31mred\x1b[0m", "zero\u200bwidth", "e\u0301te\u0301", "한글", `https://example.com/${"a1b2c3d4/".repeat(30)}`,
+  "─".repeat(12), "─".repeat(200), "┌──────┐", "│ ab   │", "╰─ x", "[Image #1]", "[Pasted text #1 +3 lines]", "[Pasted Content 1234 chars]", "[paste #1 +30 lines]", "a\tb\tc", "\tfmt.Println(\"x\")", "```ts", "so !important", "ls && ls", "!important", "!! look here", "! careful", "& on it goes", "$5 is a price", "# Title", "👍🏽", "👨‍👩‍👧‍👦 on", "?", "…", "\x1b[31mred\x1b[0m", "zero\u200bwidth", "e\u0301te\u0301", "한글", `https://example.com/${"a1b2c3d4/".repeat(30)}`,
 ];
 const words = fc.constantFrom(...PLAIN, ...ODD), row = fc.oneof({ weight: 1, arbitrary: fc.constant("") }, { weight: 6, arbitrary: fc.array(words, { minLength: 1, maxLength: 5 }).map((all) => all.join(" ")) });
 /** One word, a command, whole or only begun, a few rows, up to sixty of them, or one row of up to 5,000 letters. */
@@ -33,6 +33,8 @@ async function inNoTime<T>(act: () => Promise<T>): Promise<T> {
 }
 /** What Ovis types to send `text` where the terminal shows `empty` first, and this by the time the words are in it. */
 const typedFor = (agent: string, text: string, empty: string, screen: (paste: string) => string, files: string[] = []): Promise<string[]> => inNoTime(async () => {
+  // nobody knows what this one makes of a "!", so none goes there
+  fc.pre(!mayRun(agentOf(agent), text));
   const { talk, typed } = pane(agent, (after) => { const [first] = typed; return after === 1 && first && "text" in first ? screen(first.text) : empty; }, (after) => ({ mark: after > 1 ? "3" : "1" }));
   await talk.message("p", { request: crypto.randomUUID(), text, files, conversation: null });
   return typed.map((input) => "key" in input ? input.key : "words");
@@ -116,6 +118,8 @@ const odd: { of: string; text: string }[] = [
   { of: "claude 2.1.358", text: "\x1b[31mred\x1b[0m" },
   // somebody's words that read like the sign of a paste
   { of: "claude 2.1.358", text: "[Pasted text #1 +3 lines]" },
+  // all of it is in sight, but not the rule over its line
+  ...["claude 2.1.358", "agy 1.6.3", "muse 1.5.5"].map((of) => ({ of, text: much(31) })),
 ];
 it("gives each agent there is its message, and a command as well while its list of those is open (#8910)", async () => {
   // what a command does may be told in the words by which a dialog is known
@@ -148,15 +152,17 @@ const PICTURE = "/home/me/shop/.ovis/0a1b2c3d-shot.png", pictured = {
 const shown = {
   "in its place": (paste: string, path: string): Held => ({ paste: paste.replace(path, "[Image #1]") }), before: (paste: string, path: string): Held => ({ paste: paste.replace(path, ""), before: "[Image #1] " }),
   "before, without its row": (paste: string, path: string): Held => ({ paste: paste.split("\n").filter((row) => row.trim() !== path).join("\n").replace(path, ""), before: "[Image #1] " }),
-  not: (paste: string, path: string): Held => ({ paste: paste.replace(path, "") }), "with another paste": (paste: string, path: string): Held => ({ paste: `${paste.replace(path, "")}\nand\nthree\nmore rows`, before: "[Image #1] " }),
-};
+  // as Gemini writes one that is there
+  mentioned: (paste: string, path: string): Held => ({ paste: paste.replace(path, `@${path.replaceAll(" ", "\\ ")}`) }),
+  not: (paste: string, path: string): Held => ({ paste: paste.replace(path, "") }), "behind the shell's sign": (paste: string, path: string): Held => ({ paste: paste.replace(path, "[Image #1]"), before: "!" }), "with another paste": (paste: string, path: string): Held => ({ paste: `${paste.replace(path, "")}\nand\nthree\nmore rows`, before: "[Image #1] " }),
+}, WRONG = ["not", "behind the shell's sign", "with another paste"];
 it("sends a picture whose path the agent has taken for a sign, beside a long text too, and nothing where that has another size or shows neither of them (#8910)", async () => {
   type How = keyof typeof pictured; type Shown = keyof typeof shown;
   const how = fc.constantFrom(...Object.keys(pictured) as How[]), path = fc.constantFrom(PICTURE, "/home/me/My Shop/the shot.heic", "/home/me/shop/a-tour.mp4"), lengthy = [...["Line ", "src/page-", "img/page-"].map((begins) => rowsOf(30, (at) => `${begins}${at}${begins === "img/page-" ? ".png" : ".ts"}`)), long], view: View = { columns: 100, rows: 45, over: [] };
-  await fc.assert(fc.asyncProperty(drawing, how, fc.constantFrom("", ...PLAIN, ...lengthy), path, fc.constantFrom(...Object.keys(shown) as Shown[]), async (of, how, words, wanted, what) => {
+  await fc.assert(fc.asyncProperty(drawing, how, fc.constantFrom("", "!important", ...PLAIN, ...lengthy), path, fc.constantFrom(...Object.keys(shown) as Shown[]), async (of, how, words, wanted, what) => {
     const drawing = drawingOf(of), { text, files, path } = pictured[how](words, wanted), named = agentOf(drawing.agent)!.names?.(path) ?? path;
     // omp tells the size of a paste only where that has the line to itself, and of a path that somebody wrote into a long text only the name says that it is a picture's
-    fc.pre(!lengthy.includes(words) || (what !== "in its place" && drawing.agent !== "omp" && (files.length > 0 || (path.endsWith("g") && !words.includes(".png")))));
+    fc.pre(!lengthy.includes(words) || (!["in its place", "mentioned", "behind the shell's sign"].includes(what) && drawing.agent !== "omp" && (files.length > 0 || (path.endsWith("g") && !words.includes(".png")))));
     let isSeen = true;
     const typed = await typedFor(drawing.agent, text, drawn(drawing, view), (paste) => {
       const held = shown[what](paste, paste.includes(named) ? named : path), screen = drawn(drawing, view, held);
@@ -165,9 +171,10 @@ it("sends a picture whose path the agent has taken for a sign, beside a long tex
       return screen;
     }, files);
     fc.pre(isSeen);
-    expect(typed).toEqual(what === "not" || what === "with another paste" ? ["words"] : ["words", "enter"]);
+    expect(typed).toEqual(WRONG.includes(what) ? ["words"] : ["words", "enter"]);
   }), { examples: (["beside", "numbered", "below", "within"] as const).flatMap((how): [string, How, string, string, Shown][] => [
     ["codex 0.180.0", how, "", "/home/me/My Shop/the shot.heic", "in its place"], ["claude 2.1.358", how, "Fix the login", "/home/me/shop/a-tour.mp4", "in its place"], ["claude 2.1.358", how, "Fix the login", PICTURE, "in its place"], ["claude 2.1.358", how, "Fix the login", PICTURE, "not"],
+    ["claude 2.1.358", how, "!important", PICTURE, "in its place"], ["claude 2.1.358", how, "!important", PICTURE, "behind the shell's sign"], ["gemini 0.74.1", how, "", "/home/me/My Shop/the shot.heic", "mentioned"],
     ...["claude 2.1.358", "pi 1.4.0", "codex 0.180.0"].flatMap((of) => lengthy.flatMap((words) => (["before", "before, without its row", "with another paste"] as const).map((what): [string, How, string, string, Shown] => [of, how, words, what === "before" && how === "beside" ? "/home/me/shop/a-tour.mp4" : PICTURE, what]))),
   ]) });
 });
@@ -177,9 +184,12 @@ const read = (text: string): string => text.normalize("NFC").replaceAll("^I", " 
 const sized = (screen: string): string => screen.split("\n").filter((row) => !/^│.{12}│$/.test(Bun.stripANSI(row))).join("\n");
 /** What each program counts in its own way, so that the size of a paste does not tell it from one with a few letters more. */
 const COUNTED = /\t|\p{M}|\p{Extended_Pictographic}/u;
-/** What else a line may hold in that moment: words that somebody typed there too, a sign that makes a command of ours or hands them on, other ones, a part of ours, or none. */
+/** A sign before our words has them run in the shell, as a command of the program or in Devin's cloud. */
+const SIGNS = ["!", "&", "/"] as const, signed = Object.fromEntries(SIGNS.map((sign) => [sign, (paste: string): Held => ({ paste, before: sign })])) as Record<typeof SIGNS[number], (paste: string) => Held>;
+/** What else a line may hold in that moment: such a sign, or words that somebody typed there too, other ones, a part of ours, or none. */
 const others = {
-  before: (paste: string): Held => ({ paste, before: "half a thought " }), behind: (paste: string): Held => ({ paste, behind: " and one more" }), shell: (paste: string): Held => ({ paste, before: "!" }), cloud: (paste: string): Held => ({ paste, before: "&" }), another: (): Held => ({ paste: "Something else that nobody here sent" }),
+  ...signed, "a sign within": (paste: string): Held => ({ paste: `${paste.slice(0, paste.length / 2)}!${paste.slice(paste.length / 2)}` }), "a picture": (paste: string): Held => ({ paste, behind: " [Image #1]" }),
+  before: (paste: string): Held => ({ paste, before: "half a thought " }), behind: (paste: string): Held => ({ paste, behind: " and one more" }), another: (): Held => ({ paste: "Something else that nobody here sent" }),
   longer: (paste: string): Held => ({ paste: `${paste}\nand\nthree\nmore rows` }), "a part": (paste: string): Held => ({ paste: paste.slice(0, paste.length / 2) }), "its end": (paste: string): Held => ({ paste: paste.slice(paste.length / 2) }), nothing: (): undefined => undefined,
 };
 it("sends nothing where the line of an agent holds anything but those words, as far as that is in sight (#8910)", async () => {
@@ -188,15 +198,32 @@ it("sends nothing where the line of an agent holds anything but those words, as 
     let isSeen = true;
     const typed = await typedFor(drawing.agent, text, drawn(drawing, view), (paste) => {
       const held = others[other](paste), screen = drawn(drawing, view, held), line = held && drawing.line(held, view), text = read(line?.rows.join("") ?? "");
-      // so much of the same end is all that is in sight of words without room. And only letters tell words, but for that sign
-      const isEnd = read(paste).endsWith(text) && (text === read(paste) || text.length >= 40 || line!.rows.length >= 3);
-      isSeen = sized(screen) !== sized(drawn(drawing, view, { paste })) && !(line && (other === "shell" || other === "cloud" ? line.cut : isEnd || (COUNTED.test(paste) && /\d chars/.test(screen))));
+      // so much of the same end is all that is in sight of words without room. Of their signs only the first ones count, or all where they have few letters
+      const isEnd = read(paste).endsWith(text) && (text === read(paste) || text.length >= 40 || line!.rows.length >= 3), isSame = other in signed ? line?.cut : other === "a sign within" ? read(paste).length >= 6 : isEnd || (COUNTED.test(paste) && /\d chars/.test(screen));
+      isSeen = sized(screen) !== sized(drawn(drawing, view, { paste })) && !(line && isSame);
       return screen;
     });
     fc.pre(isSeen);
     expect(typed).toEqual(["words"]);
     // the first ones just fill the terminal, with the rule over the line out of sight
-  }), { numRuns: 260, examples: [["claude 2.1.358", SMALL, much(30), "before"], ...["claude 2.1.358", "agy 1.6.3", "devin 3000.18.13", "muse 1.5.5"].flatMap((of) => (["shell", "cloud"] as const).map((other): [string, View, string, typeof other] => [of, SMALL, much(31), other])), ["claude 2.1.358", SMALL, asked, "behind"], ["opencode 2.2.2", SMALL, asked, "longer"], ...DRAWINGS.flatMap((one) => (["before", "behind", "shell", "cloud", "its end"] as const).map((other): [string, View, string, typeof other] => [nameOf(one), SMALL, "Fix the login", other]))] });
+  }), { numRuns: 250, examples: [["claude 2.1.358", SMALL, much(30), "before"], ...["claude 2.1.358", "agy 1.6.3", "devin 3000.18.13", "muse 1.5.5"].flatMap((of) => (["!", "&"] as const).flatMap((sign): [string, View, string, typeof sign][] => [[of, SMALL, much(31), sign], [of, SMALL, `${sign}${much(31)}`, sign]])), ["claude 2.1.358", SMALL, asked, "behind"], ["opencode 2.2.2", SMALL, asked, "longer"],
+    ...DRAWINGS.flatMap((one) => ([["Fix the login", "before"], ["Fix the login", "behind"], ["Fix the login", "its end"], ["!important in the style sheet, please look", "!"], ["a = b", "a sign within"]] as const).map(([text, other]): [string, View, string, typeof other] => [nameOf(one), HIGH, text, other]))] });
+});
+
+/** The line that somebody has given to the shell, or to Devin's cloud, as it was recorded: what stands there gives way to our words. For gjc the name of a mode is put into a recorded line, with and without the letter that it stands for. */
+const given: [agent: string, name: string, stands: string, sign?: string][] = [
+  ["claude", "2.1.354-input-bash", "\x1b[7m \x1b[0m"], ["codex", "0.179.0-bang", "\x1b[38;5;9m!\x1b[0m", "\x1b[38;5;9m!\x1b[0m "], ["devin", "3000.18.13-bash", "\x1b[0m\x1b[38;2;128;128;128mRun a shell command"], ["devin", "3000.18.13-handoff", "\x1b[0m\x1b[38;2;128;128;128mDescribe the task to hand off"],
+  ["gemini", "0.74.1-shell", "\x1b[38;2;92;99;112m\x1b[48;2;52;57;66m Type your shell command"], ["kimi", "2.11.1-shell", "ls -la"], ["muse", "1.5.5-draft-shell", "ls -l | wc"], ["opencode", "2.2.2-shell", "echo a"],
+  ["gjc", "0.23.4-draft", ">\x1b[0m Two lines of a draft", "shell >\x1b[0m "], ["gjc", "0.23.4-draft", ">\x1b[0m Two lines of a draft", "python >\x1b[0m $"],
+];
+it("sends nothing where somebody has given the line to the shell or to a cloud, whatever the message begins with (#8910)", async () => {
+  for (const [agent, name, stands, sign = ""] of given) for (const words of ["Fix the login", "!important, please look", "& on it goes"]) {
+    const drawing = DRAWINGS.find((one) => one.agent === agent)!, screen = recording(agent, name), rest = agent === "gjc" ? "\nand the second that is much longer than the pane is wide, so that it has to go on in another row of the box here\n\nlast" : "";
+    let shown = "";
+    expect([name, words, await typedFor(agent, words + rest, drawn(drawing, { columns: 100, rows: 40, over: [] }), (paste) => shown = screen.replace(stands, () => sign + paste.slice(0, paste.length - rest.length)))]).toEqual([name, words, ["words"]]);
+    // they do stand there, behind what that program has for it
+    expect([name, words, Bun.stripANSI(shown).split("\n").some((row) => row.includes(words) && /[!&┃]|shell|python/.test(row.slice(0, row.indexOf(words))))]).toEqual([name, words, true]);
+  }
 });
 
 it("types nothing where somebody's words stand in the line of an agent, and tells them only where all of them are in sight (#8910)", async () => {
