@@ -200,6 +200,12 @@ interface Known {
 
   /** What it does for a message that starts with `/` and one of these names, in `folder`. The pane's `processes`, and its conversation where that is known, tell which of a person's settings they have. */
   commands?(folder: string, processes: Running["processes"], record?: string): Promise<Command[]>;
+  /**
+   * Whether its list only writes down the command of this name, for what is to follow: a blank behind it closes that list, and
+   * Enter has it carried out then. Behind one that the list does at once, or that nobody here knows, a blank may make words to
+   * the model of it. `isElsewhere` as for `queueKey`.
+   */
+  completes?(name: string, running: Running, isElsewhere: boolean): Promise<boolean>;
 
   /** Its own record of what was said. */
   records?: Records;

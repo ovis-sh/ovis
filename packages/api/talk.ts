@@ -490,7 +490,8 @@ export class Talk {
       const agentNow = agent && /^\s*!/.test(text) && this.runtime.kind === "herdr" ? whoRuns(agent, (await this.runtime.running(pane)).processes.map(({ argv }) => argv)) : agent;
       const written = said(), told = said(asWords(agentNow, text.trimEnd()));
       // "@src/a" last leaves the agent's list of files open, "$review" that of its skills, and Enter would take one of those; behind "\" it is a new line
-      const words = /(?:^|\s)(?:[@$]\S*|@"[^"\n]*")$|\\$/.test(told) ? `${told} ` : told;
+      const [, alone] = /^\/(\S+)$/.exec(told) ?? [], isOpen = /(?:^|\s)(?:[@$]\S*|@"[^"\n]*")$|\\$/.test(told) || (alone !== undefined && await agent?.completes?.(alone, await this.runtime.running(pane), this.runtime.elsewhere !== undefined));
+      const words = isOpen ? `${told} ` : told;
       if (held === null || !told) return { result: "refused", why: held === null ? "no_input" : "failed" };
       if (mayRun(agentNow, text)) return { result: "refused", why: "command" };
       const command = words.startsWith("/"), key = await this.#sendsBy(pane, before, command);

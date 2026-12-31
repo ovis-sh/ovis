@@ -1,7 +1,7 @@
 import { afterAll, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { delimiter, dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AGENTS } from "../agents/index.ts";
 import { fc } from "../protocol/property.test-helpers.ts";
@@ -80,4 +80,55 @@ it("keeps a message for after the turn of a Pi or an OmO by the key that it goes
     Object.defineProperty(process, "platform", platform);
     for (const name of ENV) if (before[name] === undefined) delete process.env[name]; else process.env[name] = before[name];
   }
+}, 30_000);
+
+/** What the list of OpenCode does at once in these versions, by each of its names, and `takes`, what it only writes down as that takes words: by its own source. */
+const FIRST = ["agents", "clear", "compact", "connect", "continue", "copy", "editor", "exit", "export", "fork", "help", "mcps", "models", "new", "q", "quit", "redo", "resume", "sessions", "skills", "status", "themes", "thinking", "timeline", "undo"];
+const SECOND = [...FIRST, "debug", "diff", "open", "pair", "plugins", "project", "projects", "restart", "settings", "stats", "terminal", "update", "variants", "web", "worktrees"], LATER = [...SECOND, "auth", "effort", "find", "highlights", "login", "reload", "usage"];
+const VERSIONS: Readonly<Record<string, { atOnce: readonly string[]; takes: readonly string[] }>> = {
+  "1.2.27": { atOnce: [...FIRST, "rename", "share", "summarize", "timestamps", "toggle-thinking", "toggle-timestamps", "unshare", "workspaces"], takes: [] },
+  "2.0.0": { atOnce: [...SECOND, "share", "unshare", "upgrade"], takes: ["cd", "rename"] },
+  "2.4.5": { atOnce: [...LATER, "fast", "speed"], takes: ["btw", "cd", "rename"] },
+  "2.7.0": { atOnce: LATER, takes: ["btw", "cd", "rename", "side"] },
+};
+/** What its server names, in the end what this project, this person and a plugin have added, of which no file here tells the last one. A skill is one of them in its first version alone. */
+const ADDED = ["hello", "git/commit", "나의-명령", "news", "shout"], PLUGIN = "shop:deploy", SKILL = "tidy", SERVED = ["init", "review", ...ADDED, PLUGIN];
+it("has OpenCode carry out what is sent as a command wherever that can be, also what its list only writes down, and makes words to the model of none (#3836, #8927)", async () => {
+  const names = ["HOME", "USERPROFILE", "PATH", "XDG_CONFIG_HOME", "OPENCODE_CONFIG_DIR"], before = Object.fromEntries(names.map((name) => [name, process.env[name]])), home = join(root, "opencode"), shop = join(home, "shop");
+  const put = (file: string, text: string): void => { mkdirSync(dirname(join(home, file)), { recursive: true }); writeFileSync(join(home, file), text, { mode: 0o755 }); };
+  for (const version of Object.keys(VERSIONS)) put(`${version}/opencode`, `#!/bin/sh\necho ${version}\n`);
+  put("shop/.git/HEAD", ""); put("shop/opencode.json", JSON.stringify({ command: { shout: { template: "Say it" } } })); put(`shop/.opencode/skill/${SKILL}/SKILL.md`, `---\nname: ${SKILL}\ndescription: Tidies up\n---\n`);
+  for (const name of ["hello", "git/commit", "나의-명령"]) put(`shop/.opencode/command/${name}.md`, "Do it");
+  put(".config/opencode/command/news.md", "Tell it");
+  const idle = recording("opencode/recordings/2.2.2-start.ansi"), pasted = recording("opencode/recordings/2.2.2-pasted-hi.ansi"), holds = (words: string): string => pasted.replace(/(?<=m {0,2})hi(?![a-z])/, () => words);
+  expect(holds("/hello")).toContain("/hello");
+  // a program that is a script says no version on Windows
+  const saysVersion = process.platform !== "win32", every = [...new Set([...Object.values(VERSIONS).flatMap(({ atOnce, takes }) => [...atOnce, ...takes]), ...SERVED, SKILL, "nonsense"])];
+  try {
+    for (const name of names) delete process.env[name];
+    Object.assign(process.env, { HOME: home, USERPROFILE: home });
+    await fc.assert(fc.asyncProperty(fc.constantFrom(...Object.keys(VERSIONS)), fc.constantFrom(...every), fc.constantFrom("", " ", "  ", "\n"), fc.constantFrom("", "it all"), fc.constantFrom("idle", "working"), async (version, name, behind, more, status) => {
+      const { atOnce, takes } = VERSIONS[version]!, served = [...SERVED, ...version.startsWith("1.") ? [SKILL] : []], isAtOnce = atOnce.includes(name), isIts = takes.includes(name), isServed = served.includes(name);
+      // with more words it is for the person to say what it is, and at work it takes only those of its server
+      fc.pre(!(more && !isServed) && !(status === "working" && !isServed));
+      process.env["PATH"] = `${join(home, version)}${delimiter}${before["PATH"]}`;
+      let line = "", did: "done" | "said" | undefined, seen = 0;
+      const enters = (): void => {
+        const [, isBare] = /^\/\S+(\s)?/.exec(line)!;
+        // its list is open until a blank comes. A skill has no row there
+        if (isBare === undefined) { if (isAtOnce) [did, line] = ["done", ""]; else if (isIts || (isServed && name !== SKILL)) line += " "; }
+        else if (isIts && name === "cd") line = "/cd src/";
+        else [did, line] = [isIts || isServed ? "done" : "said", ""];
+      };
+      const { talk, typed } = pane("opencode", () => {
+        for (const input of typed.slice(seen)) if ("text" in input) line = input.text; else if ("key" in input && input.key === "enter") enters();
+        seen = typed.length;
+        return line ? holds(line.trimEnd()) : idle;
+      }, () => ({ status: did ? "working" : status as "idle", mark: did ? "2" : "1" }), undefined, { key: 0, look: 0, folder: shop });
+      const { result } = await inNoTime(() => talk.message("p", { request: crypto.randomUUID(), text: `/${name}${more && ` ${more}`}${behind}`, files: [], conversation: null }));
+      // what nobody here knows, or can enter, stays in the line as it was sent, for whoever did that to see
+      const can = isAtOnce || (isServed && (name === PLUGIN ? more !== "" : name !== SKILL || saysVersion || more !== "")) || (isIts && name !== "cd" && saysVersion);
+      expect([version, name, result, did, line.trim()]).toEqual([version, name, ...can ? ["delivered", "done", ""] : ["unclear", undefined, `/${name}`]]);
+    }), { numRuns: 120, examples: Object.keys(VERSIONS).flatMap((version) => ["btw", "cd", "rename", "side", "init", "hello", SKILL, PLUGIN].map((name): [string, string, string, string, string] => [version, name, " ", "", "idle"])) });
+  } finally { for (const name of names) if (before[name] === undefined) delete process.env[name]; else process.env[name] = before[name]; }
 }, 30_000);
