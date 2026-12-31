@@ -1,7 +1,7 @@
 import { Check } from "lucide-react";
 import { type CSSProperties, Fragment, type KeyboardEvent, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
 import { touch } from "../settings.ts";
-import { use } from "../used.ts";
+import { use, usedIn } from "../used.ts";
 import type { Takes } from "./browser-asks.tsx";
 import type { Page } from "./browser-line.ts";
 import { t } from "./browser-words.ts";
@@ -90,7 +90,7 @@ function List(given: Picks) {
     const to: Partial<Record<string, [number, 1 | -1]>> = { ArrowDown: [at + 1, 1], ArrowUp: [at - 1, -1], PageDown: [at + ROWS, 1], PageUp: [at - ROWS, -1], Home: [0, 1], End: [options.length - 1, -1] };
     // the key that opened it may be down still
     if (key === "Escape") choose();
-    else if (key === "Enter" || key === "Tab" || (key === " " && !writes)) { if (!repeat) choose(at); }
+    else if (key === "Enter" || key === "Tab" || (key === " " && !writes)) { if (!repeat) { usedIn(list.current!, "browser_pick"); choose(at); } }
     else if (to[key]) go(...to[key]);
     else if (/^.$/u.test(key)) {
       word.current = { letters: (writes ? letters : "") + key.toLowerCase(), at: Date.now() };

@@ -11,7 +11,7 @@ import { within } from "./outbox.ts";
 import { Mark, useNarrow } from "./parts.tsx";
 import { oldName, recall, remember } from "./remember.ts";
 import { Sheet } from "./sheet.tsx";
-import { use, useWhose } from "./used.ts";
+import { use, usedIn, useWhose } from "./used.ts";
 import { fetch, ownAddress, PAGE, pcIn } from "./way.ts";
 import { t } from "./chat/words.ts";
 
@@ -177,7 +177,7 @@ function Choices({ models, current, agent, machine, pick }: { models: readonly L
           <Search size={16} className="flex-none" />
           <input ref={field} type="search" {...use("model_search")} value={text} aria-label={t.searchModels} aria-controls={id} placeholder={from === "all" ? t.searchModels : from === "stars" ? t.favorites : from.slice(1)} autoComplete="off" spellCheck={false}
             className="h-full min-w-0 flex-1 bg-transparent text-strong outline-none [&::-webkit-search-cancel-button]:hidden touch:text-[16px]"
-            onChange={(event) => setText(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !composes(event.nativeEvent) && searches && matches[0]) pick(matches[0].id); }} />
+            onChange={(event) => setText(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !composes(event.nativeEvent) && searches && matches[0]) { usedIn(event.currentTarget, "model_pick"); pick(matches[0].id); } }} />
           {text ? <button type="button" className="grid size-8 flex-none place-items-center rounded-sm hover:bg-hover touch:size-11" aria-label={t.clearSearch} onClick={() => { setText(""); field.current!.focus(); }}><X size={16} /></button> : <span className="text-xs tabular-nums" aria-hidden>{matches.length}</span>}
         </div>
         <div ref={list} data-part="model" className={LIST}>
@@ -185,7 +185,7 @@ function Choices({ models, current, agent, machine, pick }: { models: readonly L
             const on = row.id === current, name = row.detail ? `${row.name} · ${row.detail}` : row.name, liked = stars.includes(row.id);
             return <div key={row.id} className="group flex items-stretch rounded-md hover:bg-hover has-aria-checked:bg-row">
               <button type="button" {...use("model_pick")} role="radio" data-stop aria-checked={on} aria-label={name} title={row.name === row.id ? row.id : `${row.name} · ${row.id}`} tabIndex={i === Math.max(0, at) ? 0 : -1} className={`${ROW} flex-1 hover:bg-transparent aria-checked:bg-transparent`}
-                onClick={() => pick(row.id)} onKeyDown={(event) => { if (event.key === "Enter" && event.shiftKey) { event.preventDefault(); star(row.id); } }}>
+                onClick={() => pick(row.id)} onKeyDown={(event) => { if (event.key === "Enter" && event.shiftKey) { event.preventDefault(); usedIn(event.currentTarget, "model_star"); star(row.id); } }}>
                 <Mark agent={{ id: makerOf(row.id) ?? agent?.id ?? "", name: row.source ?? agent?.name ?? "?" }} size={16} />
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5 break-words"><span className={row.name === row.id ? "font-mono text-sm" : ""}>{row.name}</span>{row.detail && <span className="font-mono text-xs text-dim">{row.detail}</span>}</span>
                 {on && <Check size={14} className="flex-none" />}

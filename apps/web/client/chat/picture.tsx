@@ -91,7 +91,7 @@ export function Viewer({ id = "", src, name, at, file, nearby, lost, close }: { 
   useEffect(() => {
     if (!popup) return;
     const at = (): number => (turn.current?.n ?? 1) - 1;
-    row.current = slides(popup, { all: () => turn.current?.all ?? 1, at, go: (to) => turn.current?.go(to - at()), may: () => true, part: (to) => popup.querySelector(`[data-slide="${to - at()}"]`), moves: setMoves });
+    row.current = slides(popup, { uses: "picture_step", all: () => turn.current?.all ?? 1, at, go: (to) => turn.current?.go(to - at()), may: () => true, part: (to) => popup.querySelector(`[data-slide="${to - at()}"]`), moves: setMoves });
     return () => { row.current!.stop(); row.current = null; };
   }, [popup]);
   useLayoutEffect(() => row.current?.follow(), [nearby?.n, nearby?.all, moves]);

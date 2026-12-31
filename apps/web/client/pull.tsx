@@ -7,7 +7,7 @@ import { later } from "./later.ts";
 import { type Choice, useEarly, usePressed } from "./more.tsx";
 import { matching } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
-import { shows, usedAt } from "./used.ts";
+import { shows, usedAt, Whose } from "./used.ts";
 import { t } from "./words.ts";
 
 export type Pulls = NonNullable<Workspace["pulls"]>;
@@ -23,7 +23,7 @@ const Opens = createContext<(asked: Asked) => void>(() => {}), useWindow = later
 export const useOpens = (): (asked: Asked) => void => useContext(Opens);
 export function PullsHere({ pcs, drafts, children }: { pcs: readonly PcView[]; drafts: Drafts; children: ReactNode }) {
   const [asked, ask] = useState<Asked | null>(null), part = useWindow(asked !== null);
-  return <Opens.Provider value={ask}>{children}{asked && part && <part.PullWindow key={`${asked.of} ${asked.url}`} {...{ pcs, drafts, asked }} onClose={() => ask(null)} />}</Opens.Provider>;
+  return <Opens.Provider value={ask}>{children}{asked && part && <Whose address={asked.of.split("|")[0]!}><part.PullWindow key={`${asked.of} ${asked.url}`} {...{ pcs, drafts, asked }} onClose={() => ask(null)} /></Whose>}</Opens.Provider>;
 }
 /** What a press on a mark or a link to GitHub does instead of what it would. Nothing where this device may only watch, which is told none of it (`of` is not given), nor where somebody wants another tab. */
 export function usePress(of: string | undefined, then?: () => void): (url?: string) => (event: MouseEvent) => void {

@@ -6,7 +6,7 @@ import type { Sent } from "../outbox.ts";
 import { Mark, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { canBegin, dogsOf, isAway, isOn, linkTo, paneOf, questionIn } from "../pcs.ts";
-import { use } from "../used.ts";
+import { awayAt, use } from "../used.ts";
 import { language, t } from "../words.ts";
 import { openIn, type Place, ROW, SMALL, troubleIn } from "./rows.tsx";
 
@@ -39,7 +39,7 @@ export function Collies({ pcs, collies, sent, statusOf, chosen }: { pcs: readonl
     // a word where somebody is to do something, else a sign
     const sign = word === null && status === "working" ? <LoaderCircle size={13} className="animate-spin text-working motion-reduce:animate-none" /> : word === null && status === "done" ? <Check size={15} className="text-done" /> : null;
     const now = word ?? (status === "blocked" && question ? question.tool ? WORDS.needs : WORDS.asked : WORDS.now[status]);
-    return <li key={`${pc.address}|${pane.id}`}><a {...use("collie_open")} href={linkTo(pc, pane.id)} aria-current={chosen === `${pc.address}|${pane.id}` ? "page" : undefined} title={pane.collie?.about || undefined}
+    return <li key={`${pc.address}|${pane.id}`} {...awayAt(pc.address)}><a {...use("collie_open")} href={linkTo(pc, pane.id)} aria-current={chosen === `${pc.address}|${pane.id}` ? "page" : undefined} title={pane.collie?.about || undefined}
       className={`${ROW} min-h-9 py-1 hover:bg-row-hover aria-[current]:bg-row aria-[current]:font-semibold aria-[current]:text-strong touch:min-h-15 ${needs || narrow ? "text-strong" : "text-dim"} ${needs ? "font-semibold" : "font-medium"} ${away ? "opacity-60" : ""}`}>
       <Mark agent={pane.agent} size={narrow ? 32 : 22} />
       <span className="min-w-0 flex-1"><span className="flex items-center gap-2"><span className="flex min-w-0 flex-1 items-center gap-1.5"><span className="truncate">{pane.title}{many && <small className={`${SMALL} text-dim`}> {pc.name}</small>}</span>{pane.collie?.agent && <><Mark agent={{ id: pane.collie.agent, name: pane.collie.agent }} size={12} tint="opacity-70" /><span className="sr-only">{pane.collie.agent}</span></>}</span>

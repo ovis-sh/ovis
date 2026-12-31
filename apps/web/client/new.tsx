@@ -35,7 +35,7 @@ import { launchOf, startsWith } from "./starts.ts";
 import { fetch, HOME, isOwn, NARROW, screenAt, SERVED } from "./way.ts";
 import { useAway } from "./why.tsx";
 import { language, t } from "./words.ts";
-import { use, usedAt } from "./used.ts";
+import { awayAt, use, usedAt, usedIn } from "./used.ts";
 import { newTree, type Tree, treeFor, treeName } from "./tree-names.ts";
 import { draftOf, keepDraft, Repositories, TreeFields, Trees, treeWords } from "./worktree.tsx";
 
@@ -141,7 +141,7 @@ function Beginning({ pcs, at, outbox, open, decided, setBusy, setTitle }: Screen
   // one that is off, or whose Ovis is too old for this, is not offered, but whoever had chosen it keeps what they wrote
   const offered = may.filter((one) => one === pc || (shown.includes(one) && !isSaid(one)));
   // the only one there is needs no name, but one that stands in for a PC that is off or hidden does
-  const choice = at["workspace"] === undefined && offered.length > 0 && (!pc || may.length > 1) && <Field label={WORDS.pc}><div className="flex flex-wrap gap-2" role="group" aria-label={WORDS.pc}>
+  const choice = at["workspace"] === undefined && offered.length > 0 && (!pc || may.length > 1) && <Field label={WORDS.pc}><div data-own="" className="flex flex-wrap gap-2" role="group" aria-label={WORDS.pc}>
     {offered.map((one) => <button key={one.address} type="button" {...use("new_pc")} aria-pressed={one === pc} className={`${CHOICE} rounded-md`} onClick={() => { chose.current = true; setAddress(one.address); keepChosen(place, { pc: one.address, tree: picked }); }}>{one.name || one.address}</button>)}
   </div></Field>;
   // nor is another one offered in its place
@@ -354,7 +354,7 @@ function Form({ place, pcs, pc, own, workspace, link, earlier, tree: wants, setT
   </Field>;
 
   return (
-    <form className="flex min-h-0 flex-auto flex-col" onInput={() => { untouched.current = false; }} onSubmit={(event) => {
+    <form {...awayAt(pc.address)} className="flex min-h-0 flex-auto flex-col" onInput={() => { untouched.current = false; }} onSubmit={(event) => {
       event.preventDefault();
       // an Enter may have been meant for the page that the link was on: until somebody has written or chosen something here, only a press on the button begins what a link has opened
       if (untouched.current && !pressedStart.current) return;
@@ -558,7 +558,7 @@ function Browse({ pc, at, naming, setNaming, making, unname, onPick, onDone }: {
           // Enter begins no work here
           if (event.key === "Enter") event.preventDefault();
           if (composes(event.nativeEvent)) return void onceWhole(event.nativeEvent);
-          if (event.key === "Enter") void store();
+          if (event.key === "Enter") { usedIn(event.currentTarget, "new_make_folder"); void store(); }
           if (event.key === "Escape") { event.stopPropagation(); unname(() => null); }
         }} />
       {naming.name.trim() && <button type="button" {...use("new_make_folder")} className={`${TOOL} text-accent disabled:opacity-50`} disabled={naming.making} aria-label={files.make} title={files.make} onClick={() => void store()}><Check size={16} /></button>}

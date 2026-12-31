@@ -4,7 +4,7 @@ import { type KeyboardEvent, type RefObject, useCallback, useEffect, useLayoutEf
 import { handy, useBack } from "../back.ts";
 import type { Draft, Drafts } from "../drafts.ts";
 import { composes, useKey, written } from "../keys.ts";
-import { use, useWhose } from "../used.ts";
+import { use, usedIn, useWhose } from "../used.ts";
 import { type Comment, addComment, draftBehind, dropComments, isCommand, keyOf, MOST } from "./comments.ts";
 import { sourceOf } from "./formula.ts";
 import { quoted } from "./quoted.ts";
@@ -189,7 +189,7 @@ function Form({ chat, placed: { quote, left, top }, layer, close }: { chat: stri
   };
   const onKeyDown = (event: KeyboardEvent): void => {
     if (composes(event.nativeEvent)) return;
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) save(); else if (event.key === "Escape") close(false); else return;
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { usedIn(event.currentTarget, "chat_save_comment"); save(); } else if (event.key === "Escape") close(false); else return;
     event.preventDefault();
     event.stopPropagation();
   };

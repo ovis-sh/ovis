@@ -13,7 +13,7 @@ import { CARD } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { goneOf, isHeld, linkTo, paneOf, pcAt, placeAt } from "../pcs.ts";
 import { PHONE } from "../screens/pane.tsx";
-import { use } from "../used.ts";
+import { use, useWhose } from "../used.ts";
 import { HOME } from "../way.ts";
 import { t } from "./words.ts";
 import { FileBox } from "./file.tsx";
@@ -74,13 +74,13 @@ export function ToSide({ pc, pane, workspace, at, covered }: Pick<BoxProps, "pc"
 
 /** What is only shown around the tab, under a head by which it goes elsewhere there, and by a click on which one is in it. To put it away ends nothing in it. `stays` says of one that stood there before whether it can come back. */
 export function Shown({ box, beside, stays }: { box: Open; beside: Beside; stays: (was: Place) => boolean }) {
-  const { id, was } = box, { key, pane, where } = beside;
+  const { id, was } = box, { key, pane, where } = beside, whose = useWhose();
   // whoever was in it and pressed that goes on in the tab; with a key they have it still, and the next one is not for a terminal
   const leave = ({ detail }: MouseEvent): void => { change(SHOWN, (all) => without1(all, id)); if (placeNow() === key) enter(TAB, detail === 0); };
   const away = <button type="button" {...use("box_away")} className="flex h-6.5 flex-none items-center rounded-sm px-2 text-xs text-dim hover:bg-hover hover:text-strong touch:h-11 touch:px-3" aria-label={words.fromHere} title={words.fromHere} onClick={leave}>{words.takeAway}</button>;
   const ends: Ends = { show: () => {}, after: away, before: was.length > 0 && <button type="button" {...use("box_back")} className={`${TOOL} -ml-1.5`} aria-label={t.back} title={t.back} onClick={() => change(SHOWN, (all) => back(all, id, stays))}><ChevronLeft size={18} /></button> };
   // it has no number as the boxes have, for a link in it opens nothing in the place of one of them
-  return <div ref={stands} data-box="" className="flex min-w-0 flex-1 p-0.75 data-drawn:opacity-55" onMouseDown={(event) => { if (inHead(event.target as Element)) event.preventDefault(); }} onClick={({ target, currentTarget }) => { if (/* a mouse is held by all of the box, whatever it pressed */ target === currentTarget || (inHead(target as Element) && !(target as Element).closest("button"))) enter(key); }}
+  return <div ref={stands} {...whose} data-box="" className="flex min-w-0 flex-1 p-0.75 data-drawn:opacity-55" onMouseDown={(event) => { if (inHead(event.target as Element)) event.preventDefault(); }} onClick={({ target, currentTarget }) => { if (/* a mouse is held by all of the box, whatever it pressed */ target === currentTarget || (inHead(target as Element) && !(target as Element).closest("button"))) enter(key); }}
     onPointerDown={({ nativeEvent, currentTarget }) => drawHead(nativeEvent, { key, run: box.run, name: pane.title, sign: currentTarget.querySelector(".mark"), where })}>
     <Held of={key} instead={(again, error) => <section className={`box h-full min-h-0 flex-1 ${CARD}`}><div className="flex justify-end p-0.75">{away}</div><Broken again={again} error={error} /></section>}><AgentBox beside={beside} ends={ends} /></Held>
   </div>;
@@ -109,7 +109,7 @@ export function Boxes({ pc, pane: beside, workspace, boxes, busy, size, resize }
   useEffect(() => {
     const on = column.current!, boxOf = (box: Open | undefined): HTMLElement | null => box ? on.querySelector(`[data-box="${box.id}"]`) : null;
     row.current = slides(on, {
-      all: () => now.current.tabs.length, at: () => now.current.tabs.indexOf(now.current.front!),
+      uses: "box_swipe", all: () => now.current.tabs.length, at: () => now.current.tabs.indexOf(now.current.front!),
       go: (at) => { const next = now.current.tabs[at]; if (next) change(workspace, (all) => withFront(all, next.id)); },
       may: (at) => at.closest<HTMLElement>("[data-box]")?.dataset["box"] === String(now.current.front?.id),
       part: (at) => boxOf(now.current.tabs[at])?.querySelector("[data-card]") ?? null,
@@ -119,7 +119,7 @@ export function Boxes({ pc, pane: beside, workspace, boxes, busy, size, resize }
   }, [workspace]);
   useLayoutEffect(() => row.current?.follow(), [tabs.map(({ id }) => id).join(), front?.id, way]);
   return <OpenFiles.Provider value={open}>
-    <Edge way="across" label={t.widthOfBoxes} size={size} least={(room) => room / 4} most={(room) => room * 3 / 4} resize={resize}
+    <Edge uses="box_resize" way="across" label={t.widthOfBoxes} size={size} least={(room) => room / 4} most={(room) => room * 3 / 4} resize={resize}
       className="peer pointer-events-auto relative z-10 w-0 flex-none cursor-col-resize outline-none before:absolute before:inset-y-0 before:-left-1 before:w-2 after:absolute after:top-1/2 after:-left-0.5 after:h-9 after:w-1 after:-translate-y-1/2 after:rounded-full hover:after:bg-accent focus-visible:after:bg-accent active:after:bg-accent" />
     {/* a page in a box would take the pointer from the edge */}
     <div ref={column} style={{ width: boxWidth(size) }} className="pointer-events-auto relative flex flex-none flex-col overflow-x-hidden overflow-y-auto bg-chrome peer-active:pointer-events-none">

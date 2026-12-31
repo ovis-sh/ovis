@@ -28,7 +28,7 @@ import type { FaceProps } from "../screens/pane.tsx";
 import { subscribeSettings, touch } from "../settings.ts";
 import { carry, fitting } from "../upload.ts";
 import { afresh, whole } from "../whole.ts";
-import { pressed, shows, use, type Use, used } from "../used.ts";
+import { pressed, shows, type Use, use, usedIn } from "../used.ts";
 import { brought, useViewEnds } from "../view.ts";
 import { APP, fetch } from "../way.ts";
 import { t } from "./words.ts";
@@ -426,7 +426,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
     else box?.note(t.nothingCopied);
   };
   /** Of a pane of this PC. */
-  const count = (name: Use): void => { if (!room.current!.closest("[data-away]")) used(name); };
+  const count = (name: Use): void => usedIn(room.current!, name);
   useEffect(() => { if (box) box.pastes = () => { if (!types) return; count("terminal_double_tap_paste"); void paste(); }; });
   /** It was opened for one line that was asked for, and goes with that. */
   const once = useRef(line && !settings.line);

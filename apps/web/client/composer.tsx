@@ -519,7 +519,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
       const picks = (event.key === "Tab" && !event.shiftKey) || (event.key === "Enter" && !event.shiftKey && chosen >= 0 && menu[chosen]!.words !== draft.text.slice(word!.from, word!.to));
       const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
       if (step) setMarked(menu[(Math.max(chosen, step < 0 ? 0 : -1) + step + menu.length) % menu.length]!.words);
-      else if (picks) choose(menu[Math.max(chosen, 0)]!);
+      else if (picks) { usedAt(address, "composer_pick"); choose(menu[Math.max(chosen, 0)]!); }
       else if (event.key === "Tab") setClosed(draft.text);
       if (step || picks) return event.preventDefault();
     }

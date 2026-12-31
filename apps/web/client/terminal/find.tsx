@@ -6,7 +6,7 @@ import { composes } from "../keys.ts";
 import { onceWhole } from "../once-whole.ts";
 import { TOOL } from "../parts.tsx";
 import { touch } from "../settings.ts";
-import { use } from "../used.ts";
+import { use, usedIn } from "../used.ts";
 import { t } from "./words.ts";
 import type { TerminalBox } from "./box.ts";
 
@@ -30,7 +30,7 @@ export function FindBar({ box, over, asked, close }: { box: TerminalBox; over: b
   return (
     <form ref={bar} role="search" aria-label={t.findInTerminal} className={`absolute z-10 flex items-center gap-0.5 border-hair-strong bg-raised p-1 pl-3 ${over ? "inset-x-0 bottom-0 min-h-full border-t" : `${low ? "bottom-12" : "top-2"} right-2 w-100 max-w-[calc(100%-1rem)] rounded-lg border shadow-card`}`}
       // the newest first, and then older ones. A phone's keyboard may send the form and name no key
-      onSubmit={(event) => { event.preventDefault(); go("up"); }} onKeyDown={(event) => { if (event.key === "Escape" && !composes(event.nativeEvent)) close(); }}>
+      onSubmit={(event) => { event.preventDefault(); usedIn(event.currentTarget, "find_step"); go("up"); }} onKeyDown={(event) => { if (event.key === "Escape" && !composes(event.nativeEvent)) close(); }}>
       <Search size={14} className="flex-none text-dim" />
       <span className="mx-1 flex min-w-0 flex-1 items-center rounded-md outline-accent focus-within:outline-2">
       <input autoFocus type="search" {...use("find_terminal")} enterKeyHint="search" autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={1024} value={text} placeholder={t.findInTerminal} aria-label={t.findInTerminal}
@@ -38,7 +38,7 @@ export function FindBar({ box, over, asked, close }: { box: TerminalBox; over: b
         onKeyDown={(event) => {
           if (event.key !== "Enter") return;
           event.preventDefault();
-          if (composes(event.nativeEvent)) onceWhole(event.nativeEvent); else go(event.shiftKey ? "down" : "up");
+          if (composes(event.nativeEvent)) onceWhole(event.nativeEvent); else { usedIn(event.currentTarget, "find_step"); go(event.shiftKey ? "down" : "up"); }
         }}
         onChange={({ target }) => change(target.value)} />
       {text && <button type="button" className="grid size-7 flex-none place-items-center rounded-sm text-dim hover:text-strong touch:size-11" aria-label={t.emptySearch} title={t.emptySearch} onMouseDown={(event) => event.preventDefault()} onClick={() => { change(""); bar.current!.querySelector("input")!.focus(); }}><X size={14} /></button>}

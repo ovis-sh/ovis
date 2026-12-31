@@ -7,8 +7,9 @@ import { within } from "./outbox.ts";
 import { TOOL } from "./parts.tsx";
 import { recall, remember } from "./remember.ts";
 import { changed } from "./settings-told.ts";
-import { namesOf, shown, uses } from "./used.ts";
-import { APP, fetch, NARROW, width } from "./way.ts";
+import { settingsVersion } from "./settings.ts";
+import { isAwayIn, namesOf, shown, uses } from "./used.ts";
+import { APP, fetch, NARROW, PAGE, width } from "./way.ts";
 import { language } from "./words.ts";
 
 /** Tells this PC what was used here (used.ts), by name alone, and shows once what is counted. It comes after everything somebody waits for. */
@@ -65,7 +66,7 @@ function look(): void {
   for (const element of document.querySelectorAll<HTMLElement>("[data-shown], [data-use]")) {
     const news = namesOf(element).filter((name) => !known.has(name) && !shown.has(name));
     // where it stands is asked of few: that lays the page out
-    if (news.length === 0 || element.closest("[data-away], [data-own]")?.matches("[data-away]") || element.getClientRects().length === 0) continue;
+    if (news.length === 0 || isAwayIn(element) || element.getClientRects().length === 0) continue;
     for (const name of news) shown.add(name);
   }
 }
@@ -77,11 +78,11 @@ function settle(): void {
   if (settled === null || now === last) settled = now;
   last = now;
 }
-/** Of which day and counting the PC has which of them. */
+/** Of which day and counting the PC has which of them. Those that all devices share it reads itself, as it is told: so any that was changed since is a reason to tell. */
 let has = "";
-const wanted = (): string => `${knownNow()} ${since} ${settled}`;
-/** Two devices of one PC are told apart by a key that says nothing of them. It stays here and on the PC, and goes as the counts are turned off. */
-const DEVICE = "ovis:count-device";
+const wanted = (): string => `${knownNow()} ${since} ${settingsVersion()} ${settled}`;
+/** Two devices of one PC are told apart by a key that says nothing of them, another one for each PC. It stays here and on the PC, and goes as the counts are turned off. */
+const DEVICE = `ovis:count-device${PAGE === null ? "" : `:${PAGE}`}`;
 function device(): string {
   const kept = recall(DEVICE);
   if (kept !== null) return kept;

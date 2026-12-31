@@ -16,7 +16,7 @@ import { Rename } from "../rename.tsx";
 import { countOf } from "../run.ts";
 import { all } from "../settings.ts";
 import { Whose } from "../used.ts";
-import { isReached, isRelayed } from "../way.ts";
+import { isReached, isRelayed, ownAddress } from "../way.ts";
 import { t } from "../words.ts";
 import { nameOf, onOf, treeOf } from "../workspaces.ts";
 import { closesAlone } from "./closes-alone.ts";
@@ -171,7 +171,7 @@ export function ListMenu({ pcs, list, drafts, chosen, searching, tree, write, on
     if (!list.current.querySelector(`[data-menu="${CSS.escape(asked.key)}"][data-agent="${CSS.escape(agent)}"]`)) close();
   });
   return <>
-    {asked?.open && <Whose address={pc?.address ?? ""}><AskedMenu asked={asked} subject={shownMenu} onClose={close} /></Whose>}
+    {asked?.open && <Whose address={pc && kind !== "pc" ? pc.address : ownAddress()}><AskedMenu asked={asked} subject={shownMenu} onClose={close} /></Whose>}
     {layout.said}
     {picked.said}
     {failed !== null && <Failed why={failed} onClose={() => setFailed(null)} />}

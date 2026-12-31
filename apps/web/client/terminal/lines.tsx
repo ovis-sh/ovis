@@ -2,7 +2,7 @@ import { ArrowUp, Ellipsis, LockKeyhole, TextCursorInput } from "lucide-react";
 import { type Ref, type RefObject, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { looksLikeKey } from "../../../../packages/terminal/index.ts";
 import type { Drafts } from "../drafts.ts";
-import { type Use, use } from "../used.ts";
+import { use, type Use, usedIn } from "../used.ts";
 import { t } from "./words.ts";
 import { keepKeyboard, useKeyboardHeld, useKeyboardUp } from "./keyboard.ts";
 
@@ -80,6 +80,8 @@ export function InputLine({ line, drafts, draftKey, send, folded }: { line: Ref<
     const line = (event: InputEvent): void => {
       if (shift || (event.inputType !== "insertLineBreak" && event.inputType !== "insertParagraph")) return;
       event.preventDefault();
+      // the button is another way to it
+      usedIn(box, "terminal_send_line");
       now.current(false);
     };
     box.addEventListener("keydown", key);

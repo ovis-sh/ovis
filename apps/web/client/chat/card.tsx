@@ -13,7 +13,7 @@ import { named } from "../own-named.ts";
 import { TOOL } from "../parts.tsx";
 import { nameOf } from "../picked.ts";
 import { clock } from "../times.ts";
-import { use } from "../used.ts";
+import { use, usedIn } from "../used.ts";
 import { Undrawn, Unfolded } from "./code.tsx";
 import { Drawing } from "./drawing.tsx";
 import { Markdown, textOf, Words } from "./markdown.tsx";
@@ -153,7 +153,7 @@ export function Card({ address, question, behind, sent, drafts, answer: say, wat
           {/* what an answer takes away is on the card: an empty box is no word of it, nor is one with other words */}
           {before?.text && !out && own !== before.text && <span className="break-words whitespace-pre-wrap">{t.inPlaceOf(before.text)}</span>}
           <textarea {...use("card_own_words")} className="max-h-36 min-h-8.5 w-full resize-none rounded-md border border-line-strong bg-input px-3 py-1.5 text-text [field-sizing:content] touch:min-h-11 touch:py-2.5 text-chat/normal touch:text-[length:max(16px,var(--chat-size))]" rows={1} value={out ? out.text ?? "" : own} placeholder={plan ? t.mendPlan : t.ownWords} aria-label={plan ? t.mendPlan : t.ownWords} readOnly={out !== undefined} onChange={({ target: { value } }) => { setOwn(value); if (value) begun.delete(emptied); else begun.set(emptied, true); drafts.write(place, { text: value, files: [], to: question.id }); }}
-            onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.altKey && (settings.enterSends || event.metaKey || event.ctrlKey) && (!composes(event.nativeEvent) || onceWhole(event.nativeEvent))) { event.preventDefault(); if (words && !event.nativeEvent.isComposing) hand(); } }} />
+            onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.altKey && (settings.enterSends || event.metaKey || event.ctrlKey) && (!composes(event.nativeEvent) || onceWhole(event.nativeEvent))) { event.preventDefault(); if (words && !event.nativeEvent.isComposing) { usedIn(event.currentTarget, "card_submit"); hand(); } } }} />
         </label>}
         {!watch && (many || words || sends || skips || (write && options.length === 0)) && <button type="button" {...use("card_submit")} className="mx-2 mb-1 min-h-8.5 flex-none self-start rounded-md bg-primary px-4 font-medium text-on-primary aria-disabled:opacity-50 touch:min-h-11" aria-disabled={still || (!sends && !words && chosen.length === 0 && !skips)} onClick={sends ? () => press(options[0]!.id) : hand}>{skips ? t.skip : t.submit}{many && ticked.length > 0 && ` (${ticked.length})`}</button>}
       </>}

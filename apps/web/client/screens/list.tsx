@@ -18,7 +18,7 @@ import { oldName, recall, remember } from "../remember.ts";
 import { Restarted } from "../restarted.tsx";
 import { saved, subscribeSettings, touch } from "../settings.ts";
 import sheep from "../sheep.svg?no-inline";
-import { awayAt, use, Whose } from "../used.ts";
+import { awayAt, use, usedAt, Whose } from "../used.ts";
 import { allPcs, choosePc, devicesAt, DOOR, elsewhere, type Elsewhere, HOME, PAGE, whyAt } from "../way.ts";
 import { useAway } from "../why.tsx";
 import { t } from "../words.ts";
@@ -197,7 +197,7 @@ export function List({ pcs: all, stand, outbox, drafts, read, chosen, front, cov
             onKeyDown={({ key, nativeEvent, currentTarget }) => {
               if (composes(nativeEvent)) return;
               const opens = key === "Enter" && word !== "" && first();
-              if (opens) lead(linkTo(opens.pc, opens.pane.id));
+              if (opens) { usedAt(opens.pc.address, "list_agent"); lead(linkTo(opens.pc, opens.pane.id)); }
               if (opens || key === "Escape") setWanted(null);
               if (opens || (key === "Escape" && narrow)) currentTarget.blur();
             }}
@@ -250,7 +250,7 @@ export function List({ pcs: all, stand, outbox, drafts, read, chosen, front, cov
           })}
         </div>
       </div>
-      {!isCollies && everyone.length > 0 && tree !== "alone" && <Edge way="down" label={t.agentsHeight} size={height} least={90} most={(room) => room - 90} resize={resize} onMove={() => { if (!isOpen(room)) fold(room, true); }} past={() => { if (isOpen(room)) fold(room, false); }}
+      {!isCollies && everyone.length > 0 && tree !== "alone" && <Edge uses="list_resize_agents" way="down" label={t.agentsHeight} size={height} least={90} most={(room) => room - 90} resize={resize} onMove={() => { if (!isOpen(room)) fold(room, true); }} past={() => { if (isOpen(room)) fold(room, false); }}
         className="relative z-10 h-px flex-none cursor-row-resize bg-line outline-none before:absolute before:inset-x-0 before:-top-1 before:h-2 hover:bg-line-strong focus-visible:bg-accent active:bg-accent touch:before:inset-x-[calc(50%-3rem)] touch:before:-top-6 touch:before:h-8 touch:after:absolute touch:after:top-1/2 touch:after:left-1/2 touch:after:h-1 touch:after:w-8 touch:after:-translate-1/2 touch:after:rounded-full touch:after:bg-line-strong" />}
       {!isCollies && everyone.length > 0 && tree !== "alone" && <Agents places={everyone} searching={word !== ""} open={agents} turn={() => fold(room, !isOpen(room))} {...{ ...given, pinned, isOpen, fold }} />}
       {notice && !away && <notice.Notice pc={own} pcs={all} />}

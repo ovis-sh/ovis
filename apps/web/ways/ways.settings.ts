@@ -209,6 +209,34 @@ export const SETTINGS_WAYS: Ways = {
     equal(new Set(settingsTold().map(({ device }) => device)).size, 1);
     ok(!/secret/i.test(JSON.stringify(pc.told)), "what somebody wrote was told");
   } },
+  "nothing that is done on another PC is counted, neither in its pane nor in its menus nor by a key, and what a key does here is counted as the button for it": { ...DESKTOP, async walk({ page, pc, open }) {
+    const used = (): string[] => pc.told.flatMap(({ used }) => used ?? []), shown = (): Set<string> => new Set(pc.told.flatMap(({ shown }) => shown ?? []));
+    const tells = async (): Promise<string[]> => { const from = pc.told.length, had = used().length; await until(async () => { await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); }); return pc.told.slice(from).some(({ since }) => since !== undefined); }); return used().slice(had); };
+    pc.gone("question:q1");
+    await open("/pc/mini/pane/flag");
+    await see(page.locator(".composer"));
+    // its other face by the key, its menu by the button, the mouse and what is chosen there
+    await page.keyboard.press("Control+Shift+J");
+    await see(page.locator(".terminal"));
+    await page.locator("main > header").getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "Copy link" }).click();
+    await page.locator(".list a[href*='/pc/mini/pane/']").first().click({ button: "right" });
+    await page.keyboard.press("Escape");
+    deepEqual(await tells(), []);
+    ok(![...shown()].some((name) => /^(?:pane|terminal|chat|composer|bar)(?:_|$)/.test(name)), [...shown()].join(" "));
+    // the search is this page's own
+    await page.keyboard.press("Control+Shift+K");
+    await page.keyboard.type("pay");
+    deepEqual(await tells(), ["key_search", "sidebar_filter"]);
+    await page.keyboard.press("Escape");
+    // a command taken from the list with Enter is taken as by a press
+    await open("/pane/pay");
+    await page.locator(".composer textarea").fill("/");
+    await see(page.locator(".composer").getByRole("option").first());
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    ok((await tells()).includes("composer_pick"));
+  } },
   "what somebody types stays in its field though the page is drawn anew in that very moment": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     // as the answer to a request that had to wait: the settings are told of anew before the field's own page hears of the letter

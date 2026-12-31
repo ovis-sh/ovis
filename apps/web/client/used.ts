@@ -13,6 +13,10 @@ export const shown = new Set<string>();
 export const used = (...names: Use[]): void => { uses.push(...names); };
 /** The same for something of the PC at `address`: of another PC's nothing is counted here. */
 export const usedAt = (address: string, ...names: Use[]): void => { if (isOwn(address)) used(...names); };
+/** Whether an element stands in what belongs to another PC. What is `data-own` in there belongs to this one. */
+export const isAwayIn = (on: Element): boolean => on.closest("[data-away], [data-own]")?.matches("[data-away]") === true;
+/** For what a key or a pointer does in the place of a press on something that has a name: `on` is where it did that. */
+export const usedIn = (on: Element, ...names: Use[]): void => { if (!isAwayIn(on)) used(...names); };
 export const wasShown = (name: Shown): void => { shown.add(name); };
 
 /** Another face of a pane was asked for: by which control, and for whose pane. */
@@ -23,8 +27,8 @@ export const viewed = (to: Kind, by: "header" | "pane" | "shortcut", agent: { id
  * stands there it is shown as well. In what is `data-away`, a pane of another PC, nothing is counted.
  */
 export const use = (...names: Use[]): { "data-use": string } => ({ "data-use": names.join(" ") });
-/** For an element that does not always stand there: while it does, this is shown. */
-export const shows = (name: Shown): { "data-shown": string } => ({ "data-shown": name });
+/** For an element that does not always stand there: while it does, this is shown. A press on it is counted elsewhere, if at all. */
+export const shows = (name: Shown | Use): { "data-shown": string } => ({ "data-shown": name });
 const AWAY = { "data-away": "" } as const;
 /** For the element that something of the PC at `address` begins with. */
 export const awayAt = (address: string): { "data-away"?: "" } => isOwn(address) ? {} : AWAY;
@@ -40,7 +44,7 @@ export const namesOf = ({ dataset }: HTMLElement): string[] => [...listed(datase
 const FIELD = "select, textarea, input:not([type=checkbox], [type=radio], [type=button], [type=submit], [type=file])";
 /** Counts what `on` stands for, as a press on it does. */
 export function pressed(on: Element): void {
-  if (on.closest("[data-away]")) return;
+  if (isAwayIn(on)) return;
   const named = on.closest<HTMLElement>("[data-use]"), stood = on.closest<HTMLElement>("[data-shown], [data-use]");
   if (named && named.getAttribute("aria-expanded") !== "true") uses.push(...listed(named.dataset["use"]));
   // it may be gone before somebody looks what stands here

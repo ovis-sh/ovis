@@ -6,7 +6,7 @@ import { handy, useBack } from "../back.ts";
 import { composes } from "../keys.ts";
 import { Mark, TOOL } from "../parts.tsx";
 import { touch } from "../settings.ts";
-import { use, useWhose } from "../used.ts";
+import { use, usedIn, useWhose } from "../used.ts";
 import { fetch } from "../way.ts";
 import { timeOf } from "./foot.tsx";
 import { below, mark } from "./found.ts";
@@ -117,13 +117,13 @@ export function Search({ asked, at, conversation, agent, reveal, onClose }: { /*
     const { key, shiftKey, target, currentTarget } = event, by = key === "ArrowUp" ? 1 : key === "ArrowDown" ? -1 : key !== "Enter" ? 0 : shiftKey ? -1 : target === currentTarget ? 1 : 0;
     // with the others somebody reads on in the chat, which has no key while this has them
     const box = bar.current!.parentElement!.querySelector(".scroller")!, page = box.clientHeight - 48, top = key === "PageUp" ? -page : key === "PageDown" ? page : key === "Home" ? -box.scrollHeight : key === "End" ? box.scrollHeight : 0;
-    if (key === "Escape") close(); else if (by) goOn(by); else if (top) box.scrollBy({ top, behavior: "instant" }); else return;
+    if (key === "Escape") close(); else if (by) { usedIn(currentTarget as Element, "find_step"); goOn(by); } else if (top) box.scrollBy({ top, behavior: "instant" }); else return;
     event.preventDefault();
   };
   const onKeyDown = (event: KeyboardEvent): void => {
     // the arrows and Enter of a word that is being composed choose a sign
     if (composes(event.nativeEvent)) return;
-    if (event.key === "Enter") { if (finds.length > 0) void pick(active); else entered.current = true; }
+    if (event.key === "Enter") { if (finds.length > 0) { usedIn(event.currentTarget as Element, "find_pick"); void pick(active); } else entered.current = true; }
     else if (finds.length > 0 && (event.key === "ArrowDown" || event.key === "ArrowUp")) setActive((active + (event.key === "ArrowDown" ? 1 : finds.length - 1)) % finds.length);
     else return;
     event.preventDefault();
