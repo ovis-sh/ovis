@@ -223,7 +223,7 @@ const CUT = 16;
  */
 export function isNamed(shown: string, name: string, isWhole: boolean): boolean {
   const [head = "", tail] = shown.normalize("NFC").split("…");
-  return [name, name.toLowerCase()].map((one) => one.normalize("NFC")).some((one) => tail === undefined ? one === head || (!isWhole && head.startsWith(one)) || (head.length >= CUT && one.startsWith(head)) : head !== "" && one.startsWith(head) && one.endsWith(tail));
+  return [name, name.toLowerCase()].map((one) => one.normalize("NFC")).some((one) => tail === undefined ? one === head || (!isWhole && head.startsWith(one)) || (head.length >= CUT && one.startsWith(head)) : (!isWhole && head.startsWith(one)) || (head !== "" && one.startsWith(head) && one.endsWith(tail)));
 }
 
 /** The colours under the last rule across the screen, where a program that takes messages between two of them says what its keys do. `part`: what of a line is the program's, where something may stand beside that. */
