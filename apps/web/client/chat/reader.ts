@@ -224,7 +224,7 @@ export class ChatReader {
   };
 
   /** Where a message written now belongs: in this conversation, after its newest entry. */
-  end(): { conversation: string | null; after: string | null } { return { conversation: this.#view?.conversation ?? null, after: this.#view?.entries.at(-1)?.id ?? null }; }
+  end(): { conversation: string | null; after: string | null; ahead: number | undefined } { return { conversation: this.#view?.conversation ?? null, after: this.#view?.entries.at(-1)?.id ?? null, ahead: this.#view?.ahead }; }
 
   cut(): void {
     if (!this.heard()) return;

@@ -284,9 +284,13 @@ function placeOf({ after }: Message, { entries, gone }: Of): number | null | und
   return before === null ? 0 : entries.findIndex(({ id }) => id === before) + 1 || null;
 }
 
-/** What came after it was written; nothing where that place is not here. Between that place and this message somebody else may have said the same, which was not read here yet: that is older by the clock of the PC. */
+/**
+ * What came after it was written; nothing where that place is not here. Between that place and this message somebody else may have said
+ * the same, which was not read here yet: that is older by the clock of the PC. This device's own may be set once meanwhile, shortly
+ * before the message or after it: by the one that is further ahead of the PC's nothing is taken for older that may be the message.
+ */
 function sinceIn({ made }: Sent, what: Message, view: Of): readonly Entry[] {
-  const place = placeOf(what, view), since = made - (view.ahead === undefined ? CLOCKS_MS : view.ahead + SECOND_MS);
+  const place = placeOf(what, view), since = made - (what.ahead === undefined || view.ahead === undefined ? CLOCKS_MS : Math.max(what.ahead, view.ahead) + SECOND_MS);
   return place === null ? [] : view.entries.slice(place).filter(({ at }) => (at ?? Infinity) > since);
 }
 

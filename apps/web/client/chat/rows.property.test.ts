@@ -12,19 +12,20 @@ const bare = (text: string): string => text.replace(/[\ue000-\uf8ff]/g, "").repl
 
 const text = fc.constantFrom(...TEXTS), event = fc.oneof(
   { weight: 3, arbitrary: fc.record({ mine: text }) }, { weight: 3, arbitrary: fc.record({ theirs: text }) }, { weight: 4, arbitrary: fc.constant({ takes: true as const }) },
-  { weight: 1, arbitrary: fc.constant({ answers: true as const }) }, { weight: 4, arbitrary: fc.record({ reads: fc.integer({ min: 20, max: 800 }) }) },
+  { weight: 1, arbitrary: fc.constant({ answers: true as const }) }, { weight: 4, arbitrary: fc.record({ reads: fc.integer({ min: 20, max: 800 }) }) }, { weight: 1, arbitrary: fc.record({ sets: fc.integer({ min: -300_000, max: 300_000 }) }) },
 );
 const ENDS = 25_000;
 
-it("has each message once, whoever sent it, as it waits and once the agent has it, in whatever letters that writes it down, and calls none lost that the agent holds (#5657, #5240, #2898)", () => {
+it("has each message once, whoever sent it, as it waits and once the agent has it, in whatever letters that writes it down and whenever this device's clock is set, and calls none lost that the agent holds (#5657, #5240, #2898)", () => {
   fc.assert(fc.property(fc.record({
-    letters: fc.constantFrom(...Object.keys(LETTERS) as (keyof typeof LETTERS)[]), tells: fc.boolean(), /** So far the clock of this device is ahead of the PC's. */ ahead: fc.integer({ min: -300_000, max: 300_000 }), pause: fc.integer({ min: 2_000, max: ENDS }), events: fc.array(event, { maxLength: 24 }),
-  }), ({ letters, tells, ahead, pause, events }) => {
+    letters: fc.constantFrom(...Object.keys(LETTERS) as (keyof typeof LETTERS)[]), tells: fc.boolean(), /** So far the clock of this device is ahead of the PC's; and whether somebody sets it. */ ahead: fc.integer({ min: -300_000, max: 300_000 }), sets: fc.boolean(), pause: fc.integer({ min: 2_000, max: ENDS }), events: fc.array(event, { maxLength: 24 }),
+  }), ({ letters, tells, ahead: begins, sets, pause, events }) => {
     // the PC, by its own clock: what its agent wrote down, and the messages that this holds in its queue
     let clock = Date.UTC(2026, 11, 30), entries: Entry[] = [{ type: "text", id: "begin", at: clock, text: "Hello." }], held: { text: string; mine: boolean }[] = [];
-    // this device: what it read last, and what it sent
-    let view!: ChatView, sent: Sent[] = [];
-    const all: string[] = [], read = (late: number): void => {
+    // this device: what it read last, what it sent, and its own clock
+    let view!: ChatView, sent: Sent[] = [], ahead = begins, times = 0, told = 0;
+    const all: string[] = [], since = new Map<string, number>(), read = (late: number): void => {
+      told = times;
       view = { from: "record", conversation: "c", before: null, after: String(entries.length), entries, ahead: ahead + late, ...tells ? held.length > 0 && { queue: held.map(({ text }) => text) } : held.length > 0 && { waits: true as const } } as ChatView;
       const now = clock + ahead + late, has = found(sent, view);
       // as chat.tsx: what stands in the record is known as that from then on
@@ -40,13 +41,17 @@ it("has each message once, whoever sent it, as it waits and once the agent has i
     read(20);
     for (const what of [...events, { reads: 20 }]) {
       clock += pause;
-      if ("mine" in what || "theirs" in what) {
-        const mine = "mine" in what, text = mine ? what.mine : what.theirs;
+      if ("sets" in what) {
+        // once at most from what the PC told last before a message until that is in the record
+        if (sets && sent.every(({ request, entry }) => entry !== undefined || since.get(request) === times)) { ahead = what.sets; times += 1; }
+      } else if ("mine" in what || "theirs" in what) {
+        // while it is set nobody can tell the same words of two people apart
+        const mine = "mine" in what, text = mine ? what.mine : sets ? `${what.theirs} too` : what.theirs;
         // the same words of two people that both wait nobody can tell apart where only their number is told
         if (mine && !tells && held.some((one) => !one.mine && bare(one.text) === bare(text))) continue;
         held = [...held, { text, mine }];
         all.push(bare(text));
-        if (mine) { const made = clock + ahead; sent = [...sent, { request: `m${all.length}`, address: "", pane: "p", made, settled: made + 400, state: "delivered", what: { kind: "message", text, files: [], conversation: "c", after: view.entries.at(-1)!.id } } as Sent]; }
+        if (mine) { const made = clock + ahead; since.set(`m${all.length}`, told); sent = [...sent, { request: `m${all.length}`, address: "", pane: "p", made, settled: made + 400, state: "delivered", what: { kind: "message", text, files: [], conversation: "c", after: view.entries.at(-1)!.id, ahead: view.ahead } } as Sent]; }
       } else if ("takes" in what) {
         const [next, ...rest] = held;
         held = rest;
@@ -56,11 +61,14 @@ it("has each message once, whoever sent it, as it waits and once the agent has i
     }
   }), { examples: [
     // the same words from another device, just before and not read here yet
-    [{ letters: "as they are", tells: false, ahead: 0, pause: 2_000, events: [{ theirs: "repeat" }, { takes: true }, { mine: "repeat" }, { reads: 20 }, { takes: true }] }],
+    [{ letters: "as they are", tells: false, ahead: 0, sets: false, pause: 2_000, events: [{ theirs: "repeat" }, { takes: true }, { mine: "repeat" }, { reads: 20 }, { takes: true }] }],
     // Antigravity writes none of the icons of a prompt down
-    [{ letters: "without the icons of a font", tells: false, ahead: 0, pause: 2_000, events: [{ mine: "\ue0b0 ls \ue0b1 -l" }, { takes: true }, { answers: true }] }],
+    [{ letters: "without the icons of a font", tells: false, ahead: 0, sets: false, pause: 2_000, events: [{ mine: "\ue0b0 ls \ue0b1 -l" }, { takes: true }, { answers: true }] }],
     // and holds a message until its jobs are over
-    [{ letters: "as they are", tells: false, ahead: 0, pause: ENDS, events: [{ mine: "go on" }, { reads: 20 }, { answers: true }, { reads: 20 }] }],
+    [{ letters: "as they are", tells: false, ahead: 0, sets: false, pause: ENDS, events: [{ mine: "go on" }, { reads: 20 }, { answers: true }, { reads: 20 }] }],
+    // a clock that was five seconds fast is set right as the message goes, just after it, and just before
+    [{ letters: "as they are", tells: false, ahead: 5_000, sets: true, pause: 2_000, events: [{ mine: "go on" }, { sets: 0 }, { takes: true }] }],
+    [{ letters: "as they are", tells: false, ahead: -5_000, sets: true, pause: 2_000, events: [{ sets: 0 }, { mine: "go on" }, { takes: true }] }],
   ] });
 });
 
