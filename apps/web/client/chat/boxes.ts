@@ -1,5 +1,5 @@
-/** What takes two cells of a terminal: Hangul, Chinese, Japanese, full-width signs and emoji, also one that is put together of several. */
-const WIDE = /((?:[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1faff}\u{20000}-\u{3fffd}]|\p{Emoji_Presentation})(?:\ufe0f|\p{Emoji_Modifier}|\u200d\p{Extended_Pictographic})*)/u;
+/** What takes two cells of a terminal: Hangul, Chinese, Japanese, full-width signs and emoji, also one that is put together of several, as a flag is of two letters. */
+const WIDE = /((?:\p{Regional_Indicator}{2}|\p{Extended_Pictographic}\ufe0f|[\d#*]\ufe0f\u20e3|[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1faff}\u{20000}-\u{3fffd}]|\p{Emoji_Presentation})(?:\ufe0f|\p{Emoji_Modifier}|\u200d\p{Extended_Pictographic})*)/u;
 /** The parts of a text: each second one takes two cells. */
 export const byCells = (text: string): string[] => text.split(WIDE);
 /** Whether `text` is drawn with lines and blocks, so that its columns have to stand under each other. */
@@ -35,8 +35,11 @@ function edgesIn(row: string, at: number): Edge[] {
 function edgesOf(text: string): Edge[][] {
   let open: Line[] = [], start = 0;
   return text.split("\n").map((row) => {
-    const edges = edgesIn(row, start), from = edges.filter(({ sign }) => UP.includes(sign));
+    const at = start;
     start += row.length + 1;
+    // how wide a tab is tells its place, which would be another one: the lines that go through there stay as they are
+    if (row.includes("\t")) { for (const line of open) line.isCrooked = true; return []; }
+    const edges = edgesIn(row, at), from = edges.filter(({ sign }) => UP.includes(sign));
     if (from.length === open.length) from.forEach((edge, i) => { edge.line = open[i]; });
     // where a cell goes over several columns, or has such a sign among its words, only the outer ones are known
     else if (from.length > 1 && open.length > 1 && ROW.test(row)) { from[0]!.line = open[0]; from.at(-1)!.line = open.at(-1); return edges; }
