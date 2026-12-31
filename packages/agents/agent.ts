@@ -104,9 +104,10 @@ interface Known {
   /**
    * For one that takes a skill along only from a list of its own, which opens while a name stands last in its line behind an `@`: the
    * key that takes this one there (`last`), or that leads to it, by what the screen shows now; "taken" where the name stands last and
-   * was taken from there; null where neither is so, or not for certain. Of its `commands` these are the ones with that sign.
+   * was taken from there; "open" where that list does not have it, or not for certain; null where there is no list. Of its `commands`
+   * these are the ones with that sign.
    */
-  picks?(screen: Screen, name: string): Extract<Press, { key: string }> | "taken" | null;
+  picks?(screen: Screen, name: string): Extract<Press, { key: string }> | "taken" | "open" | null;
   /** When the new screen alone cannot identify the input, does the change from the empty line prove this exact paste?
    * Return false to withhold Enter, undefined to use the ordinary check for a paste that filled the terminal. */
   pasted?(before: Screen, screen: Screen, words: string): boolean | undefined;

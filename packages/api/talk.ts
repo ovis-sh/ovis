@@ -407,8 +407,8 @@ export class Talk {
       // each file on a line of its own: its path, which every agent reads, as this one takes it in by itself
       const named = files.map((line) => { const [, number = "", path = line] = /^(Image \d+: )?(.*)$/s.exec(line)!; return { number, path: (): string => before?.agent?.names?.(path) ?? path }; });
       const said = (own = text.trimEnd()): string => [own, ...named.map(({ number, path }) => number + path())].filter(Boolean).join("\n");
-      // read before the last look, as that takes long enough for somebody to type something
-      const skills = this.runtime.elsewhere ? [] : await skillsIn(text, before?.agent, () => this.runtime.running(pane));
+      // before the last look, as reading them takes a while
+      const skills = await skillsIn(text, before?.agent, this.runtime, pane);
       if (skills.length > 0) before = await this.#look(pane);
       // an agent that draws itself anew has no line for a moment
       if (before && !before.question && line(before) === null) before = (await this.#see(pane, (now) => !now || now.question !== null || line(now) !== null, 1)).look;
@@ -483,7 +483,7 @@ export class Talk {
       const original = before.screen, old = shown(original, words, true), paths = named.map(({ path }) => path());
       const stands = (now: Look): boolean => {
         // behind a skill that the agent has taken any word has another look, and is no proposal of its
-        if (skills.length > 0) return line(now) === "draft" && holdsAll(typedIn(now), pastes, paths);
+        if (skills.length > 0) return line(now) !== null && holdsAll(typedIn(now), pastes);
         const state = line(now);
         if (state === null) return (held === "empty" ? agent?.pasted?.(original, now.screen, words) : undefined) ?? fills(now.screen, words);
         if (state !== "draft") return held === undefined;
@@ -507,7 +507,7 @@ export class Talk {
           (!into || !await hasLeft(words)) && (now !== null && (stands(now) || (now.state.mark === state.mark && !more(shown(now.screen, words), old))));
         return { result: "unclear", place, ...restore && { noEnter: true } };
       };
-      const all = await typesRest(parts, pastes, ready, { paste: (text) => this.#begin(pane, { text }, access, given.run), press: (key) => this.#press(pane, key, access, given.run), see: (wanted) => this.#see(pane, wanted, 1) });
+      const all = await typesRest(parts, pastes, before, ready, { type: (input) => this.#begin(pane, input, access, given.run), see: (wanted) => this.#see(pane, wanted, 1) });
       if (!all.seen) return await stopped(all.look);
       // words that come one by one are all there once nothing was added to them for a while
       let last = "", since = 0;

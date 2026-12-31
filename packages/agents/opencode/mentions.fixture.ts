@@ -10,6 +10,8 @@ export interface Row { name: string; kind?: "skill" | "agent" | "reference"; abo
 export interface View { columns: number; rows: number; look: keyof typeof LOOKS; breaks?: keyof typeof BREAKS }
 /** What stands in the line in one piece: a skill and the like that it has taken by a row of its list, or the sign of a long paste or a picture. */
 interface Part { text: string; as?: "skill" | "agent" | "reference" | "file" | "paste" | "picture"; of?: string }
+/** `pictures`: the paths of those that there are; `slow`: so many looks each paste takes; `mute`: its list never comes. */
+interface Ways { pictures?: readonly string[]; slow?: number; mute?: boolean }
 
 /** The colours of its two designs. Of the later one no recording has what it takes from the list: by its source that is bold too. */
 const LOOKS = {
@@ -29,7 +31,7 @@ function filled(row: readonly Ink[], columns: number, back: string): Ink[] {
 }
 const shown = (row: readonly Ink[]): string => row.map(({ char, color, back, bold }, at) => {
   const before = row[at - 1], isSame = before?.color === color && before.back === back && before.bold === bold;
-  return isSame ? char : `\x1b[0m${bold ? "\x1b[1m" : ""}\x1b[38;2;${color}m\x1b[48;2;${back}m${char}`;
+  return isSame ? char : `\x1b[0;${bold ? "1;" : ""}38;2;${color};48;2;${back}m${char}`;
 }).join("");
 
 /** A name that has no room is cut in its midst. */
@@ -69,17 +71,35 @@ function fits(name: string, letters: string): boolean {
 export class OpenCode {
   #parts: Part[] = [];
   #list: { from: number; at: number; looks: number } | null = null;
-  /** What it was given with Enter, with all that a sign stands for, and what of that it has from its list. `folded`: some of it stood there by such a sign, for which it leaves out the blanks around that. */
-  readonly sent: { text: string; skills: string[]; others: string[]; folded: boolean }[] = [];
-  /** `rows` in any order, as its own depends on what is written there; `pictures`: the paths of those that there are. */
-  constructor(private readonly view: View, private readonly rows: readonly Row[], private readonly pictures: readonly string[] = []) {}
+  /** The pastes that it has not taken in yet, one after the other. `before`: what stood in the line when the turn of that one came. */
+  readonly #waits: { text: string; left: number; before?: string }[] = [];
+  /** What it was given with Enter, with all that the sign of a long paste stands for, and what of that it has from its list. */
+  readonly sent: { text: string; skills: string[]; others: string[] }[] = [];
+  /** `rows` in any order, as its own depends on what is written there. */
+  constructor(private readonly view: View, private readonly rows: readonly Row[], private readonly ways: Ways = {}) {}
 
   get words(): string { return this.#parts.map(({ text }) => text).join(""); }
-  get lists(): boolean { return this.#list !== null; }
+  /** The letters behind the `@` whose list is open. */
+  get lists(): string | null { return this.#list && this.words.slice(this.#list.from + 1); }
+  /** Whether it has taken that skill, which stays a word a second time. */
+  has(skill: string): boolean { return this.#parts.some(({ as, of }) => as === "skill" && of === skill); }
 
-  paste(text: string): void {
-    const own = text.trim(), rows = own.split("\n").length, paths = this.pictures.includes(own) ? [own] : own.split(/\s+/), before = this.#parts.filter(({ as }) => as === "picture");
-    if (paths.every((path) => this.pictures.includes(path))) for (const [at, of] of paths.entries()) this.#parts.push({ text: `[Image ${before.length + at + 1}]`, as: "picture", of }, { text: " " });
+  /** It looks on the disk first whether that is the path of a picture. One goes nowhere where the line is another one by then. */
+  paste(text: string): void { this.#waits.push({ text, left: this.ways.slow ?? 0 }); this.#takesIn(); }
+  /** What somebody types there is in at once. */
+  type(text: string): void { this.#parts.push({ text }); this.#changed(); }
+  #takesIn(): void {
+    for (let next = this.#waits[0]; next; next = this.#waits[0]) {
+      next.before ??= this.words;
+      if (next.left > 0) return;
+      this.#waits.shift();
+      if (this.words === next.before) this.#puts(next.text);
+    }
+  }
+  /** One of more than two rows or 150 letters is folded, without the blanks around it and with one behind it. */
+  #puts(text: string): void {
+    const { pictures = [] } = this.ways, own = text.trim(), rows = own.split("\n").length, paths = pictures.includes(own) ? [own] : own.split(/\s+/), before = this.#parts.filter(({ as }) => as === "picture");
+    if (paths.every((path) => pictures.includes(path))) for (const [at] of paths.entries()) this.#parts.push({ text: `[Image ${before.length + at + 1}]`, as: "picture" }, { text: " " });
     else this.#parts.push(...rows > 2 || own.length > 150 ? [{ text: `[Pasted ~${rows} lines]`, as: "paste" as const, of: own }, { text: " " }] : [{ text }]);
     this.#changed();
   }
@@ -101,7 +121,7 @@ export class OpenCode {
   #changed(): void {
     const words = this.words, at = words.lastIndexOf("@");
     if (this.#list) this.#list = /\s/.test(words.slice(this.#list.from)) ? null : { ...this.#list, at: 0 };
-    else if (at >= 0 && !/\S$/.test(words.slice(0, at)) && !/\s/.test(words.slice(at))) this.#list = { from: at, at: 0, looks: 0 };
+    else if (!this.ways.mute && at >= 0 && !/\S$/.test(words.slice(0, at)) && !/\s/.test(words.slice(at))) this.#list = { from: at, at: 0, looks: 0 };
   }
   /** Ten at most, the files last, and what comes late under what is there. One reference of that very name leaves nothing else there. */
   #offers(): Row[] {
@@ -110,19 +130,18 @@ export class OpenCode {
     const here = this.rows.filter(({ after = 0 }) => after < looks).sort((a, b) => last(a) - last(b)), only = here.find(({ kind, name }) => kind === "reference" && name === letters);
     return only ? [only] : here.filter(({ name }) => fits(name.toLowerCase(), letters.toLowerCase())).slice(0, 10);
   }
-  /** The same skill a second time stays a word. */
   #take(row: Row | undefined): void {
     if (!row) return;
     const { from } = this.#list!, { name, kind = "file" } = row;
     this.#list = null;
-    if (kind === "skill" && this.#parts.some(({ as, of }) => as === kind && of === name)) return;
+    if (kind === "skill" && this.has(name)) return;
     let left = from;
     const kept = this.#parts.flatMap((part) => { const text = part.text.slice(0, Math.max(0, left)); left -= part.text.length; return text ? [{ ...part, text }] : []; });
     this.#parts = [...kept, { text: `@${name}`, as: kind, of: name }, { text: " " }];
   }
   #send(): void {
     const isSign = ({ as }: Part): boolean => as === "paste" || as === "picture", taken = this.#parts.filter((part) => part.as && !isSign(part));
-    this.sent.push({ text: this.#parts.map((part) => isSign(part) ? part.of : part.text).join(""), skills: taken.flatMap(({ as, of }) => as === "skill" ? [of!] : []), others: taken.flatMap(({ as, of }) => as === "skill" ? [] : [of!]), folded: this.#parts.some(isSign) });
+    this.sent.push({ text: this.#parts.map(({ of, as, text }) => as === "paste" ? of : text).join(""), skills: taken.flatMap(({ as, of }) => as === "skill" ? [of!] : []), others: taken.flatMap(({ as, of }) => as === "skill" ? [] : [of!]) });
     this.#parts = [];
   }
 
@@ -140,9 +159,11 @@ export class OpenCode {
   }
   /** All rows of the terminal. Nothing but a look at it lets time pass. */
   screen(): string {
+    if (this.#waits[0]) this.#waits[0].left--;
+    this.#takesIn();
     if (this.#list) this.#list.looks++;
     const { columns, rows, look } = this.view, { ground, side, around, grey, text } = LOOKS[look], isNarrow = columns < 44, margin = " ".repeat(isNarrow ? 1 : 2), width = columns - 2 * margin.length, { list, line } = this.box();
-    const ink = (words: string, color = BLANK, back = around): string => `\x1b[0m\x1b[38;2;${color}m\x1b[48;2;${back}m${words}`, beside = (row: string): string => `${ink(margin)}${row}${ink(margin)}\x1b[0m`, plain = (words = ""): string => beside(ink(words.padEnd(width), text));
+    const ink = (words: string, color = BLANK, back = around): string => `\x1b[0;38;2;${color};48;2;${back}m${words}`, beside = (row: string): string => `${ink(margin)}${row}${ink(margin)}\x1b[0m`, plain = (words = ""): string => beside(ink(words.padEnd(width), text));
     const empty = ink("┃", side) + ink(" ".repeat(width - 1), BLANK, ground), who = `${ink("┃", side)}${ink(margin, BLANK, ground)}${isNarrow ? "" : ink("Build", side, ground) + ink(" · ", grey, ground)}${ink("Stub model".padEnd(width - 1 - margin.length - (isNarrow ? 0 : 8)), text, ground)}`;
     const under = [empty, ...line.map(shown), empty, who, ink("╹", side) + ink("▀".repeat(width - 1), ground)].map(beside), over = Math.max(0, rows - under.length - 2 - list.length);
     return [...Array.from({ length: over }, (_, at) => plain(at % 3 === 1 ? "What was said before" : "")), ...list.map(shown).map(beside), ...under, plain("~/shop  ctrl+p commands"), plain()].join("\n");

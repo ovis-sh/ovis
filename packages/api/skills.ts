@@ -1,75 +1,121 @@
 import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
-import type { Agent, Running } from "../agents/agent.ts";
+import type { Agent } from "../agents/agent.ts";
 import type { Look } from "./questions.ts";
+import type { Input, Runtime } from "./runtime.ts";
 
 /** A word that may be the name of a skill: a list of an agent's own opens only where one begins, and closes at a blank. That of a folder has no slash. */
 const NAMED = /(?<!\S)@([^\s\\/]+)(?!\S)/g;
+/** How a row ends that may be nothing but the paths of pictures and the like: a paste with no other word a program takes for those files themselves. */
+const FILE = /\.(?:avif|gif|jpe?g|m4v|mov|mp4|pdf|png|svg|webp)["']*[^\S\n]*$/im;
+/** With so few letters no program folds a row. */
+const SHORT = 75;
 /** So many keys at most lead to a row in such a list. */
 const ROWS = 10;
 
+/** The names in these words that may be those of skills, and where they stand. */
+const named = (words: string): RegExpExecArray[] => Array.from(words.matchAll(NAMED));
 /** Whether these words may name a skill that this agent takes only from a list of its own: which ones it has is certain once it runs. */
-export const mayName = (words: string, agent: Agent | undefined): boolean => agent?.picks !== undefined && words.search(NAMED) >= 0;
+export const mayName = (words: string, agent: Agent | undefined): boolean => agent?.picks !== undefined && named(words).length > 0;
 /** A Mac may keep the name of a folder in other letters than somebody writes it in, though both read the same. */
 const isSame = (one: string, other: string): boolean => one.normalize("NFC") === other.normalize("NFC");
-/** The skills that these words name, of an agent that takes one only from a list of its own; `where` it works. For words without such a name nothing is read. */
-export async function skillsIn(words: string, agent: Agent | null | undefined, where: () => Promise<Pick<Running, "folder" | "processes">>): Promise<string[]> {
-  const named = agent?.picks ? Array.from(words.matchAll(NAMED), ([, name = ""]) => name) : [];
-  if (named.length === 0) return [];
-  const { folder, processes } = await where(), commands = await agent!.commands?.(isAbsolute(folder) ? folder : homedir(), processes) ?? [];
-  return commands.flatMap(({ name, sign }) => sign === "@" && named.some((one) => isSame(one, name)) ? [name] : []);
+/** The skills that these words name, of an agent in this pane that takes one only from a list of its own. For words without such a name nothing is read, and on another PC nobody can. */
+export async function skillsIn(words: string, agent: Agent | null | undefined, runtime: Pick<Runtime, "elsewhere" | "running">, pane: string): Promise<string[]> {
+  const names = agent?.picks && !runtime.elsewhere ? named(words) : [];
+  if (names.length === 0) return [];
+  const { folder, processes } = await runtime.running(pane), commands = await agent!.commands?.(isAbsolute(folder) ? folder : homedir(), processes) ?? [];
+  return commands.flatMap(({ name, sign }) => sign === "@" && names.some(([, one = ""]) => isSame(one, name)) ? [name] : []);
 }
 
 /** What goes into a line at once; `skill`: a name that the agent then has to take from its list. */
 export interface Part { text: string; skill?: string }
-/** Words in the parts in which they go in: each skill by itself, where it is named first, and as its agent has it. That puts a blank behind it that nobody wrote, so one that is there stays out. */
+/**
+ * Words in the parts in which they go in: each skill by itself, where it is named first, and as its agent has it. So do the blanks beside
+ * one, as a program takes them off a paste that it folds; but for the first one before a name, which it then puts behind that itself.
+ */
 export function partsOf(words: string, skills: readonly string[]): Part[] {
   const parts: Part[] = [], left = new Set(skills);
   let from = 0;
-  for (const { 0: text, 1: name = "", index } of words.matchAll(NAMED)) {
-    const skill = [...left].find((one) => isSame(one, name));
+  const put = (text: string): void => {
+    const start = parts.length === 0 ? 0 : text.length - text.trimStart().length, end = Math.max(start, text.trimEnd().length), own = text[end] === " " ? end + 1 : end;
+    const words = text.slice(start, own), isFiles = words.split("\n").every((row) => FILE.test(row) || !row.trim());
+    // such paths stay words as well, as they do beside others: parted before the end that tells what the first one is
+    const cut = isFiles && words.trim() ? Math.min(words.search(FILE), words.slice(0, SHORT).trimEnd().length - 1) : 0;
+    for (const part of [text.slice(0, start), words.slice(0, cut), words.slice(cut), text.slice(own)]) if (part) parts.push({ text: part });
+  };
+  for (const { 0: text, 1: name = "", index } of skills.length > 0 ? named(words) : []) {
+    const skill = [...left].find((one) => isSame(one, name)), before = words.slice(from, index);
     if (skill === undefined) continue;
     left.delete(skill);
-    if (index > from) parts.push({ text: words.slice(from, index) });
-    parts.push({ text: `@${skill}`, skill });
+    // nobody can see whether nothing but blanks stands in a line
+    const isFirst = parts.length === 0 && !before.trim();
+    if (!isFirst) put(before);
+    parts.push({ text: `${isFirst ? before : ""}@${skill}`, skill });
     from = index + text.length;
-    if (words[from] === " ") from++;
   }
-  return from < words.length ? [...parts, { text: words.slice(from) }] : parts;
+  // without one all of it is one paste: only so an agent takes a picture that goes alone for one
+  if (parts.length === 0) return [{ text: words }];
+  put(words.slice(from));
+  return parts;
 }
 
 interface Seen { seen: boolean; look: Look | null }
 type Wanted = (now: Look | null) => boolean;
-/** How somebody types there: `paste` is false where nothing may go in any more, and `see` looks until it sees what is wanted. */
-interface Hands { paste(text: string): Promise<boolean>; press(key: string): Promise<void>; see(wanted: Wanted): Promise<Seen> }
+/** How somebody types there: `type` is false where nothing may go in any more, and `see` looks until it sees what is wanted. */
+interface Hands { type(input: Input): Promise<boolean>; see(wanted: Wanted): Promise<Seen> }
 
+/** Whether the list stands there, with or without the skill that is wanted. */
+const isOpen = (to: ReturnType<NonNullable<Agent["picks"]>>): to is Exclude<typeof to, "taken" | null> => to !== null && to !== "taken";
 /**
- * Has the agent take a skill whose name has opened its list, and tells whether it did. A key goes in only for what the last look
- * has shown, where the line is `ready` still, and none after it before something has come of it.
+ * Has the agent take a skill whose name has opened its list. `isTaken`: whether it did; the name stays a word where that list does not have it, or
+ * never came. It is not `seen` where something else came up, or somebody closed the list. A key goes in only for what the last look has shown, where
+ * the line is `ready` still, and none after it before something has come of it.
  */
-async function takes(skill: string, ready: Wanted, hands: Hands): Promise<Seen> {
+async function takes(skill: string, ready: Wanted, hands: Hands): Promise<Seen & { isTaken: boolean }> {
   const next = (now: Look | null) => (ready(now) && now?.agent?.picks?.(now.screen, skill)) || null;
-  let last: { at: string; last?: true } | undefined;
+  let last: { at: string; last?: true } | undefined, wasOpen = false;
   for (let keys = 0; ; keys++) {
-    const { seen, look } = await hands.see((now) => { const to = next(now); return to === "taken" || (to !== null && !last?.last && to.at !== last?.at); }), to = next(look);
-    if (!seen || to === null || to === "taken" || keys === ROWS) return { seen: to === "taken", look };
+    const { seen, look } = await hands.see((now) => {
+      const to = next(now);
+      wasOpen ||= isOpen(to);
+      return to === "taken" || (isOpen(to) && to !== "open" && !last?.last && to.at !== last?.at);
+    }), to = next(look);
+    if (!seen || to === null || typeof to === "string" || keys === ROWS) return { seen: ready(look) && (to !== null || !wasOpen), look, isTaken: to === "taken" };
     last = to;
-    await hands.press(to.key);
+    if (!await hands.type({ key: to.key })) return { seen: false, look: null, isTaken: false };
   }
 }
 
+/** What stands in the line, as far as that is in sight. */
+const lineOf = (now: Look | null): string => now?.agent?.typed?.(now.screen) ?? "";
 /**
- * Types all parts behind the first, which is in: `pastes` has those that are, and `ready` tells whether they stand there and nothing else.
- * Nothing goes in behind what does not, or behind a skill that the agent has not taken: then it is not `seen`. The last words nobody has looked at yet.
+ * Types all parts behind the first, which went in after the look at `start`: `pastes` has the words that did, and `ready` tells whether they stand
+ * there and nothing else. Nothing goes in behind what does not: then it is not `seen`. Words without a skill are one part, and nobody has looked at that yet.
  */
-export async function typesRest(parts: readonly Part[], pastes: string[], ready: Wanted, hands: Hands): Promise<Seen> {
-  for (const [at, { text, skill }] of parts.entries()) {
-    if (at > 0) {
-      pastes.push(text);
-      if (!await hands.paste(text)) return { seen: false, look: null };
+export async function typesRest(parts: readonly Part[], pastes: string[], start: Look, ready: Wanted, hands: Hands): Promise<Seen> {
+  // `open`: the last name, where it stays a word: its list stands over the line until the blank behind it is in, and Enter would take a row of that
+  let all: Seen = { seen: true, look: start }, isTaken = false, open: string | undefined;
+  for (const [at, { text: words, skill }] of parts.entries()) {
+    if (parts.length === 1 && skill === undefined) break;
+    // the agent puts a blank behind what it has taken. Nobody can see one at an end
+    const text = isTaken ? words.replace(/^ /, "") : words, hasSigns = text.trim() !== "", before = lineOf(all.look), name = open;
+    if (at > 0 && text) {
+      if (hasSigns) pastes.push(text);
+      if (!await hands.type({ text })) return { seen: false, look: null };
     }
-    const stands = skill !== undefined ? await takes(skill, ready, hands) : at < parts.length - 1 ? await hands.see(ready) : null;
-    if (stands?.seen === false) return stands;
+    // the words alone do not tell that it is in: what fills the line may read the same without it
+    const isIn = (now: Look | null): boolean => ready(now) && (lineOf(now) !== before || !(hasSigns || text.includes("\n")));
+    isTaken = false;
+    if (skill !== undefined) {
+      const did = await takes(skill, isIn, hands);
+      ({ isTaken } = did);
+      open = isTaken ? undefined : skill;
+      all = did;
+    } else {
+      all = await hands.see((now) => isIn(now) && (name === undefined || !isOpen(now?.agent?.picks?.(now.screen, name) ?? null)));
+      open = undefined;
+    }
+    if (!all.seen) return all;
   }
-  return { seen: true, look: null };
+  return all;
 }

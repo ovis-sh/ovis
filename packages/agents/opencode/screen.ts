@@ -191,7 +191,7 @@ export const typed = (screen: Screen): string | null => lineOn(screen)?.box.map(
  * Only the colours tell the row that a key would take. Its ground is no other one's, and its name has the colour of all else in it. A
  * name without room is cut in its midst, and where another skill reads the same nobody can tell which one is meant.
  */
-export function picks(screen: Screen, name: string): Extract<Press, { key: string }> | "taken" | null {
+export function picks(screen: Screen, name: string): Extract<Press, { key: string }> | "taken" | "open" | null {
   const { box = [], list = [] } = lineOn(screen) ?? {}, called = `@${name}`.normalize("NFC"), inks = (row: readonly Cell[]): Cell[] => row.filter(({ char }) => char !== " ");
   if (list.length === 0) {
     const typed = inks(box.flat()), last = typed.slice(typed.findLastIndex(({ char }) => char === "@"));
@@ -204,11 +204,11 @@ export function picks(screen: Screen, name: string): Extract<Press, { key: strin
     return { text, ground: row[0]?.back, isIt: kind === "skill" && (first === called || isCut), isAt: kind !== undefined && drawn[0]!.color === drawn.at(-1)!.color };
   });
   const [it, ...same] = rows.filter(({ isIt }) => isIt), others = rows.filter((row) => row !== it);
-  if (!it || same.length > 0) return null;
+  if (!it || same.length > 0) return "open";
   // until that key has come the same row is chosen at the same place, though more of them may come under it
   const at = it.isAt ? rows.indexOf(it) : rows.findIndex(({ ground }) => ground !== it.ground);
   if (!it.isAt) return { at: `${at} ${rows[at]?.text}`, key: "down" };
-  return others.some(({ ground, isAt }) => isAt || ground === it.ground) ? null : { at: `${at} ${it.text}`, key: "tab", last: true };
+  return others.some(({ ground, isAt }) => isAt || ground === it.ground) ? "open" : { at: `${at} ${it.text}`, key: "tab", last: true };
 }
 
 /** "2 queued · Fix the login": of several it shows the first one only. The lowest, as a message further up may say the same. */
