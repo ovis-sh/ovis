@@ -439,6 +439,8 @@ export const BROWSER_WAYS: Ways = {
     // what they named was a file, and the page stays: so does its address, but not before it has begun to go, also where it still loaded what was there
     for (const loading of [false, true]) {
       browser.put({ loading });
+      // the page has heard of that by then: what it is told only after they named theirs is the beginning of that one
+      await until(async () => await button(page, "Load again").locator(".animate-spin").count() === Number(loading));
       await field.fill("example.com/cv.zip");
       await page.keyboard.press("Enter");
       await did("open");
