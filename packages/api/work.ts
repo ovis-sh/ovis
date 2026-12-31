@@ -12,7 +12,7 @@ import { besideFiles } from "./names.ts";
 import { writePrivate } from "./private.ts";
 import type { Runtime } from "./runtime.ts";
 import type { Turns } from "./turns.ts";
-import { folderThere, placesThere } from "./work-there.ts";
+import { folderThere, heldThere, placesThere } from "./work-there.ts";
 
 /** How long a shell may take to come up, with all its owner has it do first. */
 const SHELL_MS = 10_000;
@@ -165,7 +165,7 @@ export async function begin(runtime: Runtime, pane: string, command: (shell: str
       shell = front && shellOf(front.argv);
       const now = [front?.pid, folder, screen].join("\0");
       if (now !== before) since = Date.now();
-      if (shell && screen && Date.now() - since >= STILL_MS && (runtime.elsewhere || !await isHeld(front!.pid))) {
+      if (shell && screen && Date.now() - since >= STILL_MS && !await (runtime.exec ? heldThere(runtime.exec, front!.pid) : isHeld(front!.pid))) {
         // what its owner has it do first may lead elsewhere
         if (wanted && folder && (runtime.elsewhere ? folder !== wanted : await real(folder) !== await real(wanted))) throw new Error(`its shell went to ${folder}`);
         break;

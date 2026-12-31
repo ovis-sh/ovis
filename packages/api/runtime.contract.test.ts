@@ -217,11 +217,12 @@ describe("the list of a real runtime", () => {
   }, 60_000);
 });
 
-it.skipIf(!LIVE[1].here)("herdr-core: on another machine that it reaches worktrees hang together, a file arrives whole, and an agent starts in a folder of its home", async () => {
+it.skipIf(!LIVE[1].here)("herdr-core: on another machine that it reaches worktrees hang together, a file arrives whole, and an agent starts in a folder of its home, but not into what a start-up file runs", async () => {
   await using here = await LIVE[1].start();
   await using lab = await startLab(here);
   const { root, machine } = lab, shop = join(root, "shop"), next = createNext(core(here.socket, undefined, machine));
-  const post = async (path: string, body: string | Uint8Array<ArrayBuffer>): Promise<{ pane?: string; path?: string }> => { const answer = (await next.fetch(new Request(`http://pc${path}`, { method: "POST", body })))!, said = await answer.text(); expect([answer.status, said]).toEqual([200, expect.any(String)]); return JSON.parse(said) as object; };
+  const asked = async (path: string, body: string | Uint8Array<ArrayBuffer>): Promise<[status: number, said: string]> => { const answer = (await next.fetch(new Request(`http://pc${path}`, { method: "POST", body })))!; return [answer.status, await answer.text()]; };
+  const post = async (path: string, body: string | Uint8Array<ArrayBuffer>): Promise<{ pane?: string; path?: string }> => { const [status, said] = await asked(path, body); expect([status, said]).toEqual([200, expect.any(String)]); return JSON.parse(said) as object; };
   const opens = (folder: string, start?: object): Promise<{ pane?: string }> => post("/v1/layout", JSON.stringify({ do: "new_workspace", folder, start }));
   try {
     for (const args of [["init", "-q", "-b", "main", shop], ["-C", shop, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"], ["-C", shop, "worktree", "add", "-q", join(root, "shop-fix"), "-b", "fix/pay"]]) Bun.spawnSync(["git", ...args]);
@@ -235,8 +236,11 @@ it.skipIf(!LIVE[1].here)("herdr-core: on another machine that it reaches worktre
     expect(entities.flatMap((one) => one.kind === "workspace" ? [[one.name, one.branch, one.repo]] : [])).toEqual([["shop", "main", { id: join(shop, ".git"), linked: false }], ["shop-fix", "fix/pay", { id: join(shop, ".git"), linked: true }]]);
     // it takes 8 MiB of a file at once
     for (const size of [3, 9_000_000]) {
-      const { path } = await post(`/v1/panes/${pane}/files?name=shot.png`, new Uint8Array(size).fill(size % 251));
-      expect([path!.startsWith(root), path!.endsWith(".png"), readFileSync(path!).equals(new Uint8Array(size).fill(size % 251))]).toEqual([true, true, true]);
+      const file = new Uint8Array(size).map((_, at) => at % 251), { path } = await post(`/v1/panes/${pane}/files?name=shot.png`, file);
+      expect([path!.startsWith(root), path!.endsWith(".png"), readFileSync(path!).equals(file)]).toEqual([true, true, true]);
     }
+    if (process.platform !== "linux") return;
+    writeFileSync(join(root, ".bashrc"), "echo ready; cat\n");
+    expect(await asked("/v1/layout", JSON.stringify({ do: "new_workspace", folder: "~/shop", start: { agent: "claude" } }))).toEqual([409, expect.stringContaining("shows no prompt")]);
   } finally { await next.stop(); }
 }, 60_000);

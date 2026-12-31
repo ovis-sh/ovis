@@ -128,9 +128,9 @@ async function startCore(): Promise<Live> {
   };
 }
 
-/** Another machine of the herdr-core `here`, with a core and a home of its own (`root`), which that reaches by a command in place of ssh. */
+/** Another machine of the herdr-core `here`, with a core and a home of its own (`root`), which that reaches by a command in place of ssh. Its shells are Bash, which reads a `.bashrc` there. */
 export async function startLab(here: Live): Promise<{ root: string; machine: Machine } & AsyncDisposable> {
-  const { root, env } = place(), bin = join(root, "bin"), via = join(bin, "to-lab"), own = { ...env, PATH: `${bin}:${env["PATH"]}` }, [hc, hcHere] = [hcIn(own), hcIn(here.env)];
+  const { root, env } = place(), bin = join(root, "bin"), via = join(bin, "to-lab"), own = { ...env, SHELL: Bun.which("bash") ?? env["SHELL"], PATH: `${bin}:${env["PATH"]}` }, [hc, hcHere] = [hcIn(own), hcIn(here.env)];
   mkdirSync(bin);
   // the one that comes in looks for it by this name
   symlinkSync(HC!, join(bin, "herdr-core"));
