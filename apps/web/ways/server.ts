@@ -6,9 +6,9 @@ import { statuslineRefusal, type AgentCatalogResponse, type AgentModelsResponse,
 import type { Counts, Updates } from "../../../packages/wire/updates.ts";
 import type { Hub, UsageAccount, UsageReport } from "../../../packages/wire/usage.ts";
 import { panesIn } from "../../../packages/wire/shape.ts";
-import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../../../packages/wire/page.ts";
+import { FILMS, PAGE_HOST, pageHeaders } from "../../../packages/wire/page.ts";
 import { Find, type Found, type Lined, Lines } from "../../../packages/wire/old-lines.ts";
-import { Again, type Agents, type AgentUpdate, type AgentUpdates, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, type Branches, Change, type Cuts, type Changed, type Changes, type Chat, type ChromeBegun, ChromeChange, type ChromeComputers, type ChromeOffer, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, type HeldPages, isSaid, keyOf, Late, LockChange, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Pin, type Piece, PinChange, type Question, type Receipt, RunAgentUpdate, type Runs, type Shape, type Tab, TakeBack, type Task, Told, type Work, type Workspace, type Worktrees, type Writing, type Viewing as OfView } from "../../../packages/wire/v1.ts";
+import { Again, type Agents, type AgentUpdate, type AgentUpdates, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Awake, type Begun, type Branches, Change, type Cuts, type Changed, type Changes, type Chat, type ChromeBegun, ChromeChange, type ChromeComputers, type ChromeOffer, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, type HeldPages, isSaid, keyOf, Late, LockChange, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Pin, type Piece, PinChange, type Question, type Receipt, RunAgentUpdate, type Runs, type Shape, type Tab, TakeBack, type Task, Told, type Work, type Workspace, type Worktrees, type Writing, type Viewing as OfView } from "../../../packages/wire/v1.ts";
 import { type Browsing, ScriptedBrowser } from "./browser.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 import { accessOf, createDevicesState, handleDevicesApi } from "./server-devices.ts";
@@ -222,6 +222,8 @@ export class ScriptedPc {
   readonly dev = createDevicesState();
   readonly dirty = new Set<string>();
   readonly patches = new Map<string, string>();
+  /** null: it knows no way to stay awake. */
+  awake: Awake | null = null;
   load: Load = { cpu: .124, cores: 64, memory: { used: 71 * 1024 ** 3, size: 184 * 1024 ** 3 }, waiting: [3.2, 4, 4.4], since: Date.now() - 5 * 24 * 60 * 60_000, disks: [{ path: "/", used: 1.62 * 1024 ** 4, size: 1.8 * 1024 ** 4 }] };
   /** So many entries a page of a chat has. */
   page = 50;
@@ -477,6 +479,7 @@ export class ScriptedPc {
     }
     if (path === "/v1/limits") { this.onRead(); return new Response(null, { status: 204 }); }
     if (path === "/v1/load") return Response.json(this.load);
+    if (path === "/v1/awake") return this.awake ? Response.json(this.awake) : new Response(null, { status: 404 });
     if (path === "/v1/counts") {
       const told = Told.parse(await request.json());
       this.told.push({ ...told, width: request.headers.get("x-ovis-screen") });
@@ -555,7 +558,7 @@ export class ScriptedPc {
       if (asked.request !== undefined) this.#did.set(asked.request, made.clone());
       return this.loseNext > 0 ? (this.loseNext -= 1, Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 502 })) : made;
     }
-    if (path === "/v1/page") return this.pageHost();
+    if (path === "/v1/page") return this.pageHost(new URL(request.url).origin + FILMS);
     if (path === "/v1/pages") return Response.json({ pages: this.held } satisfies HeldPages);
     if (path === "/v1/chromes") {
       if (request.method === "GET") return this.loseNext > 0 ? (this.loseNext -= 1, new Response(null, { status: 504 })) : Response.json({ computers: this.computers, browsers: this.browsers, ...this.offer && { extension: true } } satisfies ChromeComputers);
@@ -950,8 +953,18 @@ export class ScriptedPc {
     return path || !asked["follow"] ? path ? new Response(null, { status: 204 }) : Response.json({ pane_id: "pay" }) : Response.json({ login_id: "one" });
   }
 
-  /** The document that a page is drawn in, as a PC sends it. */
-  pageHost(): Response { return new Response(PAGE_HOST, { headers: { "content-type": "text/html; charset=utf-8", ...this.bare ? {} : { "content-security-policy": PAGE_POLICY, [NO_CONNECTION[0]]: NO_CONNECTION[1] } } }); }
+  /** The document that a page is drawn in, as a PC sends it to who reaches its films there. */
+  pageHost(films: string | null): Response { return new Response(PAGE_HOST, { headers: { "content-type": "text/html; charset=utf-8", ...this.bare ? {} : pageHeaders(films) } }); }
+  /** The films of its pages, each by the end of its address, and the parts that were asked for. */
+  readonly films = new Map<string, Uint8Array<ArrayBuffer>>();
+  readonly played: string[] = [];
+  film(name: string, range: string): Response {
+    const film = this.films.get(name), [, from = "0", to = ""] = /^bytes=(\d+)-(\d*)$/.exec(range) ?? [];
+    if (!film) return new Response(null, { status: 404 });
+    this.played.push(range);
+    const part = film.subarray(Number(from), Math.min(film.length, to ? Number(to) + 1 : Infinity));
+    return new Response(part, { status: 206, headers: { "content-type": "audio/wav", "accept-ranges": "bytes", "content-range": `bytes ${from}-${Number(from) + part.length - 1}/${film.length}` } });
+  }
   /** Somebody on the way took the headers from that document. */
   bare = false;
 
@@ -1199,7 +1212,8 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         return await file.exists() && !pc.lacks?.test(pathname) ? new Response(file) : new Response(null, { status: 404 });
       }
       // as app.ovis.sh has it, for the way of a phone app
-      if (/^\/s\/[^/]+\/~render$/.test(pathname)) return pcs().get("")!.pageHost();
+      if (/^\/s\/[^/]+\/~render$/.test(pathname)) return pcs().get("")!.pageHost(null);
+      if (pathname.startsWith(FILMS)) return pcs().get("")!.film(pathname.slice(FILMS.length), request.headers.get("range") ?? "");
       if (pathname === "/sw.js") return new Response(Bun.file(join(import.meta.dir, "..", "client", "sw.js")));
       // a browser asks for icons and the like by itself, which a PC has as files
       return /^\/(?:api\/|icons\/|(?!index\.html$)[^/]+\.\w+$)/.test(pathname) ? new Response(null, { status: 404 }) : await page();

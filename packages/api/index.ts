@@ -3,9 +3,9 @@ import { access as reads } from "node:fs/promises";
 import { homedir, hostname, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { Context } from "../wire/context.ts";
-import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../wire/page.ts";
+import { PAGE_HOST, pageHeaders } from "../wire/page.ts";
 import { Find, type Found, type Lined, Lines } from "../wire/old-lines.ts";
-import { Again, type Agents, type AgentUpdates, AlertDevice, type AlertKey, AllowsChange, Answer, COLLIE, CollieAbout, ConversationChange, AsideQuestion, type Begun, type Branches, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type Handed, type HeldPages, isCollie, Late, Later as Wish, type Load, LockChange, Look, Message, ModelChange, NewCollie, type Models, MOST_BYTES, Mute, Numbered, type NamedFiles, Now, type OtherPc, OWN_ANSWERS, OWN_CHROME, type Pane, type Pc, type Piece, type Pin, PinChange, type PutAway, type PutAways, type Receipt, RunAgentUpdate, Seen, Stop, type Stopped, TakeBack, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing, type Workspace } from "../wire/v1.ts";
+import { Again, type Agents, type AgentUpdates, AlertDevice, type AlertKey, AllowsChange, Answer, COLLIE, CollieAbout, ConversationChange, AsideQuestion, type Awake, type Begun, type Branches, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type Handed, type HeldPages, isCollie, Late, Later as Wish, type Load, LockChange, Look, Message, ModelChange, NewCollie, type Models, MOST_BYTES, Mute, Numbered, type NamedFiles, Now, type OtherPc, OWN_ANSWERS, OWN_CHROME, type Pane, type Pc, type Piece, type Pin, PinChange, type PutAway, type PutAways, type Receipt, RunAgentUpdate, Seen, Stop, type Stopped, TakeBack, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing, type Workspace } from "../wire/v1.ts";
 import { carried } from "./carried.ts";
 import { branches, changes, patch, type Compared } from "./changes.ts";
 import { cutsOf, mayClose, mayEnd, refusesEnd, UNREAD } from "./closing.ts";
@@ -23,6 +23,8 @@ import { type Begins, BY_CHANGE, type Counts, delivered, isPressed } from "./cou
 import { Far } from "./far.ts";
 import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
 import { FilesThere } from "./files-there.ts";
+import type { Films } from "./page.ts";
+import { GoesOn } from "./goes-on.ts";
 import { Later } from "./later.ts";
 import { Limits, type Lists } from "./limits.ts";
 import { List } from "./list.ts";
@@ -40,7 +42,7 @@ import { Terminals, type Wired } from "./terminals.ts";
 import { Turns } from "./turns.ts";
 import { Passed } from "./passed.ts";
 import { AgentUpdatesService, type DetectedAgent } from "./updates.ts";
-import { keep, Lent, Pieces } from "./upload.ts";
+import { keep, Lent, Pieces, truly } from "./upload.ts";
 import { baseOf, PULLED, standsAt } from "./worktrees.ts";
 import { asking, change as begin, conversations, installed, sweepFirsts, type Tells } from "./work.ts";
 import { FarWriting, type Source as Writes, telling, Writing } from "./writing.ts";
@@ -48,9 +50,12 @@ import { FarWriting, type Source as Writes, telling, Writing } from "./writing.t
 /** Ends a stream, or what is about to be typed, when the right to it ends: takes what ends it, answers how to stop waiting for that. */
 export type Until = (end: () => void) => () => void;
 
+/** How an answer reaches whoever asks. `films`: where those of a page play for them, null where they reach no address of this PC. `inParts`: what hands it on holds each part of it until that is through, and so gets small ones. */
+export interface Way { readonly films?: Films | null; readonly inParts?: boolean }
+
 export interface Next {
   /** Answers a request that was already let in, or null when its path is none of these. `owner`: who asks, as the host knows them; null for the person at this PC. `types`: it may type, not only look, which it is told; what it asks for is let in or refused before. `person`: a person asks for sure, and no agent. */
-  fetch(request: Request, until?: Until, owner?: string | null, types?: boolean, person?: boolean): Promise<Response | null>;
+  fetch(request: Request, until?: Until, owner?: string | null, types?: boolean, person?: boolean, way?: Way): Promise<Response | null>;
   /** Who is to be handed the WebSocket that asks for `url`, or null when there is none there. `owner`: as for `fetch`. */
   socket(url: URL, types: boolean, until?: Until, owner?: string | null): Wired | null;
   /** Has who looks at the terminal of a pane here let go of it, for another program that wants it: `Terminals.giveWay`. */
@@ -59,6 +64,8 @@ export interface Next {
   refusesEnd(look: () => Promise<{ panes: readonly string[]; places: readonly string[] }>): Promise<string | null>;
   /** The devices this one tells of what waits. The host has alerts of its own for the earlier screens (`Host.alerts`), which leave to these what they tell (`Alerts.tells`), and take a device back with `drop`. */
   alerts: { has(endpoint: string): boolean; tells(endpoint: string, pc: string | null, pane: string, asks: boolean): boolean; wish(endpoint: string, wishes: AlertDevice["wishes"]): void; drop(endpoint: string): void };
+  /** Somebody may have changed a setting of this PC, which nobody asks for while no page is open. */
+  chosen(): void;
   /** Ends what it started beside the terminals; over once nothing of it is left. */
   stop(): Promise<void>;
 }
@@ -71,6 +78,10 @@ export interface Host {
   pulls?(): boolean;
   /** Whether a worktree that nobody named is called as the conversation in it; false where somebody turned that off for this PC. */
   callsTrees?(): boolean;
+  /** How it is with keeping this PC awake while an agent works. */
+  awake?: (() => Promise<Awake>) | undefined;
+  /** What an agent is told once the limit that ended its turn is over, where somebody chose that for every one; null where nobody did. */
+  goesOn?(): string | null;
   /** Whether this PC has git, where a file of that name may be none. */
   git?(): boolean;
   /** What somebody chose for all their devices of what the new screens know. */
@@ -180,7 +191,7 @@ const isForeign = (request: Request): boolean => !["same-origin", "none", null].
 /** Why git makes or deletes no worktree, by its own words in English, for what a person is told in theirs. */
 const BY_GIT = [["no_commits", /invalid reference: HEAD$/m], ["bad_branch", /is not a valid branch name/], ["dirty", /contains modified or untracked files|^dirty_worktree/]] as const;
 /** Of the document that an HTML file is drawn in. */
-const HOSTS = { "content-type": "text/html; charset=utf-8", "content-security-policy": PAGE_POLICY, [NO_CONNECTION[0]]: NO_CONNECTION[1], "cache-control": "no-cache", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin" };
+const HOSTS = { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin" };
 /** What is read or written on this PC's own disk. */
 const DISK = /^\/v1\/(?:worktrees|files|load|limits|updates|panes\/[^/]+\/(?:files|pieces|changes|commands|model))$/;
 const COLLIES = /^\/v1\/collies(?:\/([^/]+)(\/gone)?)?$/;
@@ -209,11 +220,18 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   collie?.follow(() => void list.news());
   const pieces = new Pieces(join(folder ?? join(tmpdir(), "ovis"), "next-pieces"));
   const asides = new Asides(chats), named = new Named(files.closed);
+  /** Keeps a file for `pane`, and answers its path; null for one that is too large. */
+  const keeps = async (pane: string, name: string, body: ReadableStream<Uint8Array> | null, access: AbortSignal): Promise<string | null> => {
+    [name, body] = await truly(name, body, access);
+    return await keep((await runtime.running(pane)).folder, name, body, access);
+  };
   const turns = new Turns(), terminals = new Terminals(runtime, turns, (pane) => host?.typed(pane), folder && join(folder, "next-sizes.json"));
   const firstsIn = folder && join(folder, "next-first");
   if (firstsIn) sweepFirsts(firstsIn);
   const receipts = new Receipts(folder && join(folder, "next-requests.jsonl")), typed = [runtime, questions, chats, receipts, turns, (pane: string) => host?.typed(pane), () => host?.run()] as const, talk = collie ? collie.talk(...typed) : new Talk(...typed);
   const later = new Later(chats, talk, receipts, turns, folder && join(folder, "next-later.json"), (owner) => !host || host.access(owner) === "all", (owner, end) => host?.accessEnds?.(owner, end) ?? (() => {}));
+  const goesOn = new GoesOn(list, later, () => host?.goesOn?.() ?? null);
+  goesOn.follow();
   const agentUpdates = new AgentUpdatesService(host?.installedAgents ? { detect: host.installedAgents } : {});
   /** What types: each checks its body, and answers with a receipt. */
   const acts: Record<string, (pane: string, body: unknown, access: AbortSignal, request: Request, owner: string | null, person: boolean) => Promise<Receipt> | null> = {
@@ -262,17 +280,22 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   }
 
   /** A file or a folder of this PC, or of the machine it stands for. */
-  async function file(request: Request, asked: URLSearchParams, until: Until | undefined): Promise<Response> {
+  async function file(request: Request, asked: URLSearchParams, until: Until | undefined, { films = null, inParts = false }: Way): Promise<Response> {
     if (isForeign(request)) return failure(403, "cross_site", "Only Ovis itself reads files here");
     const path = asked.get("path") ?? "", pane = asked.get("pane"), access = new AbortController(), done = until?.(() => access.abort());
     try {
       const folder = pane === null ? null : (await runtime.running(pane)).folder;
       if (request.method === "GET") {
         const range = request.headers.get("range"), known = request.headers.get("if-none-match");
-        const read = (path: string): Promise<Response> => there ? there.read(asked, folder, { range, known, until }) : asked.has("page") ? files.page(path, folder, known) : files.read(path, folder, { range, known, download: asked.has("download"), anyLetters: asked.has("letters"), until });
+        const read = (path: string): Promise<Response> => there ? there.read(asked, folder, { range, known, until }) : asked.has("page") ? files.page(path, folder, known, films) : files.read(path, folder, { range, known, download: asked.has("download"), anyLetters: asked.has("letters"), until, inParts });
         const answer = await read(path).catch(async (error: unknown) => {
           if (folder === null || !isMissing(error)) throw error;
-          const meant = await files.meant(path, folder, asked.get("named"), (below, end) => named.ending(below, end)), [one] = meant.files;
+          const written = asked.get("named"), ending = (below: string, end: string): Promise<string[]> => named.ending(below, end);
+          let meant = await files.meant(path, folder, written, ending);
+          // an agent names what it keeps beside the project from there
+          const beside = meant.files.length === 0 && pane !== null && written !== null ? await chats.scratch(pane).catch(() => null) : null;
+          if (beside !== null) meant = await files.meant(written!, beside, written, ending);
+          const [one] = meant.files;
           // it may have been written while the others were looked for
           return await read(one !== undefined && meant.files.length === 1 && asked.has("meant") ? one : path).catch((error: unknown) => {
             if (!isMissing(error)) throw error;
@@ -654,7 +677,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
 
   return {
     alerts: { has: (endpoint) => push?.has(endpoint) ?? false, tells: (...asked) => alerts?.tells(...asked) ?? false, wish(endpoint, wishes) { push?.wish(endpoint, wishes); }, drop(endpoint) { push?.drop(endpoint); alerts?.follow(); } },
-    async stop() { isOver = true; talk.end(); const left = collie?.stop(); alerts?.end(); terminals.stop(); later.stop(); agentUpdates.stop(); await Promise.all([left, asides.stop()]); },
+    chosen: () => goesOn.follow(),
+    async stop() { isOver = true; goesOn.stop(); talk.end(); const left = collie?.stop(); alerts?.end(); terminals.stop(); later.stop(); agentUpdates.stop(); await Promise.all([left, asides.stop()]); },
     giveWay: (own) => terminals.giveWay(own),
     refusesEnd: (look) => refusesEnd(look, list),
     socket({ pathname, searchParams }, types, until, owner = null) {
@@ -663,7 +687,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       return what === "terminal" ? terminals.connect(decodeURIComponent(pane!), searchParams, types, until)
         : what === "browser" ? browsers?.connect(decodeURIComponent(pane!), searchParams, types, until) ?? null : null;
     },
-    async fetch(request, ends, owner = null, types = true, person = false) {
+    async fetch(request, ends, owner = null, types = true, person = false, way = {}) {
       const { pathname, searchParams } = new URL(request.url), until = passed.until(ends, owner, searchParams.get("access"));
       if (!pathname.startsWith("/v1/")) return null;
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
@@ -687,6 +711,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/layout") return use("POST") ?? whileMay(until, (access) => change(request, access, until));
       if (pathname === "/v1/stopped") return use("POST") ?? whileMay(until, (access) => again(request, access));
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
+      if (pathname === "/v1/awake") return use("GET") ?? (host?.awake ? Response.json(await host.awake() satisfies Awake, { headers: { "cache-control": "no-store" } }) : failure(404, "not_found", "Nothing keeps this PC awake"));
       if (pathname === "/v1/load") return use("GET") ?? Response.json(await load() satisfies Load, { headers: { "cache-control": "no-store" } });
       if (pathname === "/v1/updates") {
         if (!types) return failure(403, "read_only", "This device can only watch");
@@ -705,8 +730,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         return use("GET") ?? (of ? Response.json(await conversations(runtime, chats, of) satisfies Conversations) : failure(400, "invalid", "Say of which folder"));
       }
       if (pathname === "/v1/worktrees") return use("GET") ?? worktrees(searchParams.get("workspace"));
-      if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
-      if (pathname === "/v1/page") return use("GET") ?? new Response(PAGE_HOST, { headers: HOSTS });
+      if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until, way);
+      if (pathname === "/v1/page") return use("GET") ?? new Response(PAGE_HOST, { headers: { ...HOSTS, ...pageHeaders(way.films?.at ?? null) } });
       if (pathname === "/v1/counts") return use("POST") ?? count(request, types);
       if (pathname === "/v1/late") return use("POST") ?? late(request, types);
       if (pathname === "/v1/alerts/opened") {
@@ -757,7 +782,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (refused) return refused;
       if (what === "files") {
         return whileMay(until, async (access) => {
-          const path = await runtime.running(pane).then(({ folder }) => keep(folder, searchParams.get("name") ?? "", request.body, access)).catch(() => undefined);
+          const path = await keeps(pane, searchParams.get("name") ?? "", request.body, access).catch(() => undefined);
           return path ? Response.json({ path } satisfies Uploaded)
             : path === null ? failure(413, "too_large", "A file may have 32 MB") : access.aborted ? refusal(revoked()) : failure(500, "failed", "The file could not be kept");
         });
@@ -772,7 +797,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
           const piece = typeof turn === "number" || !searchParams.has("at") ? null : new Uint8Array(await request.arrayBuffer());
           if (at + (piece?.byteLength ?? 0) > size) return wrong();
           if (piece && access.aborted) return refusal(revoked());
-          const there = await (piece ? pieces.add(of, sum, size, at, piece, async (whole) => what === "pieces" ? keep((await runtime.running(pane)).folder, name, whole, access) : lent!.keep(name, whole, of, access), access) : pieces.there(of, sum, size));
+          const there = await (piece ? pieces.add(of, sum, size, at, piece, async (whole) => what === "pieces" ? keeps(pane, name, whole, access) : lent!.keep(name, whole, of, access), access) : pieces.there(of, sum, size));
           if (there !== null) return Response.json((typeof there === "number" ? { there, ...waits } : { there: size, path: there }) satisfies Piece);
         } catch { /* as where it is not kept */ } finally { if (typeof turn === "function") turn(); }
         return access.aborted ? refusal(revoked()) : failure(500, "failed", "The file could not be kept"); });

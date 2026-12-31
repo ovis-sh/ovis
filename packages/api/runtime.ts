@@ -54,6 +54,8 @@ export interface Running {
   /** As in `Running` of agents/agent.ts, from the host. */
   held?(agent?: string, fresh?: boolean): Claim | Promise<Claim>;
   crowded?(): boolean;
+  /** Whether this agent runs there in a command of the person's own, as a sandbox, and keeps its conversations where one without that finds them. From the host too. */
+  wrapped?(agent: string): Promise<boolean>;
 }
 
 /** Which agent has a pane though no command there says so, as only the host can find out: by what a program notes of itself, or by what runs below the `shell`, where the runtime names that alone. */

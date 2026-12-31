@@ -97,7 +97,12 @@ import { carryPin, lockedBefore, nextPins } from "./services/next-pins.ts";
 import { nextStopped } from "./services/next-stopped.ts";
 import { Telemetry } from "./services/telemetry.ts";
 import { UsageService } from "./services/usage/usage.ts";
+import { goesOnWith } from "../../packages/wire/preferences.ts";
+import { concealed } from "../../packages/wire/secrets.ts";
 import { createSystemSampler } from "./services/system-stats.ts";
+import { keepsAwake } from "./services/power/keep-awake.ts";
+import { awakeHold } from "./platform/awake-hold.ts";
+import { powerSource } from "./platform/power-source.ts";
 import { CLIProxyService } from "./services/usage/cliproxy.ts";
 import { CLIProxyRoutes } from "./routes/cliproxy-routes.ts";
 import { UsageLoginService } from "./services/usage/usage-login.ts";
@@ -570,7 +575,7 @@ export function createServer(
   const carry = (pc: string, from: string, to: string): void => { try { carryPin(preferences, pc, from, to); } catch (error) { console.warn(`preferences: could not carry the pin of ${from} to ${to}:`, error); } };
   /** made below, once there are panels: the core asks it which agents wait for their person in a page */
   let browserControls: BrowserControls | null = null;
-  const core = createCore({ shellAgents, options: { ...options, codexServers, stateDir, openCodeState, orderSequence, ...(options.profile === "machine" ? { herdrFailure: machineFailure } : {}), serverId: () => ovisRelay.serverId(), seenMoved: (from, to, renumber) => { carry(LOCAL_MACHINE, from, to); void seen.moved(LOCAL_MACHINE, from, to, renumber).catch((error) => console.warn("seen: could not carry local reads:", error)); },
+  const core = createCore({ shellAgents, options: { ...options, conceals: concealed, codexServers, stateDir, openCodeState, orderSequence, ...(options.profile === "machine" ? { herdrFailure: machineFailure } : {}), serverId: () => ovisRelay.serverId(), seenMoved: (from, to, renumber) => { carry(LOCAL_MACHINE, from, to); void seen.moved(LOCAL_MACHINE, from, to, renumber).catch((error) => console.warn("seen: could not carry local reads:", error)); },
     hookContextOf: (paneId, kind) => approvals.contextOf(paneId, kind),
     observeHookAgent: (paneId, kind) => approvals.observeContextAgent(paneId, kind),
     resetLocalPaneBindings: () => { approvals.forgetPanes(); codexServers.forgetPanes(); },
@@ -735,16 +740,18 @@ export function createServer(
   // what a restart of the runtime stops is recorded from the first roster on, so it can be offered after the next one
   const stoppedSessions = new StoppedSessions(serverPorts(stateDir, core));
   stoppedSessions.start();
+  const awake = options.awake ? keepsAwake(options.awake, preferences, core) : null;
   const services: RequestServices = {
     chromes: chromes ?? null,
     next: next = nextOvis(stateDir, {
-      proving, owner: omoIn,
+      proving, owner: omoIn, shows: herdrSidebar.shows,
       usage() {
         const { showUsage } = preferences.get().settings;
         return typeof showUsage === "boolean" ? showUsage : null;
       },
       pulls: () => preferences.get().settings.showPullRequests !== false,
       callsTrees: () => preferences.get().settings.autoWorktreeNames !== false,
+      goesOn: () => goesOnWith(preferences.get().settings),
       git: hasGit,
       settings: () => nextSettings(preferences.get().settings),
       onlyMarks: () => !readHerdrUi(options.herdrConfigPath).copy_on_select,
@@ -769,7 +776,8 @@ export function createServer(
         if (!wanted) throw new Error("No more panes can be muted");
         preferences.set(wanted);
       },
-      here: core.usedTill,
+      here(until) { core.usedTill(until); awake?.used(until); },
+      awake: awake?.status,
       lost: core.lostAt,
       onEnded: core.onEnded,
       ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit)) } : {},
@@ -832,6 +840,7 @@ export function createServer(
     browserControls,
     tailscaleBinary: options.tailscaleBinary,
   };
+  preferences.subscribe(() => services.next.chosen());
   const { alerts: newAlerts } = services.next;
   push.besideNew({
     has: (endpoint) => newAlerts.has(endpoint),
@@ -915,6 +924,7 @@ export function createServer(
     stop() {
       services.runtimeMove?.stop();
       stoppedSessions.stop();
+      awake?.stop();
       // here, not in stopHost: a failed listen stops the host before the panels exist
       browserPanels?.stop();
       browserControls?.stop();
@@ -1071,10 +1081,11 @@ async function startServing(): Promise<void> {
   const createRelay = () => relay = new RelayService({ stateDir, ...(profile && !MACHINE_DIRECT_CARRIER_ENABLED ? {} : { direct: { tailnetIp: () => tailnet.identity().tailnetIp } }), accountService: passAccountService() });
   const lanConfig = profile ? null : lanHttpsConfig(process.env);
   if (lanConfig !== null && "error" in lanConfig) console.error(`LAN HTTPS is off: ${lanConfig.error}.`);
+  const holdsAwake = awakeHold();
   let instance: ReturnType<typeof createServer>;
   serverRuntime = profile ? undefined : runtimeService({ stateDir, port: Number(startEnv["PORT"] || DEFAULT_PORT), serving: choice.runtime, source: choice.source, detected: choice.detected, ...(fallback ? { fallback } : {}), env: startEnv, core: herdrCoreFacts, accepted: () => launchAccepted, restart: (id) => process.send?.({ type: "runtime-restart", id }) });
   try {
-    instance = createServer({ updates, ...(profile ? { profile: "machine", machineRefusal, port: Number(startEnv["PORT"] ?? 0) } : { herdrUpdate: new HerdrUpdater(), herdrCoreFacts, herdrCoreInstaller: herdrCoreInstaller(),
+    instance = createServer({ updates, ...(profile ? { profile: "machine", machineRefusal, port: Number(startEnv["PORT"] ?? 0) } : { herdrUpdate: new HerdrUpdater(), herdrCoreFacts, herdrCoreInstaller: herdrCoreInstaller(), ...(holdsAwake ? { awake: { take: holdsAwake, power: powerSource } } : {}),
       launchAccepted: () => launchAccepted,
       ...(serverRuntime ? { runtimeService: serverRuntime } : {}) }),
       relay: createRelay, tailnet, telemetry, registerBridge: true, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, stateFolderClaimed: true, ...(stateFolderHold ? { stateFolderHold } : {}), siblingStateDir: siblingStateDir(stateDir),
