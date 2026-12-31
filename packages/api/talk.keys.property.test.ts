@@ -127,7 +127,7 @@ interface Drawing { late: number; all: number; lag: number; blinks: boolean }
 const LACKS = ["lint", "ship", "clean"];
 /** Its first version has one row for all the names of a command. */
 const ROWS: Readonly<Record<string, string>> = { continue: "sessions", resume: "sessions", clear: "new", q: "exit", quit: "exit", summarize: "compact", "toggle-thinking": "thinking", "toggle-timestamps": "timestamps" };
-it("has OpenCode carry out what is sent as a command wherever it has that, also what its list only writes down, and neither another command nor words to the model of any (#3836, #8927, #NEW)", async () => {
+it("has OpenCode carry out what is sent as a command wherever it has that, also what its list only writes down, and neither another command nor words to the model of any (#3836, #8927, #8947)", async () => {
   const names = ["HOME", "USERPROFILE", "PATH", "XDG_CONFIG_HOME", "OPENCODE_CONFIG_DIR"], before = Object.fromEntries(names.map((name) => [name, process.env[name]])), home = join(root, "opencode"), shop = join(home, "shop");
   const put = (file: string, text: string): void => { mkdirSync(dirname(join(home, file)), { recursive: true }); writeFileSync(join(home, file), text, { mode: 0o755 }); };
   for (const version of Object.keys(VERSIONS)) put(`${version}/opencode`, `#!/bin/sh\necho ${version}\n`);
