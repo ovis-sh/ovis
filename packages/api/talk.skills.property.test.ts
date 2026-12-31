@@ -175,17 +175,21 @@ it("types nothing more, and no Enter, once something else comes up while it has 
   ] });
 });
 
+/** Another name that reads the same where a row has no room for it. */
+const alike = (name: string): string => `${name.slice(0, name.length / 2)}x${name.slice(name.length / 2)}`;
 /** Lists that do not have the skill, or do not tell for certain which row it is; null where none comes at all. */
 const without: Record<string, (name: string, rows: readonly Row[]) => Row[] | null> = {
   "no such row": (name, rows) => rows.filter((row) => row.kind !== "skill" || row.name !== name), "one that never comes": (name, rows) => rows.map((row) => row.kind === "skill" && row.name === name ? { ...row, after: Infinity } : row),
+  "one that reads the same": (name, rows) => rows.map((row) => row.kind === "skill" && row.name === name ? { ...row, name: alike(name) } : row),
   "a reference of that name": (name, rows) => [...rows, { name, kind: "reference", about: "/home/me/shop" }], nothing: () => [], "no list": () => null,
 };
 it("sends a skill that the list of OpenCode 2 does not have as a plain word, once, with all others from that list and with every row of the message, and takes nothing else there (#3174, #1991, #2185)", async () => {
   await fc.assert(fc.asyncProperty(message, view, fc.constantFrom(...Object.keys(without)), fc.nat(2), fc.nat(5), async ({ text, rows, skills }, view, how, which, slow) => {
     const lacks = skills[which % skills.length]!, there = without[how]!(lacks, rows), left = there?.length ? skills.filter((name) => name !== lacks) : [];
-    const { result, sent, keys } = await sends(text, view, there ?? [], { known: skillsOf(rows), slow, mute: there === null });
+    const { result, sent, keys } = await sends(text, view, there ?? [], { known: [...new Set([...skillsOf(rows), ...skillsOf(there ?? [])])], slow, mute: there === null });
     expect([result, sent]).toEqual([{ result: "delivered" }, [{ text: rowsOf(text), skills: left, others: [] }]]);
     expect(keys.filter((key) => key !== "down")).toEqual([...left.map(() => "tab"), "enter"]);
     // the blank that closes the list takes longer than the looks before Enter
-  }), { numRuns: 14, examples: [...Object.keys(without).map((how): [Said, View, string, number, number] => [said("Look at the login by @effect"), WIDE, how, 0, 5]), [said("@effect-two Fix this:\n1\n2\n3\n@effect\n\nThen:\n1\n2\n3", ["effect-two", "effect"]), NARROW, "no such row", 1, 4]] });
+  }), { numRuns: 14, examples: [...Object.keys(without).map((how): [Said, View, string, number, number] => [said("Look at the login by @effect"), WIDE, how, 0, 5]),
+    [said("Fix it by @verification-before-completion", ["verification-before-completion"], [{ name: "verification-before-completion", kind: "skill" }]), NARROW, "one that reads the same", 0, 0], [said("@effect-two Fix this:\n1\n2\n3\n@effect\n\nThen:\n1\n2\n3", ["effect-two", "effect"]), NARROW, "no such row", 1, 4]] });
 });

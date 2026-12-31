@@ -21,21 +21,24 @@ const named = (words: string): RegExpExecArray[] => Array.from(words.replace(BLO
 export const mayName = (words: string, agent: Agent | undefined): boolean => agent?.picks !== undefined && named(words).length > 0;
 /** A Mac may keep the name of a folder in other letters than somebody writes it in, though both read the same. */
 const isSame = (one: string, other: string): boolean => one.normalize("NFC") === other.normalize("NFC");
+/** One as its agent has it, and all others that this one has. */
+interface Skill { name: string; others: readonly string[] }
 /** The skills that these words name, of an agent in this pane that takes one only from a list of its own. For words without such a name nothing is read, and on another PC nobody can. */
-export async function skillsIn(words: string, agent: Agent | null | undefined, runtime: Pick<Runtime, "elsewhere" | "running">, pane: string): Promise<string[]> {
+export async function skillsIn(words: string, agent: Agent | null | undefined, runtime: Pick<Runtime, "elsewhere" | "running">, pane: string): Promise<Skill[]> {
   const names = agent?.picks && !runtime.elsewhere ? named(words) : [];
   if (names.length === 0) return [];
   const { folder, processes } = await runtime.running(pane), commands = await agent!.commands?.(isAbsolute(folder) ? folder : homedir(), processes) ?? [];
-  return commands.flatMap(({ name, sign }) => sign === "@" && names.some(([, one = ""]) => isSame(one, name)) ? [name] : []);
+  const all = commands.flatMap(({ name, sign }) => sign === "@" ? [name] : []);
+  return all.filter((name) => names.some(([, one = ""]) => isSame(one, name))).map((name) => ({ name, others: all.filter((other) => other !== name) }));
 }
 
 /** What goes into a line at once; `skill`: a name that the agent then has to take from its list. */
-export interface Part { text: string; skill?: string }
+export interface Part { text: string; skill?: Skill }
 /**
  * Words in the parts in which they go in: each skill by itself, where it is named first, and as its agent has it. So do the blanks beside
  * one, as a program takes them off a paste that it folds; but for the first one before a name, which it then puts behind that itself.
  */
-export function partsOf(words: string, skills: readonly string[]): Part[] {
+export function partsOf(words: string, skills: readonly Skill[]): Part[] {
   const parts: Part[] = [], left = new Set(skills);
   let from = 0;
   const put = (text: string): void => {
@@ -46,13 +49,13 @@ export function partsOf(words: string, skills: readonly string[]): Part[] {
     for (const part of [text.slice(0, start), words.slice(0, cut), words.slice(cut), text.slice(own)]) if (part) parts.push({ text: part });
   };
   for (const { 0: text, 1: name = "", index } of skills.length > 0 ? named(words) : []) {
-    const skill = [...left].find((one) => isSame(one, name)), before = words.slice(from, index);
+    const skill = [...left].find((one) => isSame(one.name, name)), before = words.slice(from, index);
     if (skill === undefined) continue;
     left.delete(skill);
     // nobody can see whether nothing but blanks stands in a line
     const isFirst = parts.length === 0 && !before.trim();
     if (!isFirst) put(before);
-    parts.push({ text: `${isFirst ? before : ""}@${skill}`, skill });
+    parts.push({ text: `${isFirst ? before : ""}@${skill.name}`, skill });
     from = index + text.length;
   }
   // without one all of it is one paste: only so an agent takes a picture that goes alone for one
@@ -73,8 +76,8 @@ const isOpen = (to: ReturnType<NonNullable<Agent["picks"]>>): to is Exclude<type
  * never came. It is not `seen` where something else came up, or somebody closed the list. A key goes in only for what the last look has shown, where
  * the line is `ready` still, and none after it before something has come of it.
  */
-async function takes(skill: string, ready: Wanted, hands: Hands): Promise<Seen & { isTaken: boolean }> {
-  const next = (now: Look | null) => (ready(now) && now?.agent?.picks?.(now.screen, skill)) || null;
+async function takes({ name, others }: Skill, ready: Wanted, hands: Hands): Promise<Seen & { isTaken: boolean }> {
+  const next = (now: Look | null) => (ready(now) && now?.agent?.picks?.(now.screen, name, others)) || null;
   let last: { at: string; last?: true } | undefined, wasOpen = false;
   for (let keys = 0; ; keys++) {
     const { seen, look } = await hands.see((now) => {
@@ -96,11 +99,11 @@ const lineOf = (now: Look | null): string => now?.agent?.typed?.(now.screen) ?? 
  */
 export async function typesRest(parts: readonly Part[], pastes: string[], start: Look, ready: Wanted, hands: Hands): Promise<Seen> {
   // `open`: the last name, where it stays a word: its list stands over the line until the blank behind it is in, and Enter would take a row of that
-  let all: Seen = { seen: true, look: start }, isTaken = false, open: string | undefined;
+  let all: Seen = { seen: true, look: start }, isTaken = false, open: Skill | undefined;
   for (const [at, { text: words, skill }] of parts.entries()) {
     if (parts.length === 1 && skill === undefined) break;
     // the agent puts a blank behind what it has taken. Nobody can see one at an end, or what has no width
-    const text = isTaken ? words.replace(/^ /, "") : words, hasSigns = /[^\s\p{Cf}]/u.test(text), before = lineOf(all.look), name = open;
+    const text = isTaken ? words.replace(/^ /, "") : words, hasSigns = /[^\s\p{Cf}]/u.test(text), before = lineOf(all.look), last = open;
     if (at > 0 && text) {
       if (hasSigns) pastes.push(text);
       if (!await hands.type({ text })) return { seen: false, look: null };
@@ -114,7 +117,7 @@ export async function typesRest(parts: readonly Part[], pastes: string[], start:
       open = isTaken ? undefined : skill;
       all = did;
     } else {
-      all = await hands.see((now) => isIn(now) && (name === undefined || !isOpen(now?.agent?.picks?.(now.screen, name) ?? null)));
+      all = await hands.see((now) => isIn(now) && (last === undefined || !isOpen(now?.agent?.picks?.(now.screen, last.name, last.others) ?? null)));
       open = undefined;
     }
     if (!all.seen) return all;
