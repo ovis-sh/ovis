@@ -301,21 +301,23 @@ export const READING_WAYS: Ways = {
     // it takes no room of the words
     equal((await log.getByText("Question 3?").boundingBox())!.x + (await log.getByText("Question 3?").boundingBox())!.width, words.x + words.width);
   } },
-  "a chat that is only the text of its terminal says why, in every language, and leads there": { async walk({ page, pc, open }) {
+  ...Object.fromEntries(["en", "ko", "ja", "zh"].map((language) => [`a chat that is only the text of its terminal says why and leads there, in the words of "${language}"`, { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.unread.add("pay");
-    const said = new Set<string>(), line = page.getByRole("log").locator("p").first();
-    for (const language of ["en", "ko", "ja", "zh"]) for (const why of ["elsewhere", "agent", "unsure", "unreadable", "none"] as const) {
+    await page.addInitScript(`localStorage["ovis:settings"] = ${JSON.stringify(JSON.stringify({ language }))}`);
+    const said = new Set<string>(), line = page.getByRole("log").locator("p", { has: page.locator('a[href$="/terminal"]') });
+    pc.why = "none";
+    await open();
+    await see(line);
+    for (const why of ["none", "elsewhere", "agent", "unsure", "unreadable"] as const) {
       pc.why = why;
-      await page.addInitScript(`localStorage["ovis:settings"] = ${JSON.stringify(JSON.stringify({ language }))}`);
-      await open();
-      await see(line.locator("a"));
-      // what the device has kept is there first
+      pc.change("pay", { chat: `why.${why}` });
+      // each has a sentence of its own
       await until(async () => !said.has(await line.innerText()));
       said.add(await line.innerText());
-      ok(await line.evaluate((one) => one.scrollWidth <= one.clientWidth), `${language}, ${why}: it is wider than the chat`);
+      ok(await line.evaluate((one) => one.scrollWidth <= one.clientWidth), `${why}: it is wider than the chat`);
     }
     await line.locator("a").click();
     await until(() => page.url().endsWith("/terminal"));
-  } },
+  } }] as const)),
 };
