@@ -577,8 +577,9 @@ export class Talk {
       if (not) return not;
       if (agent?.clears?.(words)) this.#clears.set(pane, { from: into, at: Date.now(), run: this.run() });
       await this.#press(pane, key, access, given.run);
-      // a list that has let go of the command and left it in the line has only written it down. The key that keeps one for later does both at once, or nothing
-      const isWritten = (now: Look | null): boolean => ready(now) && own(now) === null;
+      // a list that has let go of the command and left it in the line has only written it down. The key that keeps one for later does both at once, or nothing.
+      // To the sign, as another command may have the same letters
+      const isWritten = (now: Look | null): boolean => now !== null && ready(now) && own(now) === null && bare(typedIn(now)) === bare(words);
       if (list?.seen && key === "enter" && isWritten((await this.#see(pane, (now) => !now || line(now) !== "draft" || isWritten(now), 2, DRAWN_MS)).look)) {
         const not = await mayNot(isWritten);
         if (not) return not;

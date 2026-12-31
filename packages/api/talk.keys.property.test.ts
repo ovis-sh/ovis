@@ -119,8 +119,8 @@ const VERSIONS: Readonly<Record<string, { atOnce: readonly string[]; takes: read
 };
 /** What its server names: its own two, those that this project and this person have added, and one of a plugin. A skill is one of them in its first version alone, and has no row in the list. */
 const SERVED = ["init", "review", "hello", "git/commit", "나의-명령", "news", "shout", "shop:deploy"], SKILL = "tidy";
-/** Before the first Enter or after it somebody goes on to another conversation, or at some moment it asks something, or somebody closes its list: an Enter has the words sent as they are then. */
-interface Happens { what: "asks" | "leaves" | "closes"; after: number }
+/** Before the first Enter or after it somebody goes on to another conversation, or after it puts a sign into the name that stands there, or at some moment it asks something, or somebody closes its list: an Enter has the words sent as they are then. */
+interface Happens { what: "asks" | "leaves" | "closes" | "edits"; after: number }
 /** How its screen follows what it does: `late`, so many looks after the words its list is drawn, `all`, for so many it is still that of all commands, `lag`, how many looks old each picture is, and `blinks`, one without its line comes after an Enter. */
 interface Drawing { late: number; all: number; lag: number; blinks: boolean }
 /** Files have two of these as well, and OpenCode has none: the head of one it takes for none, and it went on to a folder without the other. Nobody has the third. */
@@ -145,7 +145,7 @@ it("has OpenCode carry out what is sent as a command wherever it has that, also 
   try {
     for (const name of names) delete process.env[name];
     Object.assign(process.env, { HOME: home, USERPROFILE: home });
-    const drawing: fc.Arbitrary<Drawing> = fc.record({ late: fc.constantFrom(0, 1, 2, Infinity), all: fc.nat(2), lag: fc.nat(3), blinks: fc.boolean() }), happens = fc.oneof({ weight: 2, arbitrary: fc.constant(null) }, { weight: 1, arbitrary: fc.record<Happens>({ what: fc.constantFrom("asks", "leaves", "closes"), after: fc.nat(14) }) });
+    const drawing: fc.Arbitrary<Drawing> = fc.record({ late: fc.constantFrom(0, 1, 2, Infinity), all: fc.nat(2), lag: fc.nat(3), blinks: fc.boolean() }), happens = fc.oneof({ weight: 2, arbitrary: fc.constant(null) }, { weight: 1, arbitrary: fc.record<Happens>({ what: fc.constantFrom("asks", "leaves", "closes", "edits"), after: fc.nat(14) }) });
     await fc.assert(fc.asyncProperty(fc.constantFrom(...Object.keys(VERSIONS)), fc.constantFrom(...every), fc.constantFrom("", " ", "  ", "\n"), fc.constantFrom("", "it all"), fc.constantFrom("idle", "working"), fc.boolean(), drawing, happens, fc.constantFrom(null, "clear", "review", "longer"), fc.constantFrom(null, undefined), async (version, name, behind, more, status, isElsewhere, { late, all, lag, blinks }, happens, near, conversation) => {
       const { atOnce, takes } = VERSIONS[version]!, isFirst = version.startsWith("1."), isAtOnce = atOnce.includes(name), isIts = takes.includes(name), isServed = SERVED.includes(name) || (isFirst && name === SKILL), hasRow = isAtOnce || isIts || SERVED.includes(name);
       // with more words behind one that is none it is for the person to say what it is, and a list that never shows says nothing of its rows
@@ -153,12 +153,12 @@ it("has OpenCode carry out what is sent as a command wherever it has that, also 
       // where it has none the search of its list may have another one first. One whose name only goes on is taken as in the terminal, unless Ovis knows of the shorter one
       const isLonger = !hasRow && near === "longer" && LACKS.includes(name), goesOn = isLonger && (isElsewhere || name === LACKS[2]), row = hasRow ? isFirst && ROWS[name] || name : isLonger ? `${name}er` : near === "longer" ? "clear" : near;
       process.env["PATH"] = `${join(home, version)}${delimiter}${before["PATH"]}`;
-      let line = "", did: "done" | "said" | "another" | "goes on" | "into it" | undefined, isOpen = false, leads = false, seen = 0, looks = 0, since = 0, presses = 0, isBlank = false, wasShown = false;
+      let line = "", did: "done" | "said" | "another" | "goes on" | "into it" | undefined, isOpen = false, leads = false, seen = 0, looks = 0, since = 0, presses = 0, isBlank = false, wasShown = false, isAnother = false;
       const pictures: string[] = [], ends = (as: typeof did): void => { [line, isOpen, did] = ["", false, did ? "into it" : as]; }, isAsking = (): boolean => happens?.what === "asks" && line !== "" && since > happens.after, isLeft = (): boolean => happens?.what === "leaves" && line !== "" && presses >= happens.after % 2;
       /** `queues`: by the key that keeps it for later, which goes for what its server names alone. */
       const enters = (queues: boolean): void => {
-        // into whatever is there by now: what it did, a question, or another conversation
-        if (!line || isAsking() || isLeft()) ends(did = "into it");
+        // into whatever is there by now: what it did, a question, another conversation, or another name
+        if (!line || isAsking() || isLeft() || isAnother) ends(did = "into it");
         // behind this one it lists folders
         else if (isOpen && line.endsWith(" ")) line = "/cd src/";
         // before its second version the first of those two keys has the second one do nothing
@@ -172,6 +172,7 @@ it("has OpenCode carry out what is sent as a command wherever it has that, also 
         for (const input of typed.slice(seen)) if ("text" in input) [line, isOpen, looks, since] = [input.text, (isFirst ? /^\/\S*$/ : /^\/[^\s/]*$/).test(input.text), 0, 0]; else if ("key" in input) { if (input.key === "enter") enters(leads); leads = input.key === "ctrl+x"; }
         [seen, since] = [typed.length, since + 1];
         if (happens?.what === "closes" && wasShown && presses === 0 && since > happens.after) isOpen = false;
+        if (happens?.what === "edits" && !isAnother && line && presses > 0 && since > happens.after) [line, isAnother] = [line.replace(/^\/../u, "$&-"), true];
         if (isAsking()) return asked;
         wasShown ||= isOpen && looks >= late + all;
         pictures.push(isBlank ? "" : shows(line.trimEnd(), isOpen && looks++ >= late ? line.endsWith(" ") ? "src/" : looks <= late + all ? "agents" : row : undefined));
@@ -192,6 +193,6 @@ it("has OpenCode carry out what is sent as a command wherever it has that, also 
     }), { numRuns: 120, examples: [...["1.2.27", "2.4.5"].flatMap((version) => TOLD.map((name, at): [string, string, string, string, string, boolean, Drawing, Happens | null, string | null, null | undefined] => [version, name, " ", "", "idle", false, { late: at % 3, all: at % 2, lag: at % 4, blinks: at % 2 === 1 }, null, "clear", at % 2 ? null : undefined])), ["2.4.5", "models", "", "", "idle", false, { late: Infinity, all: 0, lag: 2, blinks: false }, null, null, null], ["2.4.5", "init", "", "", "working", true, { late: 0, all: 0, lag: 1, blinks: true }, null, null, null],
       ["1.2.27", "quit", "", "", "idle", false, { late: 0, all: 1, lag: 0, blinks: false }, null, null, null], ["2.4.5", "clean", "", "", "working", false, { late: 0, all: 0, lag: 0, blinks: false }, null, "review", undefined],
       ...["ship", "clean"].map((name): [string, string, string, string, string, boolean, Drawing, null, string, null] => ["2.4.5", name, "", "", "idle", false, { late: 0, all: 1, lag: 0, blinks: false }, null, "longer", null]),
-      ...([["init", "leaves", 0], ["init", "leaves", 1], ["models", "asks", 3], ["models", "asks", 5], ["init", "asks", 9], ["init", "asks", 11], ["models", "closes", 0], ["models", "closes", 3], ["models", "closes", 5], ["agents", "closes", 6, "working"]] as const).map(([name, what, after, status = "idle"]): [string, string, string, string, string, boolean, Drawing, Happens, null, null] => ["2.4.5", name, "", "", status, false, { late: 0, all: 0, lag: 0, blinks: false }, { what, after }, null, null])] });
+      ...([["init", "leaves", 0], ["init", "leaves", 1], ["models", "asks", 3], ["models", "asks", 5], ["init", "asks", 9], ["init", "asks", 11], ["models", "closes", 0], ["models", "closes", 3], ["models", "closes", 5], ["agents", "closes", 6, "working"], ["review", "edits", 0], ["shop:deploy", "edits", 4]] as const).map(([name, what, after, status = "idle"]): [string, string, string, string, string, boolean, Drawing, Happens, null, null] => ["2.4.5", name, "", "", status, false, { late: 0, all: 0, lag: 0, blinks: false }, { what, after }, null, null])] });
   } finally { for (const name of names) if (before[name] === undefined) delete process.env[name]; else process.env[name] = before[name]; }
 }, 60_000);
