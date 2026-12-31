@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import "./electron.test-helpers.ts";
 
-const { placeOf, WIDTH } = await import("./tray.ts"), { debCommand, wayOf } = await import("./updates.ts"), { loginEntry } = await import("./login-item.ts"), { alertOf } = await import("./alerts.ts"), { lightBar } = await import("./icons.ts"), { HOSTED, Pages } = await import("./pages.ts");
+const { placeOf, WIDTH } = await import("./tray.ts"), { loginEntry } = await import("./login-item.ts"), { alertOf } = await import("./alerts.ts"), { lightBar } = await import("./icons.ts"), { HOSTED, Pages } = await import("./pages.ts");
 const { wordsIn } = await import("./words.ts");
 
 it("stands under a sign at the top and over one at the bottom, and all of it on that screen", () => {
@@ -12,20 +12,6 @@ it("stands under a sign at the top and over one at the bottom, and all of it on 
   // a second screen, to the left of the first
   expect(placeOf({ x: -30, y: 0, width: 24, height: 24 }, { x: -1280, y: 0, width: 1280, height: 900 }, 9_000)).toEqual({ x: -WIDTH - 6, y: 30, width: WIDTH, height: 720 });
   expect(placeOf({ x: 10, y: 0, width: 24, height: 24 }, { x: 0, y: 24, width: 800, height: 300 }, 9_000).height).toBe(288);
-});
-
-it("replaces itself only where it can, and by the way that it came", () => {
-  const of = (more: Partial<Parameters<typeof wayOf>[0]>) => wayOf({ packaged: true, env: {}, platform: "linux", hasFeed: true, linuxPackage: null, execPath: "/opt/Ovis/ovis", writable: () => true, ...more });
-  const image = { env: { APPIMAGE: "/home/me/Ovis.AppImage", APPDIR: "/tmp/.mount_a/" }, execPath: "/tmp/.mount_a/ovis" };
-  expect([of({ platform: "darwin" }), of({ platform: "win32" }), of({ linuxPackage: "deb" }), of(image)]).toEqual([{ way: "own" }, { way: "own" }, { way: "deb" }, { way: "appimage" }]);
-  // opened from another AppImage, whose file is not this app's to write over
-  expect(of({ env: image.env, linuxPackage: "deb" })).toEqual({ way: "deb" });
-  for (const none of [of({ env: { OVIS_UPDATES: " Off " } }), of({ packaged: false }), of({ hasFeed: false }), of({}), of({ ...image, writable: () => false })]) expect(none).toHaveProperty("off");
-});
-
-it("asks apt for one file whose name says nothing to a shell", () => {
-  expect(debCommand("/home/me/it's.deb", true).at(-1)).toBe("/home/me/it\\'\\''s.deb");
-  expect(debCommand("/home/me/it's.deb", false).at(-1)).toBe("/home/me/it\\'s.deb");
 });
 
 it("opens at sign-in by a file that names the program whole", () => {

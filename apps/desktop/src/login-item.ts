@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { app } from "electron";
 import type { Env } from "../../cli/setup/places.ts";
+import { ownImage } from "./appimage.ts";
 
 /** Linux has a file for each program that opens at sign-in. */
 export const loginFile = (env: Env): string => join(env["XDG_CONFIG_HOME"] || join(env["HOME"] || homedir(), ".config"), "autostart", "ovis-app.desktop");
@@ -18,5 +19,5 @@ export function openAtLogin(is: boolean, env: Env, word: string): void {
   if (!is) { rmSync(file, { force: true }); return; }
   mkdirSync(dirname(file), { recursive: true });
   // an AppImage runs from a folder that is another one each time
-  writeFileSync(file, loginEntry(process.env["APPIMAGE"] ?? process.execPath, word));
+  writeFileSync(file, loginEntry(ownImage(process.env, process.execPath)?.file ?? process.execPath, word));
 }

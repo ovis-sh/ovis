@@ -1,21 +1,24 @@
 /**
  * How the app takes the next version of itself. It fetches that in the background and has it installed as somebody quits, or at
  * once where they say so; Ovis and its agents go on meanwhile, and the app brings the Ovis it carries over at its next start
- * (ovis.ts, `older`). Where it looks is written into it as it is built (electron-builder's app-update.yml).
+ * (ovis.ts, `older`). Where it looks is written into it as it is built (electron-builder's app-update.yml); OVIS_UPDATE_URL has
+ * it look elsewhere, for a trial of a release that is not out yet (scripts/e2e.ts).
  */
-import { accessSync, constants, existsSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { accessSync, constants, copyFileSync, existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { app, autoUpdater as squirrel } from "electron";
 import type { AppUpdater, UpdateDownloadedEvent } from "electron-updater";
 import type { Env } from "../../cli/setup/places.ts";
+import { ownImage } from "./appimage.ts";
+import { childEnv } from "./child-env.ts";
 
 /** `own`: by the installer of Windows, and on a Mac by Squirrel. */
 export type Way = "own" | "appimage" | "deb";
 
 /**
- * The way this copy of the app is replaced, or why it is not. An AppImage only where this very program runs from one: APPIMAGE
- * alone may be left over from another that the app was opened from, whose file would be written over. In a folder that cannot be
- * written it could not take its own place either.
+ * The way this copy of the app is replaced, or why it is not. `env` is that of the app itself, and not what it hands on, which says
+ * nothing of an AppImage. One in a folder that cannot be written could not take its own place.
  */
 export function wayOf({ packaged, env, platform, hasFeed, linuxPackage, execPath, writable }: {
   packaged: boolean; env: Env; platform: NodeJS.Platform; hasFeed: boolean; linuxPackage: string | null; execPath: string; writable: (folder: string) => boolean;
@@ -24,9 +27,23 @@ export function wayOf({ packaged, env, platform, hasFeed, linuxPackage, execPath
   if (!packaged) return { off: "it runs from its sources" };
   if (!hasFeed) return { off: "it was built with no place to look" };
   if (platform !== "linux") return { way: "own" };
-  const mount = env["APPDIR"]?.replace(/\/+$/, ""), file = env["APPIMAGE"];
-  if (file && mount && execPath.startsWith(`${mount}/`)) return writable(dirname(file)) ? { way: "appimage" } : { off: `${dirname(file)} cannot be written` };
+  const image = ownImage(env, execPath);
+  if (image) return writable(dirname(image.file)) ? { way: "appimage" } : { off: `${dirname(image.file)} cannot be written` };
   return linuxPackage === "deb" ? { way: "deb" } : { off: "only the AppImage and the .deb replace themselves" };
+}
+
+/** Another place to look than the built one, over https alone. */
+export function feedIn(env: Env): string | null {
+  const url = env["OVIS_UPDATE_URL"]?.trim();
+  return url && URL.canParse(url) && new URL(url).protocol === "https:" ? url : null;
+}
+
+/** Puts a file in the place of another in one step: whatever goes wrong on the way, one of the two is there and whole. */
+export function putInPlace(from: string, to: string): void {
+  try { renameSync(from, to); return; } catch { /* from another disk it is copied, first beside it */ }
+  const beside = `${to}.new`;
+  try { copyFileSync(from, beside); renameSync(beside, to); } catch (error) { rmSync(beside, { force: true }); throw error; }
+  rmSync(from, { force: true });
 }
 
 /**
@@ -42,6 +59,7 @@ export type Looked = "newest" | "held" | "failed";
 
 const EVERY_MS = 60 * 60_000, FIRST_MS = 10_000;
 const why = (error: unknown): string => error instanceof Error ? error.message : String(error);
+const wrongIn = (does: () => void): Error | null => { try { does(); return null; } catch (error) { return error instanceof Error ? error : new Error(String(error)); } };
 
 export class Updates {
   #updater: AppUpdater | null = null;
@@ -51,7 +69,7 @@ export class Updates {
   #looks: Promise<Looked> | null = null;
   #failed = false;
   /** `changed` hears of the version that is ready, and of none where that is gone again. `leaves` hears that the windows are about to close for it. */
-  constructor(private readonly env: Env, private readonly log: (line: string) => void, private readonly changed: (version: string | null) => void, private readonly leaves: () => void) {}
+  constructor(private readonly log: (line: string) => void, private readonly changed: (version: string | null) => void, private readonly leaves: () => void) {}
 
   get ready(): string | null { return this.#ready?.version ?? null; }
   /** Whether this copy replaces itself at all. */
@@ -60,22 +78,28 @@ export class Updates {
   async begin(): Promise<void> {
     const read = (name: string): string | null => { try { return readFileSync(join(process.resourcesPath, name), "utf8").trim(); } catch { return null; } };
     const writable = (folder: string): boolean => { try { accessSync(folder, constants.W_OK | constants.X_OK); return true; } catch { return false; } };
-    const how = wayOf({ packaged: app.isPackaged, env: this.env, platform: process.platform, hasFeed: read("app-update.yml") !== null, linuxPackage: read("package-type"), execPath: process.execPath, writable });
+    const how = wayOf({ packaged: app.isPackaged, env: process.env, platform: process.platform, hasFeed: read("app-update.yml") !== null, linuxPackage: read("package-type"), execPath: process.execPath, writable });
     if ("off" in how) { this.log(`The app does not update itself: ${how.off}.`); return; }
     const lib = await import("electron-updater");
     // its own way with a .deb asks a second time after somebody said no, and repairs what was not broken
     class Deb extends lib.DebUpdater {
       protected override doInstall({ isForceRunAfter }: { isForceRunAfter: boolean }): boolean {
-        const file = this.installerPath;
-        try {
-          if (file == null) throw new Error("Nothing was downloaded to install");
-          this.runCommandWithSudoIfNeeded(debCommand(file, !this.isRunningAsRoot()));
-        } catch (error) { this.dispatchError(error instanceof Error ? error : new Error(String(error))); return false; }
-        if (isForceRunAfter) app.relaunch();
-        return true;
+        const wrong = wrongIn(() => { this.runCommandWithSudoIfNeeded(debCommand(this.installerPath!, !this.isRunningAsRoot())); });
+        if (wrong) this.dispatchError(wrong); else if (isForceRunAfter) app.relaunch();
+        return wrong === null;
       }
     }
-    const updater = this.#updater = how.way === "deb" ? new Deb() : how.way === "appimage" ? new lib.AppImageUpdater() : lib.autoUpdater;
+    // its own way with an AppImage deletes the old one before the new one is in its place, and starts that one beside this one
+    class Image extends lib.AppImageUpdater {
+      protected override doInstall({ isForceRunAfter }: { isForceRunAfter: boolean }): boolean {
+        const file = ownImage(process.env, process.execPath)!.file, wrong = wrongIn(() => putInPlace(this.installerPath!, file));
+        if (wrong) this.dispatchError(wrong); else if (isForceRunAfter) app.once("quit", () => { spawn(file, [], { detached: true, stdio: "ignore", env: childEnv(process.env) }).unref(); });
+        return wrong === null;
+      }
+    }
+    const updater = this.#updater = how.way === "deb" ? new Deb() : how.way === "appimage" ? new Image() : lib.autoUpdater, feed = feedIn(process.env);
+    // GitHub gives one part of a file at a time, and refuses several at once
+    if (feed !== null) updater.setFeedURL({ provider: "generic", url: feed, useMultipleRangeRequest: false });
     updater.autoDownload = false;
     updater.allowDowngrade = false;
     // a question for a password comes only to whoever asked for the update

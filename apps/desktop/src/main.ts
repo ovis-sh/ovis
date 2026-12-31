@@ -66,7 +66,7 @@ const sign = new Sign({
 });
 const alerts = new Alerts(icon, (open) => show(open));
 const signIn = new SignIn((page) => pages.outside(page), () => words().back);
-const updates = new Updates(env, log, (version) => { sign.window?.webContents.send("ovis:update", version); sign.renew(); if (version !== null && !sign.window) void alerts.show({ tag: "update", title: words().updateReady(version), text: words().updateNote, open: "/", silent: true }); }, () => { quits = true; });
+const updates = new Updates(log, (version) => { sign.window?.webContents.send("ovis:update", version); sign.renew(); if (version !== null && !sign.window) void alerts.show({ tag: "update", title: words().updateReady(version), text: words().updateNote, open: "/", silent: true }); }, () => { quits = true; });
 const start = new Start(placesOf(env), folder, carries, env, {
   view: (now) => { view = now; ovis = null; tellView(); },
   ovis: (url, here, at) => {

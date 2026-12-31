@@ -1,4 +1,5 @@
 import type { Env } from "../../cli/setup/places.ts";
+import { ofImage, ownImage } from "./appimage.ts";
 
 /** The lists that an AppImage's AppRun puts its own folders in front of. */
 const APPIMAGE_LISTS = ["PATH", "LD_LIBRARY_PATH", "XDG_DATA_DIRS", "GSETTINGS_SCHEMA_DIR"];
@@ -11,11 +12,12 @@ const APPIMAGE_LISTS = ["PATH", "LD_LIBRARY_PATH", "XDG_DATA_DIRS", "GSETTINGS_S
 export function childEnv(base: Env, execPath: string = process.execPath): Record<string, string> {
   const env = { ...base };
   for (const name of ["ELECTRON_RUN_AS_NODE", "ELECTRON_NO_ATTACH_CONSOLE", "CHROME_DESKTOP", "ORIGINAL_XDG_CURRENT_DESKTOP"]) delete env[name];
-  const mount = base["APPIMAGE"] ? base["APPDIR"]?.replace(/\/+$/, "") : undefined;
-  if (mount && execPath.startsWith(`${mount}/`)) {
-    for (const name of ["APPDIR", "APPIMAGE", "ARGV0", "OWD"]) delete env[name];
+  const image = ownImage(base, execPath);
+  if (image) {
+    const isOwn = ofImage(image.folder);
+    for (const name of ["APPDIR", "APPIMAGE", "ARGV0", "OWD", "APPIMAGE_SILENT_INSTALL"]) delete env[name];
     for (const name of APPIMAGE_LISTS) {
-      const kept = env[name]?.split(":").filter((entry) => entry.replace(/\/+$/, "") !== mount && !entry.startsWith(`${mount}/`));
+      const kept = env[name]?.split(":").filter((entry) => !isOwn(entry));
       if (kept?.some((entry) => entry !== "")) env[name] = kept.join(":"); else delete env[name];
     }
   }

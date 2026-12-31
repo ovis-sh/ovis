@@ -98,7 +98,8 @@ async function installers(): Promise<void> {
   if (feed && new URL(feed).protocol !== "https:") throw new Error("OVIS_UPDATE_FEED must be an https address");
   // the CPU by the name that the downloads have for it: electron-builder calls it another way in each kind of file
   await run([join(repo, "node_modules", ".bin", `electron-builder${windows ? ".exe" : ""}`), `--${platform}`, `--${cpu}`, "--publish", "never", `-c.extraMetadata.version=${version()}`, `-c.${platform}.artifactName=Ovis-${platform}-${cpu}.\${ext}`,
-    ...feed ? ["-c.publish.provider=generic", `-c.publish.url=${feed}`] : []], here);
+    // GitHub gives one part of a file at a time, and refuses several at once: an update then fetches all of it, where a third has changed
+    ...feed ? ["-c.publish.provider=generic", `-c.publish.url=${feed}`, "-c.publish.useMultipleRangeRequest=false"] : []], here);
 }
 
 const step = process.argv[2];
