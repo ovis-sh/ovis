@@ -21,7 +21,7 @@ it("takes the neighbors of this PC for inside where they have public addresses, 
 
 it("takes this PC's own address in what a VPN answers with for this PC", () => {
   const own = (() => ({ tun: [{ address: "198.18.0.1", cidr: "198.18.0.1/30", family: "IPv4" }] })) as unknown as typeof networkInterfaces;
-  expect(["198.18.0.1", "198.18.0.2", "198.19.3.4"].map((address) => isOutside(address, own))).toEqual([false, true, true]);
+  expect(["198.18.0.1", "::ffff:198.18.0.1", "::ffff:c612:1", "198.18.0.2", "::ffff:198.18.0.2", "198.19.3.4"].map((address) => isOutside(address, own))).toEqual([false, false, false, true, true, true]);
 });
 
 it("takes only https and a name for the address of a push service", () => {
