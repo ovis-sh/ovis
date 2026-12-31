@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, promises, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, promises, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fc } from "../../../packages/protocol/property.test-helpers.ts";
 import { FILMS } from "../../../packages/wire/page.ts";
 import { createServer } from "../index.ts";
@@ -10,52 +10,67 @@ import { type FileTask, runFileTask } from "../services/files/file-tasks.ts";
 import type { UntilEnds } from "../services/files/file-view.ts";
 import { filmsFor, handleFileRequest } from "./file-routes.ts";
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), "films-"))), MIB = 1024 * 1024, roots = process.env["OVIS_MEDIA_ROOTS"];
-let app: ReturnType<typeof createServer>, origin = "";
+const root = realpathSync(mkdtempSync(join(tmpdir(), "films-"))), folder = join(root, "pages"), MIB = 1024 * 1024, roots = process.env["OVIS_MEDIA_ROOTS"];
+let app: ReturnType<typeof createServer>, origin = "", /** What happens on the disk right before the films of a page get their addresses. */ meanwhile = (): void => {};
 beforeAll(() => {
   process.env["OVIS_MEDIA_ROOTS"] = join(root, "shared");
   // a thread of its own knows only what stood there as Ovis was started
-  setFilePoolOptions({ inline: (task) => runFileTask(task as FileTask) });
-  app = createServer({ port: 0, hostname: "127.0.0.1", token: "", stateDir: join(root, "state"), machines: false, registerBridge: false, terminalAttach: false, sidecar: false });
+  setFilePoolOptions({ inline: (task) => { if ((task as FileTask).op === "films") meanwhile(); return runFileTask(task as FileTask); } });
+  // where Ovis has its own records nobody opens a file, and here that is beside the pages
+  app = createServer({ port: 0, hostname: "127.0.0.1", token: "", stateDir: join(folder, "records"), machines: false, registerBridge: false, terminalAttach: false, sidecar: false });
   origin = `http://127.0.0.1:${app.port}`;
 });
 afterAll(async () => { await app.stop(); setFilePoolOptions(); if (roots === undefined) delete process.env["OVIS_MEDIA_ROOTS"]; else process.env["OVIS_MEDIA_ROOTS"] = roots; rmSync(root, { recursive: true, force: true }); });
 
 /** Where a film may lie, seen from the page. The owner of the PC lets pages play what is in the shared folder. */
-const WAYS = { beside: "", below: "takes/of today/", shared: "../../shared/", above: "../", hidden: ".kept/", gone: "gone/" };
-/** A film or a sound that a page names, or what it says to be one: how large it is, and in which element it stands. */
-interface Film { name: string; kind: string; at: keyof typeof WAYS; size: number; element: "video" | "audio" | "source"; plain: boolean }
+const WAYS = { beside: "", below: "takes/of today/", shared: "../shared/", above: "../", hidden: ".kept/", records: "records/", gone: "gone/" };
+/**
+ * A film or a sound that a page names, or what it says to be one: how large it is, and in which element it stands. `by`: a link
+ * beside the page leads to it, which is called as it is or says no kind. `twice`: it has a second name on the disk, by which it may
+ * be a secret. `swapped`: another one, with such a name, takes its place right after somebody looked whether a person may open it.
+ */
+interface Film { name: string; kind: string; at: keyof typeof WAYS; size: number; element: "video" | "audio" | "source"; plain: boolean; by: "itself" | "a link" | "a bare link"; twice: boolean; swapped: boolean }
 const film = fc.record({
   name: fc.constantFrom("demo", "my film", "한 장면", "a&b", "100%"), kind: fc.constantFrom("mp4", "webm", "mp3", "wav", "txt"), at: fc.constantFrom("beside", "beside", "beside", ...Object.keys(WAYS)),
   size: fc.constantFrom(3, 70_000, 8 * MIB, 8 * MIB + 1, 40 * MIB), element: fc.constantFrom("video", "audio", "source"), plain: fc.boolean(),
+  by: fc.constantFrom("itself", "itself", "itself", "a link", "a bare link"), twice: fc.constantFrom(false, false, false, true), swapped: fc.constantFrom(false, false, false, true),
 }) as fc.Arbitrary<Film>;
-/** So a page names it: as it is called, or with the signs of an address. */
-const written = ({ name, kind, at, plain }: Film, n: number): string => {
-  const path = `${WAYS[at]}${n} ${name}.${kind}`;
+/** What the `n`th one of a page is called beside it. */
+const called = ({ name, kind, by }: Film, n: string): string => `${n} ${name}${by === "a bare link" ? "" : `.${kind}`}`;
+/** So a page names it, the `n`th there: as it is called, or with the signs of an address. */
+const written = (one: Film, n: string): string => {
+  const { at, plain, by } = one, path = `${by === "itself" ? WAYS[at] : ""}${called(one, n)}`;
   return plain && !path.includes("%") ? path.replaceAll("&", "&amp;") : path.split("/").map(encodeURIComponent).join("/");
 };
 const drawn = ({ element }: Film, src: string): string => element === "source" ? `<video controls><source src="${src}"></video>` : `<${element} controls src="${src}"></${element}>`;
 
-it("plays each film and sound of a page, however large it is and from any place in it, and gives the page no other file (#1188)", async () => {
+it("plays each film and sound of a page, however large it is and from any place in it, and gives the page no file that a person may not open there (#1188)", async () => {
   let count = 0;
+  mkdirSync(join(root, "second"));
   await fc.assert(fc.asyncProperty(fc.array(film, { minLength: 1, maxLength: 4 }), fc.double({ min: 0, max: 1, noNaN: true }), async (films, place) => {
-    const folder = join(root, `${count++}`, "out"), page = join(folder, "report.html"), pathOf = ({ name, kind, at }: Film, n: number): string => join(folder, `${WAYS[at]}${n} ${name}.${kind}`);
+    const run = count++, page = join(folder, `${run}.html`), made = [page], nameOf = (n: number): string => `${run}-${n}`, pathOf = ({ name, kind, at }: Film, n: number): string => join(folder, `${WAYS[at]}${nameOf(n)} ${name}.${kind}`);
+    const put = (path: string, text: string, size: number): void => { made.push(path); mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text.slice(0, size)); truncateSync(path, size); }, names = (path: string, n: number): void => { const other = join(root, "second", `${made.length} ${nameOf(n)}`); made.push(other); linkSync(path, other); };
     mkdirSync(folder, { recursive: true });
-    writeFileSync(page, films.map((one, n) => drawn(one, written(one, n))).join("\n"));
-    for (const [n, one] of films.entries()) if (one.at !== "gone") {
-      mkdirSync(dirname(pathOf(one, n)), { recursive: true });
+    writeFileSync(page, films.map((one, n) => drawn(one, written(one, nameOf(n)))).join("\n"));
+    for (const [n, one] of films.entries()) {
+      const path = pathOf(one, n), link = join(folder, called(one, nameOf(n)));
       // all that is behind it is empty, and takes no room on the disk
-      writeFileSync(pathOf(one, n), `${n} ${one.name}`.slice(0, one.size));
-      truncateSync(pathOf(one, n), one.size);
+      if (one.at !== "gone") put(path, `${n} ${one.name}`, one.size);
+      if (one.twice && one.at !== "gone") names(path, n);
+      if (one.by !== "itself" && link !== path) { made.push(link); symlinkSync(relative(folder, path), link); }
     }
+    meanwhile = () => { for (const [n, one] of films.entries()) if (one.swapped && one.at !== "gone") { const other = join(root, "second", `other ${nameOf(n)}`); put(other, "another", one.size); names(other, n); renameSync(other, pathOf(one, n)); } };
     const ask = (headers: Record<string, string> = {}): Promise<Response> => fetch(`${origin}/v1/files?${new URLSearchParams({ path: page, page: "" })}`, { headers });
     const answer = await ask(), tag = answer.headers.get("etag")!, all: string[] = [];
+    meanwhile = () => {};
     new HTMLRewriter().on("video[src], audio[src], source[src]", { element: (one) => { all.push(one.getAttribute("src")!); } }).transform(await answer.text());
     const frame = (await fetch(`${origin}/v1/page`)).headers, large: string[] = [];
     for (const [n, one] of films.entries()) {
-      const src = all[n]!, path = pathOf(one, n);
-      if (one.at === "above" || one.at === "hidden" || one.at === "gone" || one.kind === "txt") { expect(src).toBe(written(one, n)); continue; }
-      if (src.startsWith("data:")) { expect(Buffer.from(src.slice(src.indexOf(",") + 1), "base64").equals(readFileSync(path))).toBe(true); continue; }
+      const src = all[n]!, path = pathOf(one, n), isShared = one.at === "shared";
+      if (/^(?:above|hidden|records|gone)$/.test(one.at) || one.kind === "txt" || (one.twice && !isShared)) { expect(src).toBe(written(one, nameOf(n))); continue; }
+      // of a smaller one the page has the bytes already that a person may see
+      if (src.startsWith("data:")) { if (!one.swapped) expect(Buffer.from(src.slice(src.indexOf(",") + 1), "base64").equals(readFileSync(path))).toBe(true); expect([one.size <= 8 * MIB, isShared]).toEqual([true, false]); continue; }
+      if (one.swapped && !isShared) { expect(src).toBe(written(one, nameOf(n))); continue; }
       large.push(src);
       expect(src).toStartWith(origin + FILMS);
       // the frame that draws the page may ask for it, and in no other folder
@@ -67,17 +82,18 @@ it("plays each film and sound of a page, however large it is and from any place 
       expect(Buffer.from(await part.arrayBuffer()).equals(readFileSync(path).subarray(from, to))).toBe(true);
     }
     // what plays goes on while the page is the same, and one that was made anew is another page
-    expect((await ask({ "if-none-match": tag })).status).toBe(304);
+    if (!films.some((one) => one.swapped)) expect((await ask({ "if-none-match": tag })).status).toBe(304);
     if (large.length > 0) {
       const n = all.indexOf(large[0]!), path = pathOf(films[n]!, n);
       expect((await fetch(large[0]!, { method: "HEAD" })).status).toBe(200);
       utimesSync(path, 1_000, 1_000);
       expect([(await fetch(large[0]!)).status, (await ask({ "if-none-match": tag })).status]).toEqual([404, 200]);
     }
-    rmSync(dirname(folder), { recursive: true });
+    for (const path of made) rmSync(path, { force: true });
   }), {
-    numRuns: 15,
-    examples: [[[{ name: "demo", kind: "mp4", at: "beside", size: 9 * MIB, element: "video", plain: true }], 0.5]],
+    numRuns: 30,
+    examples: ([{}, { by: "a bare link" }, { element: "audio", size: 3 }, { twice: true }, { at: "records" }, { at: "records", by: "a link" }, { swapped: true }, { at: "shared", twice: true }] as Partial<Film>[])
+      .map((how) => [[{ name: "demo", kind: "mp4", at: "beside", size: 9 * MIB, element: "video", plain: true, by: "itself", twice: false, swapped: false, ...how }], 0.5]),
   });
 }, 60_000);
 
@@ -86,10 +102,11 @@ it("plays no more of a film of a page once the right of who had that drawn has e
   mkdirSync(folder);
   writeFileSync(film, "");
   truncateSync(film, size);
+  const { dev, ino } = statSync(film, { bigint: true });
   const who = { requestHost: "pc:7317", forwarded: false, client: "10.0.0.2", access: { level: "full", via: "device", role: "drive", device: { id: "phone", label: "Phone", role: "drive" } } } as const;
   await fc.assert(fc.asyncProperty(fc.nat(size - 1), fc.nat(14), fc.boolean(), fc.boolean(), async (from, parts, isAwaited, isDrawn) => {
     const ends = new Set<() => void>(), until: UntilEnds = (end) => { ends.add(end); return () => { ends.delete(end); }; }, over = (): void => { for (const end of ends) end(); };
-    const films = filmsFor(new Request("http://pc:7317/v1/files?page"), who, until)!, { films: [given], keep } = await films.of(join(folder, "report.html"), ["film.mp4"]);
+    const films = filmsFor(new Request("http://pc:7317/v1/files?page"), who, until)!, { films: [given], keep } = await films.of(join(folder, "report.html"), [{ name: "film.mp4", file: `${dev}:${ino}` }]);
     const plays = async (): Promise<Response> => (await handleFileRequest(new Request(given!.address, { headers: { range: `bytes=${from}-` } }), new URL(given!.address), new URL(given!.address).pathname, who))!;
     keep();
     films.done();

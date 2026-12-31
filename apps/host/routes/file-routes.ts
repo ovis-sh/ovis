@@ -35,8 +35,8 @@ export function filmsFor(request: Request, requester: FileRequester, until: Unti
   const { since, done } = watchPageMedia();
   return {
     at: media.source, done,
-    async of(page, names) {
-      const { films, grants } = await fileTask({ op: "films", page, names, media }, request.signal);
+    async of(page, named) {
+      const { films, grants } = await fileTask({ op: "films", page, named, media }, request.signal);
       return { films, keep: () => keepPageMedia(grants, Date.now(), since, until) };
     },
   };

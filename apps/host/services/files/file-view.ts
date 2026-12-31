@@ -493,7 +493,7 @@ export interface RenderedPage { html: Uint8Array<ArrayBuffer> | null; grants: Pa
 export interface OpenedFile { size: number; range: [number, number] | "unsatisfiable" | null; bytes: Uint8Array<ArrayBuffer> | null; fd: number | null; winHandle?: bigint | null | undefined; fast: boolean }
 
 export type RenderOperation = FileOperation<"render", { readonly path: string; readonly media: PageMedia | null; readonly within?: string | null; readonly stateDir?: string | undefined; readonly extraStateDirs?: readonly string[] | undefined }, RenderedPage>;
-export type FilmsOperation = FileOperation<"films", { readonly page: string; readonly names: readonly string[]; readonly media: PageMedia }, ReturnType<typeof pageFilms>>;
+export type FilmsOperation = FileOperation<"films", { readonly page: string; readonly named: Parameters<typeof pageFilms>[1]; readonly media: PageMedia }, ReturnType<typeof pageFilms>>;
 export type OpenOperation = FileOperation<"open", { readonly path: string; readonly get: { range: string | null; ifRange: boolean } | null; readonly opened?: Int32Array<SharedArrayBuffer>; readonly openedWin?: BigInt64Array<SharedArrayBuffer>; readonly fastDiskMs?: number | undefined; readonly within?: string | null | undefined; readonly stateDir?: string | undefined; readonly extraStateDirs?: readonly string[] | undefined }, OpenedFile | null>;
 
 function responseFromOpened(

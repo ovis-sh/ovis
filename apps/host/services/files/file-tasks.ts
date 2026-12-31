@@ -90,7 +90,7 @@ const handlers: FileTaskHandlers = {
   "claude-tasks": (task) => wholeClaudeSubagents(task.path, task.live, Date.now(), task.since, Date.now() + CLAUDE_TASKS_READ_MS, Date.now, task.history ?? null),
   "commands": (task) => paneCommands(task.agent, task.cwd, task.home, task.roots, task.version, task.serverEnv),
   "render": (task) => render(task.path, task.media, task.within ?? null, task),
-  "films": (task) => pageFilms(task.page, task.names, task.media),
+  "films": (task) => pageFilms(task.page, task.named, task.media),
   "open": (task) => open(task.path, task.get, task.opened, task.openedWin, task.fastDiskMs ?? FAST_DISK_MS, task.within ?? null, task),
   "text-read": (task) => textTask(() => readEditableText(task.path, task.cwd, scopeToPolicy(task))),
   "stat-verified": (task) => statVerified(task.path, task.root, scopeToPolicy(task)),

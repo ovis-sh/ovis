@@ -107,7 +107,7 @@ export class Files {
   /** The page at `path`, as `read` gives a file and as a text too, with what it shows from its own folder put into it: nothing that `read` would not give, and nothing that only a link leads to. `films`: where those play from that are too large for that. */
   async page(path: string, folder: string | null, known: string | null = null, films: Films | null = null): Promise<Response> {
     const page = await this.reach(path, folder ?? ""), bytes = await this.#whole(page, MOST_TEXT);
-    if (!bytes) throw new Refused(413, "too_large", "This page is too long to show");
+    if (typeof bytes === "string") throw new Refused(413, "too_large", "This page is too long to show");
     const letters = lettersOf(bytes, false);
     if (letters === null) throw new Refused(415, "no_text", "This is no page");
     const { html, same, keep } = await whole(new TextDecoder(letters).decode(bytes), page, async (path, most) => {
@@ -121,12 +121,12 @@ export class Files {
     keep();
     return new Response(html, { headers });
   }
-  /** All of the file that stands at `real`, null for one of more than `most` bytes. */
-  async #whole(real: string, most: number): Promise<Buffer<ArrayBuffer> | null> {
+  /** All of the file that stands at `real`, and of one with more than `most` bytes only which one that is, by the disk's own numbers. */
+  async #whole(real: string, most: number): Promise<Buffer<ArrayBuffer> | string> {
     const file = await this.#open(real, constants.O_RDONLY);
     try {
-      const { size } = await file.stat();
-      return size > most ? null : await part(file, 0, size);
+      const { size, dev, ino } = await file.stat({ bigint: true });
+      return size > most ? `${dev}:${ino}` : await part(file, 0, Number(size));
     } finally { await file.close(); }
   }
 

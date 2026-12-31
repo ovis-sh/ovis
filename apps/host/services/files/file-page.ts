@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { type BigIntStats, closeSync, constants, fstatSync, lstatSync, openSync, read, readlinkSync, readSync, realpathSync, statSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
+import type { Film } from "../../../../packages/api/page.ts";
 import type { PageMedia, PageMediaEntry, PageMediaGrant, PageMediaOwner, UntilEnds } from "./file-view.ts";
 
 const EMBED_FILE_BYTES = 8 * 1024 * 1024;
@@ -533,15 +534,17 @@ export function pageWithLocalFiles(path: string, media: PageMedia | null = null,
 /**
  * An address each for the films and sounds that the page at `page`, which packages/api draws, names so and that do not fit
  * into it, as `renderHtmlWithLocalFiles` gives one, null for one that the page may not play, and what they serve. `tag` says
- * which file it is, in which state.
+ * which file it is, in which state. From the page's own folder only the very `file` plays that packages/api would open for a
+ * person: it refuses more than `openAuthorized`, such as one with a second name on the disk, or among the records of Ovis. All
+ * else plays only from the folders of `mediaRoots`.
  */
-export function pageFilms(page: string, names: readonly string[], media: PageMedia): { films: ({ address: string; tag: string } | null)[]; grants: PageMediaGrant[] } {
+export function pageFilms(page: string, named: readonly Film[], media: PageMedia): { films: ({ address: string; tag: string } | null)[]; grants: PageMediaGrant[] } {
   const folder = dirname(page), roots = mediaRoots(), grants: PageMediaGrant[] = [];
-  return { grants, films: names.slice(0, EMBED_REFS).map((name) => {
-    const target = grants.length < PAGE_MEDIA_PER_RENDER ? pageStreamTarget(name, folder, roots) : null, opened = target === null ? null : openAuthorized(target, [folder, ...roots]);
+  return { grants, films: named.slice(0, EMBED_REFS).map(({ name, file }) => {
+    const target = grants.length < PAGE_MEDIA_PER_RENDER ? pageStreamTarget(name, folder, roots) : null, opened = target === null ? null : openAuthorized(target, file === null ? roots : [folder, ...roots]);
     if (opened === null) return null;
     release(opened.fd);
-    if (!PLAYS(opened.mime)) return null;
+    if (!PLAYS(opened.mime) || (file !== null && file !== `${opened.dev}:${opened.ino}`)) return null;
     const given = grantPageMedia(opened, media);
     grants.push(given);
     return { address: media.source + given[0], tag: `${opened.dev}:${opened.ino}:${opened.size}:${opened.mtimeNs}` };
