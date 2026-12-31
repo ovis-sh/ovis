@@ -45,7 +45,7 @@ const found = (name: string, its: readonly Command[], says = false): { name: str
   return best!.rank < 9 ? [{ ...best!, of }] : says && inOrder(name, of.what) ? [{ name: of.names[0]!, rank: 3, of }] : [];
 }).sort((a, b) => a.rank - b.rank);
 
-it("has each agent carry out the command that was sent wherever it has that, and never another one that its search takes for the nearest (#NEW)", async () => {
+it("has each agent carry out the command that was sent wherever it has that, and never another one that its search takes for the nearest (#8962)", async () => {
   const home = mkdtempSync(join(tmpdir(), "nearest-")), NAMES = ["HOME", "USERPROFILE"], before = NAMES.map((name) => process.env[name]);
   for (const [at, name] of [[".grok/commands", UNREAD], [".gjc/agent/commands", "go"]] as const) { mkdirSync(join(home, at), { recursive: true }); writeFileSync(join(home, at, `${name}.md`), "Do it"); }
   const sent = fc.constantFrom(...Object.entries(PROGRAMS).flatMap(([of, { its }]) => [...its.flatMap(({ names }) => names), ...LACKS, ...BEGUN, UNREAD].map((name): [string, string] => [of, name])));

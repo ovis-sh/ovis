@@ -206,7 +206,7 @@ it("has OpenCode carry out what is sent as a command wherever it has that, also 
   } finally { for (const name of names) if (before[name] === undefined) delete process.env[name]; else process.env[name] = before[name]; }
 }, 60_000);
 
-it.skipIf(process.platform === "win32")("keeps a message for later in an OpenCode at work by the key that its version has: Enter in the first one, which has no other for that (#NEW)", async () => {
+it.skipIf(process.platform === "win32")("keeps a message for later in an OpenCode at work by the key that its version has: Enter in the first one, which has no other for that (#8962)", async () => {
   const bin = join(root, "versions"), path = process.env["PATH"], [ENTER, SECOND] = [["enter"], ["ctrl+x", "enter"]], KEYS: Readonly<Record<string, string[]>> = { "0.15.31": ENTER, "1.2.27": ENTER, "1.19.6": ENTER, "2.0.0": SECOND, "2.7.0": SECOND, unknown: SECOND };
   for (const version of Object.keys(KEYS)) { mkdirSync(join(bin, version), { recursive: true }); writeFileSync(join(bin, version, "opencode"), `#!/bin/sh\necho ${version}\n`, { mode: 0o755 }); }
   const drawing = DRAWINGS.find(({ agent }) => agent === "opencode")!, view = { columns: 100, rows: 40, over: ["Fix the login"] };
