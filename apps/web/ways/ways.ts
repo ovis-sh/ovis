@@ -4762,6 +4762,45 @@ export const WAYS: Ways = {
     await gone(row);
   } },
 
+  "the first message of a conversation that its agent never writes down stays where it was written, says so and gives its words back, also where the terminal stands for a record (#3738)": { async walk({ page, pc, open }) {
+    pc.change("count", { agent: { id: "pi", name: "Pi" }, status: "idle", folder: "/home/me/stock" });
+    await page.clock.install();
+    const row = (words: string) => page.locator(".mine", { hasText: words }), missing = (words: string) => row(words).getByText("Not in the conversation. If the agent showed an error, it is in the terminal.");
+    const says = async (words: string): Promise<void> => {
+      const before = pc.typed.length;
+      await write(page, words);
+      await until(() => pc.typed.length === before + 1);
+      await see(row(words));
+    }, rests = async (): Promise<void> => { await page.clock.fastForward("00:21"); await Bun.sleep(300); };
+    // its model refuses, or its account is at its limit: it stands there all the time until that is told
+    const isTold = async (words: string): Promise<void> => until(async () => { await rests(); equal(await row(words).count(), 1); return missing(words).isVisible(); });
+    pc.another("count", []);
+    await open("/pane/count");
+    await says("Count the bolts");
+    await isTold("Count the bolts");
+    await page.reload();
+    await see(missing("Count the bolts"));
+    await row("Count the bolts").getByRole("button", { name: "Edit" }).tap();
+    equal(await box(page).inputValue(), "Count the bolts");
+    await gone(row("Count the bolts"));
+    // no record is found, and the terminal does not show it
+    pc.unread.add("count");
+    pc.another("count", []);
+    await see(page.locator("pre", { hasText: "Only the terminal" }));
+    await says("Count the nuts");
+    await isTold("Count the nuts");
+    await row("Count the nuts").getByRole("button", { name: "Dismiss" }).tap();
+    // what that shows does not stand there twice, until there is a record without it
+    await says("Only the terminal");
+    await until(async () => { await rests(); return await row("Only the terminal").count() === 0; });
+    await says("Count the screws");
+    pc.unread.delete("count");
+    pc.say("count", { type: "user", id: "screws", at: Date.now(), text: "Count the screws", files: [] }, { type: "text", id: "forty", at: Date.now(), text: "There are 40.", ends: true });
+    await see(page.getByText("There are 40."));
+    await gone(row("Count the screws"));
+    await until(async () => { await rests(); return missing("Only the terminal").isVisible(); });
+  } },
+
   "a message that was in the conversation once is not called missing again, also after somebody took it back": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "done" });
@@ -14420,6 +14459,28 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(line);
     await line.getByRole("button", { name: "Dismiss" }).tap();
     await gone(line);
+  } },
+
+  "what an agent was started with is not given back in its terminal once it ended where that had shown it before": { async walk({ page, pc, open }) {
+    const [claude, ...others] = pc.agents;
+    pc.agents = [{ ...claude!, first: true }, ...others];
+    await page.clock.install();
+    await open("/new");
+    await picks(page, "Claude Code");
+    await page.getByRole("textbox", { name: "First message (optional)" }).fill("Only the terminal");
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await see(page.getByRole("heading", { name: "Claude Code" }));
+    const pane = decodeURIComponent(new URL(page.url()).pathname.split("/").at(-1)!), row = page.locator(".mine", { hasText: "Only the terminal" });
+    await see(row);
+    pc.unread.add(pane);
+    pc.change(pane, { chat: "unread" });
+    await see(page.locator("pre", { hasText: "Only the terminal" }));
+    await until(async () => { await page.clock.fastForward("00:21"); await Bun.sleep(300); return await row.count() === 0; });
+    pc.change(pane, { agent: null, title: "sh" });
+    await open(`/pane/${encodeURIComponent(pane)}/terminal`);
+    await page.clock.fastForward("01:00");
+    await Bun.sleep(600);
+    equal(await page.getByRole("status").filter({ hasText: "It was started with" }).count(), 0);
   } },
 
   "what an agent was started with is there in its terminal at once also where the PC was slow to say that it has it": { async walk({ page, pc, open }) {

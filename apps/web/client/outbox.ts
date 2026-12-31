@@ -49,6 +49,8 @@ export interface Sent {
   draft?: string | undefined;
   /** Of a message: its conversation and the entry it was there, once the record had it. Somebody may take it back there later. */
   entry?: string;
+  /** Its terminal has shown it, or it was over as far as that told, when there was no record yet: it is seen again only where that goes on without it. */
+  shown?: true;
   /** A command: it opened a view of its own in the terminal. */
   opened?: true | undefined;
   /** Written where unsent texts are recovered, after its PC left the list. */
@@ -240,6 +242,13 @@ export class Outbox {
 
   /** The record has it, as this `entry`; without one it goes on without the message. */
   recorded({ request, settled }: Sent, entry?: string): void { void this.#settle(request, entry === undefined ? { state: "missing" } : { state: "delivered", entry, settled: settled! }); }
+
+  /** It is over as far as its terminal tells. */
+  showed({ request }: Sent): void {
+    const key = `sent:${request}`, shown = true;
+    this.#change(request, { shown });
+    void inTime(atOnce([key], (all) => new Map<string, unknown>(all.has(key) ? [[key, { ...all.get(key) as Sent, shown }]] : [])));
+  }
 
   /** For when a connection is there again: whatever waits tries at once. */
   wake(): void { for (const go of [...this.#wake]) go(); }

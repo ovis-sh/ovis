@@ -236,7 +236,7 @@ export function hasEnded(view: ChatView | null, sent: readonly Sent[]): boolean 
   const last = lastTold(view.entries);
   if (!view.runs?.over && !(last?.type === "note" && last.of === "stop")) return false;
   const has = found(sent, view);
-  return !sent.some(({ request, what, state, entry, opened }) => what.kind === "message" && state === "delivered" && !opened && entry === undefined && !has.has(request) && !carried.get(request));
+  return !sent.some(({ request, what, state, entry, opened, shown }) => what.kind === "message" && state === "delivered" && !opened && !shown && entry === undefined && !has.has(request) && !carried.get(request));
 }
 
 /** What its program notes beside a turn, as what was done while nobody looked. */
@@ -288,6 +288,13 @@ function placeOf({ after }: Message, { entries, gone }: Of): number | null | und
 }
 
 /**
+ * Whether it was written in this conversation before any record had a word of that. One without a name may be the next one by now, as
+ * after a `/clear`: there only a page can tell that has looked on since the message went. What an agent was started with is no such one.
+ */
+const isFirst = ({ what, settled = 0 }: Sent, { conversation, since = Infinity }: ChatView): boolean => what.kind === "message" && !what.begun
+  && (what.after === null || what.after === SCREEN) && (what.conversation === null ? settled > since : what.conversation === conversation);
+
+/**
  * What came after it was written; nothing where that place is not here. Between that place and this message somebody else may have said
  * the same, which was not read here yet: that is older by the clock of the PC. This device's own may be set once meanwhile, shortly
  * before the message or after it: by the one that is further ahead of the PC's nothing is taken for older that may be the message.
@@ -310,6 +317,11 @@ function isSaid(entry: Entry, { text, files }: Message): boolean {
   // a label that somebody only wrote is none of a message with a picture
   return files.length === 0 ? said === mine && !(NAMED.test(text) && entry.pictures) : mine ? said.startsWith(mine) : (pictures > 0 && entry.pictures === pictures) || files.some(({ name, path }) => said.includes(words(path ?? name)));
 }
+
+const lettersOf = (text: string): string => text.replace(/[^\p{L}\p{N}]+/gu, "");
+/** Whether the terminal's text, which stands for the record, shows it, however its program frames it and breaks its lines, or only that something was pasted. */
+const isShown = ({ text }: Message, { from, entries }: ChatView): boolean => from !== "record"
+  && entries.some((entry) => "text" in entry && (/\[(?:pasted?|image)\b/i.test(entry.text) || lettersOf(entry.text).includes(lettersOf(text).slice(0, 16))));
 
 /** Whether this one that waits in the agent's queue is the message: Claude has one for the shell there without its sign, and pictures by their number. */
 function isQueued(said: string, { text, files }: Message): boolean {
@@ -363,18 +375,27 @@ function isUnheard(item: Sent, view: ChatView): boolean {
 
 /**
  * Whether the agent took a message and its record goes on without it: from where that was written, all that somebody said
- * is another message from here. Where that place is not here, or this one may have been joined to another, nobody can tell,
- * nor in a conversation without a word: it may be the one after that.
+ * is another message from here. Where that place is not here, or this one may have been joined to another, nobody can tell.
+ * Where no record is found that is so of the first message of a conversation which the terminal has never shown either; and
+ * once nothing stands there after that has shown it, another conversation has begun.
  */
-export function isMissing({ request, what, state, entry, settled }: Sent, view: ChatView, sent: readonly Sent[], has: Places): boolean {
-  if (what.kind !== "message" || state !== "delivered" || entry !== undefined || has.has(request) || UNWRITTEN.test(what.text) || view.from !== "record" || (what.begun ? view.before !== null || !isBegun(view.entries, settled!) : what.conversation !== view.conversation)) return false;
-  const place = what.begun ? 0 : placeOf(what, view) ?? null, mine = what.files.some(({ file }) => isPicture(file)) && NAMED.test(what.text) ? "" : words(what.text), nameOf = nameIn(view), others = ownIn(sent, has);
+export function isMissing(item: Sent, view: ChatView, sent: readonly Sent[], has: Places): boolean {
+  const { request, what, state, entry, settled } = item;
+  if (what.kind !== "message" || state !== "delivered" || entry !== undefined || has.has(request) || UNWRITTEN.test(what.text)) return false;
+  const first = isFirst(item, view);
+  if (view.from !== "record") return first && view.why === "none" && !item.shown && !isShown(what, view);
+  if (item.shown && view.entries.length === 0) return false;
+  if (what.begun ? view.before !== null || !isBegun(view.entries, settled!) : !first && what.conversation !== view.conversation) return false;
+  const place = what.begun ? 0 : first ? isWhole(view) ? 0 : null : placeOf(what, view) ?? null, mine = what.files.some(({ file }) => isPicture(file)) && NAMED.test(what.text) ? "" : words(what.text), nameOf = nameIn(view), others = ownIn(sent, has);
   const holds = (said: string): boolean => mine ? ` ${said} `.includes(` ${mine} `) : what.files.some(({ name, path }) => said.includes(words(path ?? name)));
   return place !== null && view.entries.slice(place).every((said) => {
     const other = others.get(nameOf(said));
     return said.type !== "user" || (what.begun ? !holds(words(said.text)) : other !== undefined && (words(said.text) === other || !holds(words(said.text))));
   });
 }
+
+/** Whether the conversation is here from its first word on: not where the device kept only its end, nor what is left of one that was made shorter. */
+const isWhole = ({ entries: [top], before, after }: ChatView): boolean => before === null && (top === undefined || (after !== null && !(top.type === "note" && top.of === "summary")));
 
 /** The beginning of what a person wrote in it, without the files that went along. */
 export function wroteIn(row: Row): string {
@@ -387,7 +408,7 @@ export const neverCame = (item: Sent, view: ChatView, sent: readonly Sent[], has
 
 /** Whether it stands further up than what is here, or in another conversation: nothing here tells what became of it. */
 const isEarlier = (item: Sent, what: Message, view: ChatView): boolean => view.from === "record" && view.entries.length > 0
-  && (isElsewhere(what, view) || placeOf(what, view) === null || (placeOf(what, view) === undefined && item.made < sinceOf(view.entries)));
+  && (isElsewhere(what, view) || placeOf(what, view) === null || (placeOf(what, view) === undefined && madeAt(item, view) < sinceOf(view.entries)));
 
 /** Whether one that waited in the agent's own queue does so no more, though its record does not have it: somebody took it back at the terminal, or the program ended. Not one that a long chat may have further up, nor a command, which the record has late or never. */
 export const isBack = (item: Sent, view: ChatView, has: Places): boolean => item.what.kind === "message" && item.state === "delivered" && item.entry === undefined && !has.has(item.request)
@@ -440,6 +461,12 @@ export function spent(sent: readonly Sent[], view: ChatView, resting: boolean, n
   return new Set(sent.filter(isOver).map(({ request }) => request));
 }
 
+/** Whether a message that is `spent` is over for good though no record stands there: one may still come, with this one or without it. */
+export const isOverThere = (item: Sent, view: ChatView): boolean => item.what.kind !== "message" || (item.what.conversation === null && (view.why !== "none" || isUnwritten(item)));
+/** Whether it is over as far as the terminal tells, which stands for the record: it was `spent`, or is in sight there, but not right after it went, as that may be the line in which it was written. */
+export const isDoneThere = ({ request, what, state, shown, settled = Infinity }: Sent, view: ChatView, done: ReadonlySet<string>, now = Date.now()): boolean => what.kind === "message" && what.conversation === null && state === "delivered" && !shown
+  && view.from !== "record" && (done.has(request) || (now - settled > SLOW_MS && isShown(what, view)));
+
 /** So long after it was delivered nothing is said of the reply to a message, as most are told as working by then, and so long at most one is awaited. */
 const SLOW_MS = 2_000, AWAITED_MS = 60_000;
 /**
@@ -473,21 +500,24 @@ export function aboveOf(sent: readonly Sent[], view: Of, has: Places): Map<strin
 }
 
 const sinceOf = (entries: readonly Entry[]): number => entries.find(({ at }) => at !== null)?.at ?? Infinity;
+/** When it was written by the clock of its PC, as entries are. */
+const madeAt = ({ made }: Sent, { ahead = 0 }: Of): number => made - ahead;
 /** The clocks of two devices differ by less, where nobody has told by how much; and many a record has whole seconds. */
 const CLOCKS_MS = 10 * 60_000, SECOND_MS = 1_000;
 /** So many entries are read by themselves from where somebody last went, for the place where they left, or for what was sent further up. */
 export const MANY = 400;
 /** Whether it went just now, and what it comes after, as its PC told, is not here yet. That of one that was written before all that is here stands further up. */
-const isAhead = ({ made, settled }: Sent, what: Message, view: Of, now: number): boolean => placeOf(what, view) === null && !isElsewhere(what, view) && sinceOf(view.entries) <= made && now - settled! < GONE_MS;
+const isAhead = (item: Sent, what: Message, view: Of, now: number): boolean => placeOf(what, view) === null && !isElsewhere(what, view) && sinceOf(view.entries) <= madeAt(item, view) && now - item.settled! < GONE_MS;
 /** Whether it was written further up in this conversation than what is here, so that only older entries tell what became of it. */
 export const isAbove = (item: Sent, view: ChatView, now = Date.now()): boolean => item.what.kind === "message" && item.entry === undefined && (item.state === "delivered" || item.state === "unclear" || item.state === "missing")
-  && !isUnwritten(item) && view.entries.length < MANY && view.from === "record" && view.before !== null && !isElsewhere(item.what, view) && placeOf(item.what, view) === null && !isAhead(item, item.what, view, now) && sinceOf(view.entries) > item.made - CLOCKS_MS;
+  && !isUnwritten(item) && view.entries.length < MANY && view.from === "record" && view.before !== null && !isElsewhere(item.what, view) && (placeOf(item.what, view) === null || isFirst(item, view)) && !isAhead(item, item.what, view, now) && sinceOf(view.entries) > item.made - CLOCKS_MS;
 
 /**
  * What of a pane's sent things the chat still shows: all that is open or went wrong, the answers since its oldest entry
  * here, as those before it are of another conversation or stand further up, and messages until the record has them. One
- * that was delivered is not shown while its place is not here, unless it `isAhead`, nor once it is `spent`, and `/clear` as
- * soon as nothing is left of the conversation it was said in, with all that was said there before it.
+ * that was delivered is not shown while its place is not here, unless it `isAhead` or `isMissing`, nor once it is `spent` or
+ * the terminal has shown it, and `/clear` as soon as nothing is left of the conversation it was said in, with all that was said
+ * there before it.
  * A key that went into a dialog only where that went wrong: the dialog showed itself what came of it.
  */
 export const shown = (sent: readonly Sent[], view: ChatView | null, resting: boolean, now = Date.now()): Sent[] => {
@@ -500,7 +530,9 @@ export const shown = (sent: readonly Sent[], view: ChatView | null, resting: boo
     if (place !== undefined) return typeof place === "number";
     // it stands above what it printed
     if (carried?.get(item.request)) return true;
-    return state !== "delivered" || !((view !== null && isEarlier(item, what, view) && !isAhead(item, what, view, now)) || done?.has(item.request) || (i <= cleared && (resting || (view !== null && isElsewhere(what, view)))));
+    if (state === "missing" && view) return !isShown(what, view);
+    if (state === "delivered" && view && isMissing(item, view, sent, has!)) return true;
+    return state !== "delivered" || !((view !== null && ((isEarlier(item, what, view) && !isAhead(item, what, view, now)) || (item.shown && now - item.settled! > GONE_MS))) || done?.has(item.request) || (i <= cleared && (resting || (view !== null && isElsewhere(what, view)))));
   });
 };
 /** So long after it was delivered, and in a rest of the agent, the record has a message or never will. */

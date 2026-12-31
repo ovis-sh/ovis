@@ -21,7 +21,7 @@ import { Carded, CollieHome, Elapsed, NamesAt, RowView, type Acts, type Live, Wo
 import { NoteRow } from "./notes.tsx";
 import type { ChatReader } from "./reader.ts";
 import type { Place, Revealed } from "./search.tsx";
-import { aboveOf, awaited, begunAt, found, GONE_MS, isAbove, isAside, isBack, isEnd, isJoined, isMissing, isPersons, isUnwritten, lastTold, MANY, neverCame, printedBy, type Row, rowsOf, shown, spent, steady, wroteIn } from "./rows.ts";
+import { aboveOf, awaited, begunAt, found, GONE_MS, isAbove, isAside, isBack, isDoneThere, isEnd, isJoined, isMissing, isOverThere, isPersons, isUnwritten, lastTold, MANY, neverCame, printedBy, type Row, rowsOf, shown, spent, steady, wroteIn } from "./rows.ts";
 import { usePassage } from "./comments.ts";
 import { putsKeyboardAway } from "./reads.ts";
 import { useFolds } from "./folds.ts";
@@ -172,6 +172,7 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
 
   // what goes on in the background is no turn any more
   const status = pane.agent && (pane.status === "blocked" || (pane.status === "working" && !pane.background)) ? pane.status : null, resting = !status;
+  useLayoutEffect(() => { reader.idle(known && (pane.status === "idle" || pane.status === "done") ? pane.since : undefined); }, [reader, known, pane.status, pane.since]);
   // words of which nothing is known any more: a moment later they are in the record, or were never said
   const lingers = connected && resting && !!view?.unsure && !!view.writing;
   useEffect(() => {
@@ -192,10 +193,10 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
     if (!view) return;
     const done = spent(sent, view, rested);
     // where the terminal's text stands in for the record for a moment, it says nothing of what was written in that
-    const isKnown = ({ what }: Sent): boolean => (view.from === "record" && !failed) || what.kind !== "message" || what.conversation === null;
+    const isKnown = (item: Sent): boolean => (view.from === "record" && !failed) || isOverThere(item, view);
     for (const item of sent) {
       const entry = has!.get(item.request);
-      if (typeof entry === "string" && !isOpen(item)) act.recorded(item, entry); else if (done.has(item.request) && isKnown(item)) act.forget(item);
+      if (typeof entry === "string" && !isOpen(item)) act.recorded(item, entry); else if (done.has(item.request) && isKnown(item)) act.forget(item); else if (isDoneThere(item, view, done)) act.showed(item);
     }
   }, [sent, view, has, act, rested, failed]);
   // by its record they waited: which of them do so no more, and were not read
