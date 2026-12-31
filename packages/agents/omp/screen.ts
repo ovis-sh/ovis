@@ -146,6 +146,8 @@ export function press(screen: Screen, { options: ids, text }: Choice): Press | n
 }
 
 const isRule = (line = ""): boolean => /^(?:─{8,}|-{8,})$/.test(line);
+/** What its status has before how full the conversation is, or the size of its window alone: the usual sign, that of a Nerd Font, or a plain one. */
+const CHIP = /◫|(?:\ue70f|ctx:) \d/;
 /**
  * Where omp's line to write on stands at the end of these: words go from the row `from` to before `to`, and all from `top` on is part of it.
  * It has eight shapes, with the status over it or under it. The right end of that may be docked on the rule over it. Whoever
@@ -164,7 +166,7 @@ function lineOn(lines: readonly string[]): { top: number; from: number; to: numb
     while (/^[▎▐]/.test(lines[from] ?? "") && lines[from - 1]?.[0] === lines[from]![0]) from--;
     top = isTop(from - 1) ? from - 1 : from;
   }
-  return top >= 0 && (/ · .*\d%\/|◫/.test(lines[last]!) || (top < from && /\d%\/|◫/.test(lines[top]!))) ? { top, from, to } : null;
+  return top >= 0 && (CHIP.test(lines[last]!) || / · .*\d%\//.test(lines[last]!) || (top < from && (CHIP.test(lines[top]!) || /\d%\//.test(lines[top]!)))) ? { top, from, to } : null;
 }
 
 /** A hint of omp's own is at the right of its line, and what it proposes to say next has the faint colour of the `π` the status starts with. */
@@ -183,8 +185,11 @@ export function input(screen: Screen): "empty" | "draft" | null {
   return [first.replace(/^ {10,}\S.*$/, ""), ...more].some((row) => row.trim()) ? "draft" : "empty";
 }
 
-/** How full the conversation is, says its status in a word of its own: `▶──6%───╎──┃──131K─` with the marks of where it will be shortened, `▶──131K─120%` once it is more than that, or `5.8%/131K`. */
-const FULL = [/(?:^| )[^ \p{L}\p{N}/~]+(?<used>[\d.]+)%[^ \p{L}\p{N}/]+(?<window>[\d.]+[KMB]?)[^ \p{L}\p{N}/]*(?: |$)/u, /(?:^| )[^ \p{L}\p{N}/~]+(?<window>[\d.]+[KMB]?)[^ \p{L}\p{N}/]+(?<used>\d+)%[^ \p{L}\p{N}/]*(?: |$)/u, /(?:^| )(?<used>\d+\.\d)%\/(?<window>[\d.]+[KMB]?)(?: |$)/];
+/**
+ * How full the conversation is, says its status in a word of its own: `▶──6%───╎──┃──131K─` with the marks of where it will be shortened,
+ * `▶──131K─120%` once it is more than that, or `◫ 5.8%/131K` between two signs that part it. The name of the conversation may speak of the like.
+ */
+const FULL = [/(?:^| )[^ \p{L}\p{N}/~]+(?<used>[\d.]+)%[^ \p{L}\p{N}/]+(?<window>[\d.]+[KMB]?)[─-][^ \p{L}\p{N}/]*(?: |$)/u, /(?:^| )[^ \p{L}\p{N}/~]{3,}(?<window>[\d.]+[KMB]?)[─-](?<used>\d+)%[^ \p{L}\p{N}/]*(?: |$)/u, /(?:^|[^\p{L}\p{N}] )(?:◫|\ue70f|ctx:) (?<used>\d+\.\d)%\/(?<window>[\d.]+[KMB]?)(?=$| [^\p{L}\p{N}…])/u];
 /** While somebody looks at a helper its own stands there, and a ghost in the place of the `π`. */
 const HELPER = /^[^\p{L}\p{N}]*(?:👻|\u{f02a0}|@) /u;
 export function runs(screen: Screen, recorded: Runs | null): Runs {

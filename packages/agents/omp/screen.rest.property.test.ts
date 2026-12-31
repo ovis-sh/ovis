@@ -10,8 +10,8 @@ const unsaid = (terminal: string): string | null => agentOf("omp")!.unsaid?.(ter
 const rows = (words: string, columns: number): string[] => words.split(" ").reduce<string[]>((all, word) => all.length > 0 && Bun.stringWidth(`${all.at(-1)} ${word}`) <= columns ? all.with(-1, `${all.at(-1)} ${word}`) : [...all, word], []);
 
 /**
- * What stands in its line, a row each. `hint`: how its colour for hints is told a terminal. `docked`: the right end of the status stands on the rule over the line.
- * `full`: how full the conversation is, by what the status draws at its place. `whose`: a helper that somebody looks at. `name`: that of the conversation.
+ * What stands in its line, a row each. `hint`: how its colour for hints is told a terminal. `docked`: how full the conversation is stands at the right, behind its `name`,
+ * as in all presets of the status but the usual one; claude and rule have that side on the rule over the line. `full`: how full that is. `whose`: a helper that somebody looks at.
  */
 interface Line { rows: readonly string[]; columns: number; hint?: string; docked?: boolean; full?: Full; whose?: string; name?: string }
 /** Of a window of so many tokens; no percent is known of a conversation yet that omp has just opened. */
@@ -19,6 +19,13 @@ interface Full { percent: number | null; window: number; compacted?: number }
 const FULL: Full = { percent: 5.8, window: 131_072 };
 const trimmed = (number: number): string => number.toFixed(1).replace(/\.0$/, ""), short = (tokens: number): string => tokens < 1_000 ? `${tokens}` : tokens < 10_000 ? `${trimmed(tokens / 1_000)}K` : tokens < 1_000_000 ? `${Math.round(tokens / 1_000)}K` : `${tokens < 10_000_000 ? trimmed(tokens / 1_000_000) : Math.round(tokens / 1_000_000)}M`;
 const chip = ({ full: { percent, window } = FULL }: Line): string => `◫ ${window === 0 ? "1.5K/?" : percent === null ? short(window) : `${percent.toFixed(1)}%/${short(window)}`} ⟲`;
+/** The right side of its status in so many columns: the name gets shorter there, and then what stands last goes. */
+function side(line: Line, sign: string, columns: number): string {
+  const { name, docked } = line, parts = [...name === undefined ? [] : [name], ...docked ? [chip(line)] : []], over = (): number => Bun.stringWidth(parts.join(sign)) - columns;
+  if (name !== undefined && over() > 0) { const room = Math.max(8, Bun.stringWidth(name) - over()); while (Bun.stringWidth(parts[0]!) >= room) parts[0] = parts[0]!.slice(0, -1); parts[0] += "…"; }
+  while (parts.length > 0 && over() > 0) parts.pop();
+  return parts.join(sign);
+}
 /** Its gauge in so many cells, as `gauge` in omp's `ui/styles/status/top.ts` draws it, with the marks of where it will be shortened. Without the room it has no numbers. */
 function gauge({ percent, window, compacted }: Full, width: number): string {
   const over = percent !== null && percent > 100, used = percent === null ? "" : `${percent > 0 && percent < 1 ? percent.toFixed(1) : Math.round(percent)}%`, size = `${short(window)}${compacted ? ` ×${compacted}` : ""}`;
@@ -33,27 +40,32 @@ function gauge({ percent, window, compacted }: Full, width: number): string {
   return cells.join("");
 }
 const own = ({ hint, whose }: Line): string => whose !== undefined ? `👻 ${whose}` : hint === undefined ? "π" : `${hint}π\x1b[0m`;
-const status = (line: Line): string => ` ${own(line)} · ⬢ stub · 📁 ~/proj${line.docked ? "" : ` · ${chip(line)}`}`, rule = ({ columns }: Line): string => "─".repeat(columns);
-const top = (line: Line): string => line.docked ? `${"─".repeat(line.columns - Bun.stringWidth(chip(line)) - 4)} ${chip(line)} ─` : rule(line), gutter = ({ rows: [first = "", ...more] }: Line, sign: string): string[] => [`${sign} ${first}`, ...more.map((row) => `${" ".repeat(sign.length + 1)}${row}`)];
+const left = (line: Line): string => ` ${own(line)} · ⬢ stub · 📁 ~/proj${line.docked ? "" : ` · ${chip(line)}`}`, rule = ({ columns }: Line): string => "─".repeat(columns);
+const status = (line: Line): string => { const own = left(line), right = side(line, " · ", line.columns - Bun.stringWidth(own) - 4); return right ? `${own}${" ".repeat(line.columns - Bun.stringWidth(own + right) - 1)}${right}` : own; };
+const top = (line: Line): string => { const right = side(line, " · ", line.columns - 8); return right ? `${"─".repeat(line.columns - Bun.stringWidth(right) - 4)} ${right} ─` : rule(line); }, gutter = ({ rows: [first = "", ...more] }: Line, sign: string): string[] => [`${sign} ${first}`, ...more.map((row) => `${" ".repeat(sign.length + 1)}${row}`)];
+/** Where it is told in words here too, as of a window that nobody knows, there is but a rule for the gauge. */
 const band = (line: Line, before: string, after: string): string => {
-  const left = `${before}${own(line)} > ⬢ stub > 📁 ~/proj ▶`, right = `${line.name === undefined ? "" : `◀ 📁 ${line.name} `}${after}`;
-  return left + gauge(line.full ?? FULL, Math.max(1, line.columns - Bun.stringWidth(left + right))) + right;
+  const { docked, columns, full = FULL } = line, isBare = docked || full.window === 0, left = `${before}${own(line)} > ⬢ stub > 📁 ~/proj${isBare && !docked ? ` > ${chip(line)}` : ""} ▶`;
+  const named = side(line, " < ", columns - Bun.stringWidth(left + after) - 4), right = `${named && `◀ ${named} `}${after}`;
+  return left + gauge(isBare ? { ...full, window: 0 } : full, Math.max(1, columns - Bun.stringWidth(left + right))) + right;
 };
 /** The shapes of its line, by its setting `composer.shape`, as omp 18.13.2 and 19.4.5 draw them. */
 const SHAPES: Readonly<Record<string, (line: Line) => string[]>> = {
   band: (line) => [band(line, " ", ""), ...gutter(line, "╰─")],
   box: (line) => [band(line, "╭── ", "──╮"), ...line.rows.slice(0, -1).map((row) => `│  ${row}${" ".repeat(line.columns)}│`), `╰─ ${line.rows.at(-1) ?? ""}${" ".repeat(line.columns)}─╯`],
-  claude: (line) => [top(line), ...gutter(line, "❯"), rule(line), status(line)],
-  pi: (line) => [rule(line), ...(line.rows.length > 0 ? line.rows : [""]).map((row) => ` ${row}`), rule(line), status({ ...line, docked: false })],
-  borderless: (line) => [...gutter(line, "❯"), status({ ...line, docked: false })],
-  rule: (line) => [top(line), ...gutter(line, "❯"), "", status(line)],
-  field: (line) => [...(line.rows.length > 0 ? line.rows : [""]).map((row) => `▐ ${row}${" ".repeat(line.columns)}▌`), "", status({ ...line, docked: false })],
-  rail: (line) => [...(line.rows.length > 0 ? line.rows : [""]).map((row) => `▎ ${row}`), "", status({ ...line, docked: false })],
+  claude: (line) => [top(line), ...gutter(line, "❯"), rule(line), left(line)],
+  pi: (line) => [rule(line), ...(line.rows.length > 0 ? line.rows : [""]).map((row) => ` ${row}`), rule(line), status(line)],
+  borderless: (line) => [...gutter(line, "❯"), status(line)],
+  rule: (line) => [top(line), ...gutter(line, "❯"), "", left(line)],
+  field: (line) => [...(line.rows.length > 0 ? line.rows : [""]).map((row) => `▐ ${row}${" ".repeat(line.columns)}▌`), "", status(line)],
+  rail: (line) => [...(line.rows.length > 0 ? line.rows : [""]).map((row) => `▎ ${row}`), "", status(line)],
 };
 const shape = fc.constantFrom(...Object.keys(SHAPES));
-/** The same with plain signs, by the setting `symbolPreset`: the frame of a box, the rules and all in the status. The signs before a line are ever the same. */
-const PLAIN: Readonly<Record<string, string>> = { "─": "-", "│": "|", "╭": "+", "╮": "+", "╰": "+", "╯": "+", "╎": ":", "┃": "|", "▶": ">", "◀": "<", "◫": "ctx:", "⟲": "[A]", "π": "pi", "⬢": "[M]", "📁": "[D]", "👻": "@" };
-const plain = (shape: string, rows: readonly string[]): string[] => rows.map((row, at) => shape === "band" && at > 0 ? row : row.replace(/./gu, (sign) => PLAIN[sign] ?? sign));
+/** What it draws in place of these signs, by the setting `symbolPreset`: those of a Nerd Font, or plain ones for the frame of a box, the rules and all in the status, by which a later one parts that as well. The signs before a line are ever the same. */
+const PLAIN = { "─": "-", "│": "|", "╭": "+", "╮": "+", "╰": "+", "╯": "+", "╎": ":", "┃": "|", "▶": ">", "◀": "<", "◫": "ctx:", "⟲": "[A]", "π": "pi", "⬢": "[M]", "📁": "[D]", "👻": "@" };
+const SIGNS: Readonly<Record<string, Readonly<Record<string, string>>>> = { usual: {}, nerd: { "╎": "\u{f055d}", "┃": "\u{f0068}", "▶": "\ue0b0", "◀": "\ue0b2", "◫": "\ue70f", "⟲": "\u{f0068}", "⬢": "\uec19", "📁": "\uf115", "👻": "\u{f02a0}" }, plain: PLAIN, later: { ...PLAIN, "·": "-" } };
+const signs = fc.constantFrom(...Object.keys(SIGNS));
+const drawn = (shape: string, line: Line, signs = "usual"): string[] => SHAPES[shape]!(line).map((row, at) => (shape === "band" && at > 0 ? row : row.replace(/./gu, (sign) => SIGNS[signs]![sign] ?? sign)).trimEnd());
 
 /** What an omp says under its head as it starts, and its line. */
 interface Fresh { columns: number; version: string; tip: string | null; scope: string | null; news: string | null; newer: string | null; began: string | null; shape: string; draft: string[]; docked: boolean }
@@ -126,21 +138,31 @@ const full: fc.Arbitrary<Full> = fc.record({
   window: fc.constantFrom(0, 8_192, 128_000, 131_072, 200_000, 272_000, 1_000_000, 1_048_576, 2_000_000), compacted: fc.constantFrom(0, 0, 2, 12),
 }, { requiredKeys: ["percent", "window"] });
 /** What says the same of another conversation, or of nothing: in an answer, and in what somebody writes. */
-const other = fc.constantFrom("The bar says ◫ 48.1%/1M ⟲", "π > ◒ stub ▶────48%──╎──┃──1M─", "is 10%-5 of 200K right?", "done"), name = fc.constantFrom("Shop work", "Is 10%-5 of 200K right?", "장바구니 50%/1M");
+const other = fc.constantFrom("The bar says ◫ 48.1%/1M ⟲", "π > ◒ stub ▶────48%──╎──┃──1M─", "is 10%-5 of 200K right?", "done");
+/** Names of conversations that speak of the like. One that is such a word in full, with its sign, nobody could tell from it. */
+const name = fc.constantFrom("Shop work", "📁 DIR: List current directory", "Is 10%-5 of 200K right?", "장바구니 50%/1M", "Shop 5.8%/200K", "5.8%/200K in the shop", "5.8%/200K", "Is ◫ 5.8%/200K right?", "It was ◫ 5.8%/200K", "ctx: 5.8%/200K was it", "Compare -20%-35%", "Between -20-135%", "Price -20%+5", "From 128K─120% on");
 
 test("how full an omp is, its chat says as its status does, in each shape of its line and every width, and nothing where that says nothing or is a helper's (#4794)", () => {
   // the gauge is drawn here as omp draws it
   for (const [name, percent, window, width] of [["18.14.0-draft.ansi", 5.6, 128_000, 10], ["19.4.5-approval-long.ansi", 0.02, 128_000, 12], ["19.1.0-form-note.txt", 5.6, 131_072, 29], ["19.4.5-queued.ansi", 20.6, 200_000, 152]] as const) expect([name, recorded(name).split("▶").at(-1)!.split("\n")[0]]).toEqual([name, gauge({ percent, window }, width)]);
   const model = { id: "stub/stub-large", name: "stub-large" }, runs = (screen: string, known: Runs | null): Runs => agentOf("omp")!.runs?.(screen, known) ?? known ?? {};
-  fc.assert(fc.property(shape, full, fc.integer({ min: 46, max: 180 }), fc.boolean(), fc.option(name, { nil: undefined }), fc.array(other, { maxLength: 18 }), other, fc.constantFrom(undefined, undefined, undefined, "Kim"), fc.boolean(), fc.boolean(), (shape, full, columns, docked, name, draft, above, whose, isWhole, isPlain) => {
+  fc.assert(fc.property(shape, full, fc.integer({ min: 46, max: 180 }), fc.boolean(), fc.option(name, { nil: undefined }), fc.array(other, { maxLength: 18 }), other, fc.constantFrom(undefined, undefined, undefined, "Kim"), fc.boolean(), signs, (shape, full, columns, docked, name, draft, above, whose, isWhole, signs) => {
     const line = { rows: draft, columns, docked, full, ...name !== undefined && { name }, ...whose !== undefined && { whose } }, known = isWhole ? { model, effort: "high" } : null;
-    const drawn = SHAPES[shape]!(line).map((row) => row.trimEnd()), { context = null, ...rest } = runs([` ${above}`, "", ...isPlain ? plain(shape, drawn) : drawn].join("\n"), known);
+    const { context = null, ...rest } = runs([` ${above}`, "", ...drawn(shape, line, signs)].join("\n"), known);
     expect<unknown>(rest).toEqual(known ?? {});
-    // in a narrow pane, or beside a long name, the gauge has no room for its numbers
-    const isTold = whose === undefined && full.percent !== null && full.window > 0 && /\d%/.test(SHAPES[shape]!({ ...line, rows: [], ...name !== undefined && { name: "x".repeat(Bun.stringWidth(name)) } }).join("\n"));
+    // in a narrow pane, or beside a long name, there is no room for its numbers
+    const isTold = whose === undefined && full.percent !== null && full.window > 0 && /\d%/.test(drawn(shape, { ...line, rows: [], ...name !== undefined && { name: name.replace(/./gu, (sign) => Bun.stringWidth(sign) > 1 ? "가" : "x") } }).join("\n"));
     const isSame = context !== null && Math.abs(leftOf(context) - Math.max(0, 100 - (full.percent ?? 0))) <= 1 && Math.abs(context.window / full.window - 1) < 0.05;
     expect([context, isSame]).toEqual([isTold ? context : null, isTold]);
-  }), { examples: [["band", FULL, 119, false, undefined, [], "done", undefined, true, false], ["claude", FULL, 119, true, undefined, [], "done", undefined, true, true], ["box", { percent: 120, window: 200_000, compacted: 2 }, 119, false, "Shop work", [], "done", undefined, false, false]] });
+  }), { examples: [
+    ["band", FULL, 119, false, undefined, [], "done", undefined, true, "usual"], ["claude", FULL, 119, true, undefined, [], "done", undefined, true, "plain"], ["box", { percent: 120, window: 200_000, compacted: 2 }, 119, false, "Shop work", [], "done", undefined, false, "usual"],
+    // a mark stands right before the size of its window
+    ["band", { percent: 120, window: 200_000 }, 49, false, "Shop work", [], "done", undefined, false, "usual"],
+    // there is room for the name alone, or for the numbers of the gauge no more
+    ["pi", FULL, 50, true, "Shop 5.8%/200K", [], "done", undefined, false, "usual"], ["box", FULL, 60, false, "Compare -20%-35%", [], "done", undefined, false, "usual"], ["claude", { percent: null, window: 131_072 }, 119, true, "Is ◫ 5.8%/200K right?", [], "done", undefined, false, "usual"],
+    // the name is cut right behind that
+    ["box", { percent: null, window: 128_000 }, 51, false, "ctx: 5.8%/200K was it", [], "done", undefined, false, "usual"],
+  ] });
   // what it does not say any more is not what it was
   expect(runs(SHAPES["band"]!({ rows: [], columns: 119, full: { ...FULL, percent: null } }).join("\n"), null)).toEqual({ context: null });
   // the real ones, in every shape
@@ -149,15 +171,24 @@ test("how full an omp is, its chat says as its status does, in each shape of its
   expect(["18.14.0-start.ansi", "18.8.7-context.ansi", "19.4.5-queued.ansi", "19.4.5-commands-drawn.txt"].map((name) => real(`recordings/${name}`))).toEqual([of(8, 100_000), of(1, 1_000_000), of(21, 200_000), of(1, 100_000)]);
 });
 
-test("a message goes to an omp in each shape of its line, drawn with lines or with plain signs, and none over what somebody has typed there (#8914)", () => {
+test("a message goes to an omp in each shape of its line, drawn with any signs and however full it is, also where nobody knows that, and none over what somebody has typed there (#8914)", () => {
   // the plain ones are drawn as the real ones are, from under a dialog
   const under = (name: string): string[] => { const rows = readFileSync(new URL(`../../../apps/host/fixtures/omp-approval-18.13.2-shape-${name}.txt`, import.meta.url), "utf8").trimEnd().split("\n").map((row) => row.trimEnd()); return rows.slice(rows.findLastIndex((row, at) => at < rows.length - 1 && /^\+-{8,}\+$/.test(row)) + 1); };
   const bones = (rows: readonly string[]): string[] => rows.map((row) => row.replace(/\[[A-Z]\].*?(?= (?:>|ctx:)|$)/, "…").replace(/^( ?)pi [>·] /, "$1").replace(/-+/g, "-").replace(/ {2,}/g, " ").trimEnd());
-  for (const [shape, line] of [["box", {}], ["claude", { docked: true }]] as const) expect([shape, bones(plain(shape, SHAPES[shape]!({ rows: [""], columns: 119, full: { percent: 6, window: 131_072 }, ...line }).map((row) => row.trimEnd()))).at(-1)]).toEqual([shape, bones(under(`${shape}-ascii`)).at(-1)]);
+  for (const [shape, line] of [["box", {}], ["claude", { docked: true }]] as const) expect([shape, bones(drawn(shape, { rows: [""], columns: 119, full: { percent: 6, window: 131_072 }, ...line }, "plain")).at(-1)]).toEqual([shape, bones(under(`${shape}-ascii`)).at(-1)]);
   const input = (rows: readonly string[]): unknown => agentOf("omp")!.input!([" Done: the tests pass.", "", ...rows].join("\n"));
   for (const name of ["box-ascii", "claude-ascii"]) expect([name, input(under(name))]).toEqual([name, "empty"]);
-  fc.assert(fc.property(shape, fc.integer({ min: 46, max: 160 }), draft, fc.boolean(), fc.boolean(), (shape, columns, draft, docked, isPlain) => {
-    const drawn = SHAPES[shape]!({ rows: draft, columns, docked }).map((row) => row.trimEnd());
-    expect(input(isPlain ? plain(shape, drawn) : drawn)).toBe(draft.some((row) => row.trim()) ? "draft" : "empty");
-  }), { examples: [["box", 119, [], false, true], ["claude", 119, [], true, true], ["pi", 119, ["fix the cart"], false, true], ["field", 119, ["", "fix the cart"], false, false], ["rail", 119, ["", `${" ".repeat(10)}fix the cart`], false, false]] });
+  fc.assert(fc.property(shape, fc.integer({ min: 46, max: 160 }), draft, fc.boolean(), fc.oneof(signs, fc.constant("bare")), full, fc.option(name, { nil: undefined }), (shape, columns, draft, docked, signs, full, name) => {
+    // a theme may have no sign for how full it is, which then is known by the percent alone
+    if (signs === "bare") fc.pre(full.percent !== null && full.window > 0);
+    const line = { rows: draft, columns, docked, full, ...name !== undefined && { name } }, rows = signs === "bare" ? drawn(shape, line).map((row) => row.replace("◫ ", "")) : drawn(shape, line, signs);
+    // without the room for it there, nothing in a status that is no part of a frame says whose it is
+    fc.pre(/^b(?:and|ox)$/.test(shape) || SHAPES[shape]!(line).some((row) => row.includes(chip(line))));
+    expect(input(rows)).toBe(draft.some((row) => row.trim()) ? "draft" : "empty");
+  }), { examples: [
+    ["box", 119, [], false, "plain", FULL, undefined], ["claude", 119, [], true, "plain", FULL, undefined], ["pi", 119, ["fix the cart"], false, "plain", FULL, undefined], ["field", 119, ["", "fix the cart"], false, "usual", FULL, undefined], ["rail", 119, ["", `${" ".repeat(10)}fix the cart`], false, "usual", FULL, undefined],
+    ["claude", 119, [], false, "bare", FULL, undefined], ["claude", 119, [], true, "bare", FULL, undefined],
+    // it was just shortened, or its model says nothing of its window
+    ...["usual", "nerd", "plain", "later"].flatMap((signs) => [{ percent: null, window: 131_072 }, { percent: null, window: 0 }].map((full): [string, number, string[], boolean, string, Full, undefined] => ["claude", 119, [], false, signs, full, undefined])),
+  ] });
 });
