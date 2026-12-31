@@ -10,7 +10,7 @@ function window() {
     pending.push(due);
     return () => { pending.splice(pending.indexOf(due), 1); };
   });
-  const gone = window.gone, loading = window.loading;
+  const gone = (details: { reason: string }) => window.gone(details), loading = () => window.loading();
   const later = (ms: number) => {
     clock += ms;
     for (const due of pending.filter((each) => each.at <= clock)) {

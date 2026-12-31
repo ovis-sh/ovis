@@ -5,4 +5,4 @@ export const electron = {
   app: { isPackaged: false, getLoginItemSettings: () => ({ openAtLogin: false }), setLoginItemSettings: () => {} }, autoUpdater: { on: () => {} }, BrowserWindow: class {}, Menu: {}, nativeTheme: { shouldUseDarkColors: false }, screen: {}, Tray: class {},
   nativeImage: {}, Notification: class { static isSupported = (): boolean => false; }, clipboard: {}, shell: {},
 };
-mock.module("electron", () => electron);
+await mock.module("electron", () => electron);

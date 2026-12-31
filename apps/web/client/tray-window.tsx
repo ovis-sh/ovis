@@ -111,9 +111,9 @@ function Window({ all, outbox, drafts, read, app, tray }: Given) {
     </ul>}
     <div className="mx-3 mt-1.5 border-t border-hair empty:hidden">{awake && <awake.AwakeSwitch own={own} watchOnly={own.watch} />}</div>
     <footer className="mx-1.5 mt-1.5 border-t border-hair pt-1.5">
-      {version !== null && <button type="button" className={`${row} font-semibold`} onClick={tray.update}>{WORDS.update(version)}</button>}
+      {version !== null && <button type="button" className={`${row} font-semibold`} onClick={() => tray.update()}>{WORDS.update(version)}</button>}
       <button type="button" className={row} onClick={() => app.show()}>{WORDS.open}</button>
-      <button type="button" className={row} onClick={tray.quit}>{WORDS.quit}<small className="ml-auto min-w-0 truncate text-xs text-dim">{WORDS.goesOn}</small></button>
+      <button type="button" className={row} onClick={() => tray.quit()}>{WORDS.quit}<small className="ml-auto min-w-0 truncate text-xs text-dim">{WORDS.goesOn}</small></button>
     </footer>
   </div></div>;
 }

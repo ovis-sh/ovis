@@ -5,6 +5,7 @@ export const LINK_SCHEME = "ovis";
 const NAMES = ["machine", "ws", "pane", "view"] as const;
 /** The ids of herdr and the name of a PC are short. */
 const LONGEST = 256;
+const isControl = (sign: string): boolean => sign < " " || sign === "\u007f";
 
 /**
  * Where `ovis://open?machine=…&ws=…&pane=…&view=…` leads, as an address of the page, which reads those names itself; null where it
@@ -19,7 +20,7 @@ export function leadsTo(link: string): string | null {
   for (const name of NAMES) {
     const named = url.searchParams.get(name)?.trim();
     if (!named) continue;
-    if (named.length > LONGEST || /[\u0000-\u001f\u007f]/.test(named)) return null;
+    if (named.length > LONGEST || [...named].some(isControl)) return null;
     query.set(name, named);
   }
   return query.has("pane") ? `/?${query.toString()}` : null;
