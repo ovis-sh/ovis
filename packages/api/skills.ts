@@ -8,6 +8,8 @@ const NAMED = /(?<!\S)@([^\s\\/]+)(?!\S)/g;
 /** So many keys at most lead to a row in such a list. */
 const ROWS = 10;
 
+/** Whether these words may name a skill that this agent takes only from a list of its own: which ones it has is certain once it runs. */
+export const mayName = (words: string, agent: Agent | undefined): boolean => agent?.picks !== undefined && words.search(NAMED) >= 0;
 /** A Mac may keep the name of a folder in other letters than somebody writes it in, though both read the same. */
 const isSame = (one: string, other: string): boolean => one.normalize("NFC") === other.normalize("NFC");
 /** The skills that these words name, of an agent that takes one only from a list of its own; `where` it works. For words without such a name nothing is read. */
