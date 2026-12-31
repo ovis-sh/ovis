@@ -9,6 +9,7 @@ import { isPicture } from "./chat/rows.ts";
 import { attach as come, drop, isReading, pass, sendOnceRead, useComing } from "./coming.ts";
 import { askUnsent, type Drafts, isSame, useLeft } from "./drafts.ts";
 import { go, isFree } from "./go.ts";
+import { isHold } from "./hold-key.ts";
 import { composes, useKey } from "./keys.ts";
 import { onceWhole } from "./once-whole.ts";
 import { Kind } from "./kind.tsx";
@@ -23,7 +24,7 @@ import { shortOf, TOOL } from "./parts.tsx";
 import { leftIn } from "./remember.ts";
 import { isHeic } from "./photo.ts";
 import { chatSettings as settings, useOffers } from "./chat/settings.ts";
-import { settings as app } from "./settings.ts";
+import { swipeTakes } from "./swipe-takes.ts";
 import { fitting } from "./upload.ts";
 import { shows, use, used } from "./used.ts";
 import { fetch, isOwn } from "./way.ts";
@@ -34,6 +35,8 @@ const useAside = later(() => import("./chat/aside.tsx")), useShots = later(() =>
 
 /** So much pasted text comes as a file, which `PASTED` tells from others: that can be put into the box after all. */
 const LONG_SIGNS = 1_500, LONG_LINES = 25;
+/** Whether a keyboard of Android may be at the box, also that of a large phone which says that it is a PC. Those of Apple and Windows need no `stir`. */
+const hasAndroidKeys = (): boolean => /Linux|Android/.test(navigator.platform) && matchMedia("(any-pointer: coarse)").matches;
 /** A second tap comes within this; and so long somebody may press again for an agent that has not begun. */
 const TWICE_MS = 1_000, WAITS_MS = 5_000;
 /** So near the limit the box says how much fits. */
@@ -168,10 +171,13 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
   const unknown = word?.from === 0 && menu.length === 0 && commands.length > 0 && /^\/[\p{L}\p{N}_:-]+$/u.test(word.typed) && !"/btw".startsWith(word.typed);
 
   const composing = useRef(false);
+  /** Takes the blank of `stir` out of the box, if it still stands there. */
+  const settles = useRef<() => void>(undefined);
   /** What the box held, for the labels in it; where files that are still read were chosen; and the pictures of what a change is about to bring. */
   const steps = useRef(new Steps()), places = useRef(new Set<{ at: number }>()), brings = useRef(NO_PICTURES), making = useRef(false), last = useRef(0), held = useRef<{ from: number; to: number } | null>(null);
   // what came from elsewhere is put into the box; what was typed there already stands in it, and what is being composed wins
   const follows = (): void => {
+    settles.current?.();
     const { text, pictures = NO_PICTURES } = drafts.of(draftKey), field = box.current!;
     if (composing.current && field.value !== text) return;
     if (field.value !== text) field.value = text;
@@ -241,6 +247,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
   const takeOut = (n: number): void => { for (const { from, to } of labelsIn(box.current!.value).filter((label) => label.n === n).reverse()) replace(from, box.current!.value[to] === " " ? to + 1 : to, ""); };
   /** Puts files that are read into the box, the pictures at `at` by their labels. */
   const bring = (files: readonly File[], at: number): void => {
+    settles.current?.();
     const field = box.current!, { value } = field;
     // an answer takes none: they wait for the message after it
     if (asked) return drafts.add(draftKey, { text: "", files });
@@ -292,7 +299,8 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
   useLayoutEffect(() => setRefused(null), [content]);
   const range = asked && (asked.question.options.length > 1 ? `1–${asked.question.options.length}` : "1");
   const hint = !asked ? t.messageTo(pane.agent ? shortOf(pane.agent) : t.terminal) : asked.question.options.length === 0 ? t.typeAnswer
-    : !asked.question.prose ? asked.question.write ? t.typeAnswer : t.answerAbove : asked.question.many ? t.typeNumbers : asked.question.write ? t.typeNumberOrWords(range!) : t.typeNumber(range!);
+    : !asked.question.prose ? asked.question.write ? t.typeAnswer : t.answerAbove : asked.question.many ? asked.question.write ? t.typeNumbersOrWords : t.typeNumbers
+    : asked.question.write ? t.typeNumberOrWords(range!) : t.typeNumber(range!);
 
   const reply = ({ question, answered, answer }: Asked): void => {
     const field = box.current!, picked = numbered(question, field.value);
@@ -316,6 +324,26 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     // in one go: emptied after the focus, Gboard takes the next word's first letters apart
     then();
     field.focus();
+  };
+  /**
+   * A way around the keyboards of Android, for a text that became a file as it was put in (#8717). Such a keyboard takes it to stand in the box:
+   * it hears where the caret is only once that is another place at the end of a frame, and here nothing moved. Samsung's then writes the last
+   * word of it anew with the next letter, and leaving the box and coming back does not make it forget. So a blank stands behind the caret until
+   * two frames are drawn, or until anything else is done in the box. Neither the draft nor a message ever has it.
+   */
+  const stir = (): void => {
+    settles.current?.();
+    const field = box.current!, at = field.selectionStart, over = new AbortController();
+    field.setRangeText(" ", at, at, "end");
+    const { value } = field, settle = settles.current = (): void => {
+      if (over.signal.aborted) return;
+      over.abort();
+      if (field.value.startsWith(value.slice(0, at + 1))) field.setRangeText("", at, at + 1, "preserve");
+      // something that is no key came behind it, and has it in the draft
+      if (steps.current.now?.text !== field.value) edited();
+    };
+    for (const kind of ["beforeinput", "paste", "keydown", "pointerdown", "click"]) field.form!.addEventListener(kind, settle, { capture: true, signal: over.signal });
+    requestAnimationFrame(() => requestAnimationFrame(settle));
   };
   useEffect(() => {
     if (lost.length === 0) return;
@@ -481,7 +509,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
 
   const onKeyDown = (event: KeyboardEvent): void => {
     const sends = event.key === "Enter" && !event.shiftKey && !event.altKey && (settings.enterSends || event.metaKey || event.ctrlKey);
-    const holds = event.key === "Enter" && event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey && !asked && typing.matches && app.keys["hold-message"] !== null;
+    const holds = isHold(event) && !asked && typing.matches;
     if (composes(event.nativeEvent)) {
       if ((sends || holds) && onceWhole(event.nativeEvent)) event.preventDefault();
       return;
@@ -501,7 +529,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     // with an empty box Escape is nobody's, as before
     if (event.key === "Escape" && working && !nothing) { event.preventDefault(); void stop(); return; }
     const plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
-    if (plain && (event.key === "Tab" || event.key === "ArrowRight") && suggestion && empty && !asked && event.currentTarget instanceof HTMLTextAreaElement && event.currentTarget.value === "") { event.preventDefault(); put(suggestion); return; }
+    if (plain && (event.key === "Tab" || event.key === "ArrowRight") && suggest()) return event.preventDefault();
     if (!sends && !holds) return;
     event.preventDefault();
     // words that a stop gave back a moment ago were not there for whoever pressed it
@@ -520,10 +548,11 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     }
     insert.preventDefault();
     const others = [...drafts.of(draftKey).files, ...coming.map(({ file }) => file)].filter(({ name }) => PASTED.test(name)).map(({ name }) => Number(/\d+/.exec(name)?.[0] ?? 1));
-    const file = new File([text], `pasted-text${others.length > 0 ? `-${Math.max(...others) + 1}` : ""}.txt`, { type: "text/plain" });
+    const file = new File([text], `pasted-text${others.length > 0 ? `-${Math.max(...others) + 1}` : ""}.txt`, { type: "text/plain" }), large = fitting([file]).large;
     // what is marked goes only for something that comes in its place
-    if (to > from && !fitting([file]).large) { const [first, end] = wholly(from, to); put(value.slice(0, first) + value.slice(end), first); }
+    if (to > from && !large) { const [first, end] = wholly(from, to); put(value.slice(0, first) + value.slice(end), first); }
     attach([file], true);
+    if (hasAndroidKeys() && !large) composed(stir);
     return true;
   };
   /** Labels that were copied in a box, or cut out of it, come with their pictures. */
@@ -557,9 +586,12 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
   };
   /** Whether the pane is still in the conversation `of`, in which somebody pressed Send. One that nobody knew then may be known by now. */
   const stays = (of: string | null): boolean => of === null || conversation() === of;
+  /** What the agent suggests to say next goes into the box, where that has nothing of its own. False where there is none to take. */
+  const suggest = (): boolean => { if (!suggestion || !empty || asked || box.current!.value !== "") return false; put(suggestion); return true; };
   /** As they are now, for what comes later. */
-  const now = useRef({ bring });
-  useLayoutEffect(() => { now.current = { bring }; });
+  const now = useRef({ bring, suggest });
+  useLayoutEffect(() => { now.current = { bring, suggest }; });
+  useEffect(() => swipeTakes(box.current!, () => { if (!composing.current) now.current.suggest(); }), []);
   /** A key that takes away a part of a label takes all of it, with the blank behind it that came with it. */
   const takes = (event: InputEvent): void => {
     const { selectionStart: start, selectionEnd: end } = box.current!, back = event.inputType === "deleteContentBackward";
@@ -616,7 +648,9 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
   };
   /** The text of a file that was made of a paste, at the caret after all. */
   const unfold = async (file: File): Promise<void> => {
-    const text = await file.text(), field = box.current!, { files } = drafts.of(draftKey);
+    const text = await file.text();
+    settles.current?.();
+    const field = box.current!, { files } = drafts.of(draftKey);
     if (!files.includes(file)) return;
     if (field.value.length - (field.selectionEnd - field.selectionStart) + text.length > MOST) return setRefused(t.tooMuch(MOST));
     const from = field.selectionStart, before = field.value.slice(0, from) + text, rest = field.value.slice(field.selectionEnd);

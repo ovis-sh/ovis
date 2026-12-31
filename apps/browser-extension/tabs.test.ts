@@ -1,6 +1,6 @@
 import { afterEach, expect, jest, test } from "bun:test";
 import { until } from "../host/services/browser/own-computer.test-helpers.ts";
-import { clears, type Standing, Tabs } from "./tabs.ts";
+import { clears, type Standing, Tabs, theirTabs } from "./tabs.ts";
 
 type Listener = (...given: never[]) => void;
 const event = () => {
@@ -13,14 +13,14 @@ afterEach(() => {
   (globalThis as Record<string, unknown>)["chrome"] = before;
 });
 
-interface Tab { window: number; group: number; url: string; /** which target Chrome calls its opener, once it is asked of it */ opener?: string | undefined; /** its page asks whether it is to be left, which its debugger answers, or its person */ asks?: boolean }
+interface Tab { window: number; group: number; url: string; /** when they looked at it last */ looked?: number; /** which target Chrome calls its opener, once it is asked of it */ opener?: string | undefined; /** its page asks whether it is to be left, which its debugger answers, or its person */ asks?: boolean }
 
 /** A Chrome with what this extension asks of it, and what its person does there. Tab 7 is their own, in their own window. */
 function browser() {
   const tabs = new Map<number, Tab>([[7, { window: 1, group: -1, url: "https://mail.test/" }]]), /** the tab that is in front in each window */ front = new Map([[1, 7]]), debugged = new Set<number>(), /** each that the debugger was ever let at */ looked: number[] = [], /** and each that it asked something */ heard: number[] = [];
   const onCreated = event(), onRemoved = event(), onUpdated = event(), onEvent = event(), onDetach = event();
   /** `dragged`: they drag a tab, and Chrome edits none. `saved`: groups that Chrome has kept in their bookmarks, as the last tab of one closed. `raised`: windows that came before what they look at */
-  const is = { dragged: false, refused: 0, saved: 0, raised: 0, /** those that were put into a group */ joined: [] as number[], /** Chrome opens no window */ shut: false, /** a tab says nothing of where it goes */ mute: false, /** nor has it a group for a tab */ unfit: false }, /** Chrome takes until then to do that with a tab */ slow = new Map<"make" | `${"attach" | "ask" | "say" | "close"} ${number}`, Promise<void>>();
+  const is = { dragged: false, refused: 0, saved: 0, raised: 0, /** those that were put into a group */ joined: [] as number[], /** Chrome opens no window */ shut: false, /** nor has it a group for a tab */ unfit: false, /** those that were in front of what they look at for a moment */ shown: [] as number[], /** Chrome moves no tab */ still: false, /** and they drag one from then on */ drags: false, /** they close a tab just as it is to be copied */ shuts: false }, /** Chrome takes until then to do that with a tab */ slow = new Map<"make" | `${"attach" | "ask" | "say" | "close"} ${number}`, Promise<void>>();
   let serial = 100, groups = 4;
   const its = (id: number): Tab => {
     const tab = tabs.get(id);
@@ -53,38 +53,34 @@ function browser() {
     its(id).url = url;
     onUpdated.comes(id, { status: "loading" });
   };
-  /** By which address each site answers for its icon, and whether it leads on to another. What goes out is held twice: before that, and as it is answered. */
-  const sites = new Map<string, { address: string; leadsOn?: true }>(), out = { url: "", done: (): void => undefined };
-  const holds = (tabId: number, requestId: string, more: object): void => { queueMicrotask(() => { onEvent.comes({ tabId }, "Fetch.requestPaused", { requestId, networkId: "its", request: { url: out.url }, ...more }); }); };
-  const asked = (tabId: number, method: string, { url, requestId, responseCode }: { url?: string; requestId?: string; responseCode?: number }): Promise<void> | undefined => {
-    const site = sites.get(new URL(out.url || "https://nobody.test").origin), says = (event: string, name: string): void => { onEvent.comes({ tabId }, event, { [name]: { url: out.url, remoteIPAddress: site?.address } }); };
-    if (method === "Page.navigate" && is.mute) return new Promise(() => { /* it never says it */ });
-    if (method === "Page.navigate") {
-      its(tabId).url = "about:blank";
-      out.url = url!;
-      onUpdated.comes(tabId, { status: "loading" });
-      holds(tabId, "goes out", {});
-      return new Promise((over) => { out.done = over; });
-    }
-    if (method === "Fetch.continueRequest" && requestId === "goes out") holds(tabId, "is answered", site ? { responseStatusCode: site.leadsOn ? 302 : 200 } : { responseErrorReason: "ConnectionRefused" });
-    else if (method === "Fetch.continueRequest" && requestId === "is answered") {
-      says("Network.requestWillBeSent", "redirectResponse");
-      holds(tabId, "leads on", { request: { url: "https://elsewhere.test/" } });
-    } else if (method.startsWith("Fetch.") && requestId) {
-      // whatever else it is told to do with that would have it come, and one that leads on does so whatever is made of it
-      if (requestId === "is answered" && responseCode === 204 && !site?.leadsOn) says("Network.responseReceived", "response");
-      else if (method !== "Fetch.failRequest") its(tabId).url = out.url;
-      out.done();
-    }
-    return undefined;
-  };
   const chrome = {
     windows: { create: async ({ focused }: { focused: boolean }) => { if (is.shut) throw new Error("no window"); const id = makes(2); front.set(2, id); is.raised += Number(focused); return { id: 2, tabs: [{ id }] }; } },
     tabs: {
       onCreated, onRemoved, onUpdated,
       // it is said as it is once Chrome hears that
       get: async (id: number) => Promise.resolve().then(() => ({ id, active: front.get(its(id).window) === id, groupId: its(id).group, windowId: its(id).window })),
-      query: async ({ groupId }: { groupId: number }) => [...tabs].filter(([, { group }]) => group === groupId).map(([id]) => ({ id })),
+      query: async ({ groupId }: { groupId?: number }) => [...tabs].filter(([, { group }]) => groupId === undefined || group === groupId).map(([id, { window, group, looked }]) => ({ id, windowId: window, groupId: group, active: front.get(window) === id, lastAccessed: looked })),
+      duplicate: async (id: number) => {
+        edits();
+        if (is.shuts) tabs.delete(id);
+        const { window, url } = its(id), copy = serial += 1;
+        tabs.set(copy, { window, group: -1, url });
+        front.set(window, copy);
+        is.shown.push(copy);
+        onCreated.comes({ id: copy, windowId: window, groupId: -1, active: true, openerTabId: id });
+        return { id: copy };
+      },
+      move: async (id: number, { windowId }: { windowId: number }) => {
+        edits();
+        const tab = its(id), { window } = tab;
+        if (is.still) {
+          is.dragged = is.drags;
+          throw new Error("Tabs can only be moved to and from normal windows.");
+        }
+        tab.window = windowId;
+        // the one beside it comes in front again
+        if (front.get(window) === id) front.set(window, 7);
+      },
       update: async (id: number) => { edits(); front.set(its(id).window, id); },
       create: async ({ windowId, active }: { windowId: number; active: boolean }) => { edits(); const id = makes(windowId); is.raised += Number(active); await slow.get("make"); return { id }; },
       group: async ({ tabIds: [id], groupId = groups += 1 }: { tabIds: [number]; groupId?: number }) => { edits(); if (is.unfit) throw new Error("Tabs can only be moved to and from normal windows."); is.joined.push(id); stands(id, groupId); return groupId; },
@@ -96,22 +92,22 @@ function browser() {
     debugger: {
       onEvent, onDetach,
       attach: async ({ tabId }: { tabId: number }) => { looked.push(tabId); await slow.get(`attach ${tabId}`); if (debugged.has(tabId)) throw new Error("Another debugger is already attached"); if (its(tabId).url.startsWith("chrome:")) throw new Error("Cannot access a chrome:// URL"); debugged.add(tabId); },
+      getTargets: async () => [...tabs].map(([tabId, { url }]) => ({ id: `target ${tabId}`, type: "page", tabId, url, title: `title of ${tabId}` })),
       detach: async ({ tabId }: { tabId: number }) => { if (!debugged.delete(tabId)) throw new Error("Debugger is not attached"); },
-      sendCommand: async ({ tabId }: { tabId: number }, method: string, params = {}) => {
+      sendCommand: async ({ tabId }: { tabId: number }, method: string) => {
         if (method === "Target.getTargetInfo") await slow.get(`ask ${tabId}`);
         if (!debugged.has(tabId)) throw new Error("Debugger is not attached");
         heard.push(tabId);
         await slow.get(`say ${tabId}`);
         const tab = its(tabId);
         if (method === "Page.handleJavaScriptDialog") tab.asks = false;
-        await asked(tabId, method, params);
         return { targetInfo: { targetId: `target ${tabId}`, url: tab.url, openerId: tab.opener } };
       },
     },
   };
   Object.assign(globalThis, { chrome });
   return {
-    tabs, front, debugged, looked, heard, slow, is, stands, goes, goesTo, sites,
+    tabs, front, debugged, looked, heard, slow, is, stands, goes, goesTo,
     /** Chrome lets go of one: as they have pressed "Cancel" in its bar, or for a moment */
     letsGo: (tabId: number, reason: string): void => { debugged.delete(tabId); onDetach.comes({ tabId }, reason); },
     /** A tab comes into that window, beside the one that is in front there. */
@@ -259,6 +255,32 @@ test("\"Cancel\" is that also where Chrome is only just letting the gate at the 
   expect(known()).not.toContain(page);
   await until(() => tabs.size === 2);
   expect(left()).toEqual([7, page]);
+});
+
+test("recovers after a long transient detach and another short one, but never after Cancel", async () => {
+  const { letsGo, page, debugged, looked, all, tabs } = await open();
+  const turns = async (): Promise<void> => { for (let turn = 0; turn < 30; turn++) await Promise.resolve(); };
+  jest.useFakeTimers();
+  try {
+    letsGo(page, "target_closed");
+    // The browser refuses debugger.attach while another extension has a popup open.
+    debugged.add(page);
+    for (const delay of [150, 150, 300, 500]) { jest.advanceTimersByTime(delay); await turns(); }
+    debugged.delete(page);
+    jest.advanceTimersByTime(750);
+    await turns();
+    expect(debugged.has(page)).toBe(true);
+    letsGo(page, "target_closed");
+    jest.advanceTimersByTime(150);
+    await turns();
+    expect(debugged.has(page)).toBe(true);
+    const count = looked.length;
+    letsGo(page, "canceled_by_user");
+    await turns();
+    jest.advanceTimersByTime(5_000);
+    await turns();
+    expect([looked.length, debugged.has(page), tabs.has(page)]).toEqual([count, false, true]);
+  } finally { jest.useRealTimers(); await all.ends(); }
 });
 
 test("a page that they take while Chrome has let go of it is not even looked at again", async () => {
@@ -439,70 +461,14 @@ test("the empty tab is theirs once they have gone somewhere in it, or have taken
   }
 });
 
-test("by which address a site answers is asked in the empty tab, and nothing of it comes there", async () => {
-  const { all, sites, looked, tabs, left, keeper } = await open();
-  sites.set("https://shop.test", { address: "93.184.216.34" }).set("https://leads.test", { address: "[2606:4700::1111]", leadsOn: true });
-  for (const [origin, address] of [["https://shop.test", "93.184.216.34"], ["https://leads.test", "[2606:4700::1111]"], ["https://none.test", undefined]] as const) {
-    // it is good for a moment
-    expect([origin, await all.answers(origin), await all.answers(origin), tabs.get(keeper)!.url]).toEqual([origin, address, address, "about:blank"]);
-  }
-  expect(looked).toEqual([keeper, keeper, keeper]);
-  // nor is it asked anything more as it closes
-  await all.ends();
-  expect([looked.length, left()]).toEqual([3, [7]]);
-  // but where something else has come into it
-  const next = await open();
-  next.goesTo(next.keeper, "about:blank");
-  await next.all.ends();
-  expect([next.looked, next.left()]).toEqual([[next.keeper], [7]]);
-});
-
-test("a site that never answers is waited for a while, and the next one is asked in the same tab", async () => {
-  const { all, is, sites, debugged, left, keeper } = await open(), turns = async (): Promise<void> => { for (let turn = 0; turn < 60; turn += 1) await Promise.resolve(); };
-  sites.set("https://shop.test", { address: "93.184.216.34" });
-  is.mute = true;
-  jest.useFakeTimers();
-  const said = all.answers("https://slow.test");
-  await turns();
-  expect(debugged.has(keeper)).toBe(true);
-  jest.advanceTimersByTime(4_000);
-  expect(await said).toBeUndefined();
-  jest.useRealTimers();
-  is.mute = false;
-  expect([debugged.has(keeper), await all.answers("https://shop.test")]).toEqual([false, "93.184.216.34"]);
-  await all.ends();
-  expect(left()).toEqual([7]);
-});
-
-test("where the empty tab is closed, or theirs, that is asked in another one, and theirs is left alone", async () => {
-  for (const does of ["closes it", "goes somewhere in it", "takes it out"]) {
-    const { all, sites, goes, goesTo, stands, standing, tabs, gone, looked, left, keeper, page, closes } = await open();
-    sites.set("https://shop.test", { address: "93.184.216.34" });
-    if (does === "closes it") goes(keeper);
-    if (does === "goes somewhere in it") goesTo(keeper, "https://news.test/");
-    if (does === "takes it out") stands(keeper, -1);
-    expect(await all.answers("https://shop.test")).toBe("93.184.216.34");
-    const another = standing().find(({ keeps }) => keeps)!.id;
-    expect([does, another === keeper, tabs.get(keeper)?.url, looked.at(-1)]).toEqual([does, false, does === "closes it" ? undefined : does === "takes it out" ? "about:blank" : "https://news.test/", another]);
-    // the gate hears of it only where the window has none that it knows any more
-    expect([gone, all.stands]).toEqual(does === "goes somewhere in it" ? [[], true] : [["keeper"], false]);
-    await closes(page);
+test("the empty tab is looked into as it closes only where something has come there, and is theirs where they have gone somewhere in it", async () => {
+  for (const [goes, looks, stays] of [[undefined, false, false], ["about:blank", true, false], ["https://news.test/", true, true]] as const) {
+    const { all, looked, left, keeper, goesTo } = await open();
+    looked.length = 0;
+    if (goes) goesTo(keeper, goes);
     await all.ends();
-    expect([does, left()]).toEqual([does, does === "closes it" ? [7] : [7, keeper]]);
+    expect([goes, looked.includes(keeper), left()]).toEqual([goes, looks, stays ? [7, keeper] : [7]]);
   }
-});
-
-test("nothing is asked in the empty tab where they go somewhere in it just then", async () => {
-  const { all, sites, slow, goesTo, tabs, debugged, left, keeper } = await open(), says = Promise.withResolvers<void>();
-  sites.set("https://shop.test", { address: "93.184.216.34" });
-  slow.set(`ask ${keeper}`, says.promise);
-  const asked = all.answers("https://shop.test");
-  await until(() => debugged.has(keeper));
-  goesTo(keeper, "https://news.test/");
-  says.resolve();
-  expect([await asked, tabs.get(keeper)!.url]).toEqual([undefined, "https://news.test/"]);
-  await all.ends();
-  expect(left()).toEqual([7, keeper]);
 });
 
 test("a tab that they drag out of the group just as it is to close is theirs", async () => {
@@ -577,4 +543,73 @@ test("of what an earlier one has left that is closed which is Ovis's still", asy
     if (theirs === "a pop-up") tabs.get(203)!.group = -1;
     expect([theirs, left()]).toEqual([theirs, theirs === "nothing" ? [7] : [7, theirs === "a page" ? page : theirs === "a pop-up" ? 203 : keeper]]);
   }
+});
+
+test("drops an attachment that finishes after the gate's reattach deadline", async () => {
+  const { letsGo, slow, page, debugged, heard, all } = await open();
+  const reply = Promise.withResolvers<void>(), next: string[] = [];
+  slow.set(`say ${page}`, reply.promise);
+  heard.length = 0;
+  all.cdp.on("Target.attachedToTarget", ({ sessionId }) => next.push(String(sessionId)));
+  jest.useFakeTimers();
+  try {
+    letsGo(page, "target_closed");
+    jest.advanceTimersByTime(150);
+    for (let turn = 0; turn < 30; turn++) await Promise.resolve();
+    expect(heard).toContain(page);
+    jest.advanceTimersByTime(3_200);
+    reply.resolve();
+    for (let turn = 0; turn < 30; turn++) await Promise.resolve();
+    expect([next, debugged.has(page)]).toEqual([[], false]);
+  } finally { reply.resolve(); jest.useRealTimers(); await all.ends(); }
+});
+
+test("the tabs that they have open themselves are told by what each is called and where it is, the one first that they looked at last, and none is touched for that", async () => {
+  const { tabs, page, keeper, looked, all } = await open();
+  tabs.set(20, { window: 1, group: -1, url: "https://shop.test/cart", looked: 9 }).set(21, { window: 3, group: 8, url: "http://localhost:3000/", looked: 5 })
+    .set(22, { window: 1, group: -1, url: "chrome://settings/" }).set(23, { window: 1, group: -1, url: "https://app.ovis.sh/pc/1" }).set(24, { window: 1, group: -1, url: "about:blank" });
+  looked.length = 0;
+  expect(await theirTabs(new Set([page, keeper]))).toEqual([
+    { targetId: "target 20", title: "title of 20", url: "https://shop.test/cart", active: false }, { targetId: "target 21", title: "title of 21", url: "http://localhost:3000/", active: false }, { targetId: "target 7", title: "title of 7", url: "https://mail.test/", active: true },
+  ]);
+  expect(looked).toEqual([]);
+  await all.ends();
+});
+
+test("a copy of one of theirs stands in the window of Ovis's and closes with it, and their own stays in front and is never asked anything", async () => {
+  const { all, tabs, front, looked, is, left } = await open(), makes = (of: string) => all.cdp.call("Target.createTarget", { url: "about:blank", of });
+  tabs.get(7)!.url = "https://shop.test/cart";
+  looked.length = 0;
+  const { targetId } = await makes("target 7") as { targetId: string }, copy = Number(targetId.slice("target ".length));
+  await until(() => tabs.get(copy)!.group !== -1);
+  expect([tabs.get(copy), front.get(1), is.shown, looked]).toMatchObject([{ window: 2, url: "https://shop.test/cart" }, 7, [copy], [copy]]);
+  // one of Ovis's own is none of theirs, and one that is closed is not there
+  for (const of of [targetId, "target 999"]) await expect(makes(of)).rejects.toThrow("no such tab is open there");
+  await all.ends();
+  expect(left()).toEqual([7]);
+});
+
+test("one that they close just as it is to be copied is not there", async () => {
+  const { all, tabs, is } = await open();
+  tabs.set(20, { window: 1, group: -1, url: "https://shop.test/cart" });
+  is.shuts = true;
+  await expect(all.cdp.call("Target.createTarget", { url: "about:blank", of: "target 20" })).rejects.toThrow("no such tab is open there");
+  await all.ends();
+});
+
+test("a copy that cannot come into the window of Ovis's does not stay with them, also where they drag a tab for a while", async () => {
+  const { all, tabs, is, left } = await open(), theirs = (): number[] => [...tabs].filter(([, { window }]) => window === 1).map(([id]) => id);
+  is.still = true;
+  for (const drags of [false, true]) {
+    is.drags = drags;
+    await expect(all.cdp.call("Target.createTarget", { url: "about:blank", of: "target 7" })).rejects.toThrow("Tabs can only be moved");
+    if (drags) {
+      expect(theirs()).toHaveLength(2);
+      is.dragged = false;
+    }
+    await until(() => theirs().length === 1);
+    expect(theirs()).toEqual([7]);
+  }
+  await all.ends();
+  expect(left()).toEqual([7]);
 });

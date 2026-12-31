@@ -25,6 +25,8 @@ const KEYS = /^(?:press enter to confirm or esc to cancel|enter to submit [|]? ?
 const CUT = /^\s*\[… \d+ lines\]/;
 /** Under its input line, which stays on the screen, while a program that Ctrl+G opened has the terminal: whatever is typed goes to that one. It begins to write right behind these words. */
 const EDITOR = /^ {2}Save and close external\b/;
+/** In the same place while Ctrl+R looks through what was sent before: what is typed is looked for, and Enter takes what was found. */
+const SEARCH = /^ {2}reverse-i-search:/;
 /** Right over its input line, while it goes on with its work: questions that wait for no answer. It takes them away after half a minute, with the end of the turn and with the next message. */
 const ASIDE = /^ {2}\? (\d+) questions?(?: · \S+)?$/;
 
@@ -42,9 +44,8 @@ function dialogOn(screen: Screen): Dialog | null {
   const stop = lines.findIndex((line, at) => at > start && (!line || /^ *─+$/.test(line) || at === keysAt));
   const block = lines.slice(start, stop);
   const marked = block.flatMap((line, at) => /^ *› /.test(line) ? [at] : []);
-  const bare = block.map((line) => line.replace("›", " ")), rows = numbered(bare);
-  if (!rows || rows.length < 2 || marked.length !== 1) return null;
-  const cursor = numbered(bare.slice(0, marked[0]! + 1))!.length - 1;
+  const rows = numbered(block.map((line) => line.replace("›", " "))), cursor = rows?.findIndex(({ at }) => at === marked[0]) ?? -1;
+  if (!rows || rows.length < 2 || marked.length !== 1 || cursor < 0) return null;
   const typed = lines.slice(stop, keysAt).filter((line) => !/^[ ─]*$/.test(line));
   const on = { rows, cursor, write: null, note: null, beside: true, take: /\bs session\b/.test(keys) ? "s" : "enter" };
 
@@ -110,8 +111,9 @@ export const question = (screen: Screen): Asked | null | false =>
 const DOTS = /[\u2801-\u28ff]/g;
 /** Under its name Codex 0.180 lets dots of Braille drift over a new conversation for a quarter of a minute, also through its input line, which takes words all the while. */
 function withoutDots(screen: Screen): Screen {
-  // they are grey, or of a colour of their own on no background; what somebody wrote is neither
-  const isDrift = ({ dim, color, back }: Cell): boolean => dim || (color !== "" && back === ""), styled = screen.includes("\x1b[");
+  // they are grey, or of a colour of their own; what somebody wrote is neither, and has the colour of the line's sign where that stands on a ground
+  const styled = screen.includes("\x1b["), sign = styled && screen.search(DOTS) >= 0 ? screen.split("\n").flatMap(cells).findLast(({ char, back }) => char === "›" && back !== "") : undefined;
+  const isDrift = ({ dim, color, back }: Cell): boolean => dim || (color !== "" && (back === "" || (sign !== undefined && color !== sign.color)));
   const plain = screen.split("\n").map((row) => {
     if (!styled || row.search(DOTS) < 0) return row.replace(DOTS, " ");
     const drifts = cells(row).flatMap((cell) => cell.char.match(DOTS)?.map(() => isDrift(cell)) ?? []);
@@ -156,7 +158,7 @@ export function press(screen: Screen, { options, text, over }: Choice): Press | 
  */
 export function input(given: Screen): "empty" | "draft" | null {
   const screen = withoutDots(given), raw = screen.split(/\r?\n/), lines = linesOf(screen), [at, end] = composer(lines) ?? [];
-  if (at === undefined || lines.slice(end).some((line) => EDITOR.test(line))) return null;
+  if (at === undefined || lines.slice(end).some((line) => EDITOR.test(line) || SEARCH.test(line))) return null;
   const [mark, ...typed] = cells(raw[at]!).filter(({ char }) => char.trim());
   if (mark!.char === "!") return "draft";
   // blanks somebody typed stand in the place of its grey words
@@ -164,10 +166,14 @@ export function input(given: Screen): "empty" | "draft" | null {
   return typed.every(({ dim }) => dim) ? "empty" : screen.includes("\x1b[") ? "draft" : null;
 }
 
-export function written(screen: Screen): string | null {
+export function typed(screen: Screen): string | null {
   const lines = linesOf(withoutDots(screen)), at = composer(lines);
-  return at && lines.slice(...at).join("\n").replace(/^[^!]/, "").trim();
+  if (!at) return null;
+  const [first = "", ...more] = lines.slice(...at);
+  return [cutTo(lines, at[0]) === null ? first : first.slice(0, -1), ...more].join("\n").replace(/^[^!]/, "").trim();
 }
+/** The same, where that is all of it. */
+export const written = (screen: Screen): string | null => { const lines = linesOf(withoutDots(screen)), at = composer(lines)?.[0]; return at === undefined || cutTo(lines, at) !== null ? null : typed(screen); };
 
 /** Whether a recognised list or view covers part of the screen and takes the first Esc. */
 export function covers(given: Screen): boolean {
@@ -188,15 +194,23 @@ export function recap(terminal: string): string | null {
   return first === undefined ? null : joined([first, ...more.split("\n")].filter(Boolean));
 }
 
+const isRule = (line: string | undefined): boolean => /^─+$/.test(line ?? "");
+/** Where a line ends of which more rows stand over the first one, as a sign at the edge of the pane tells: it leaves nothing under it. null for any other. */
+function cutTo(lines: readonly string[], at: number): number | null {
+  const last = lines.findLastIndex(Boolean), end = isRule(lines[at - 1]) && isRule(lines[last]) ? last : last + 1, edge = Bun.stringWidth(lines[at]!);
+  return / ↑$/.test(lines[at]!) && lines.every((line) => Bun.stringWidth(line) <= edge) && lines.slice(at + 1, end).every((line) => /^(?: {2}|$)/.test(line)) ? end : null;
+}
 /** Where the composer begins and ends. */
 function composer(lines: readonly string[]): [from: number, to: number] | null {
-  const isRule = (line: string | undefined): boolean => /^─+$/.test(line ?? "");
   const at = lines.findLastIndex((line) => /^[›»!](?: |$)/.test(line));
   if (at < 0) return null;
-  const end = lines.findIndex((line, row) => row > at && (isRule(lines[at - 1]) ? isRule(line) : !line));
+  const cut = cutTo(lines, at);
+  if (cut !== null) return [at, cut];
+  // without rules an empty row may be somebody's: only the last one stands over the line with the model
+  const last = lines.findLastIndex(Boolean), end = isRule(lines[at - 1]) ? lines.findIndex((line, row) => row > at && isRule(line)) : lines.findLastIndex((line, row) => row > at && row < last && !line);
   const under = end < 0 ? [] : lines.slice(end + 1).filter(Boolean);
-  // a list of Codex's has its keys there
-  if (under.length === 0 || under.length > 5 || under.some((line) => /\b(?:esc|q) (?:to )?(?:back|cancel|close|exit|dismiss|skip)\b|│/.test(line))) return null;
+  // a list of Codex's has its keys there, and nothing of its own begins at the edge between a line and its end
+  if (under.length === 0 || under.length > 5 || lines.slice(at + 1, end).some((line) => /^\S/.test(line)) || KEYS.test(joined(under)) || under.some((line) => /\b(?:esc|q) (?:to )?(?:back|cancel|close|exit|dismiss|skip)\b|│/.test(line))) return null;
   return [at, end];
 }
 
@@ -206,14 +220,53 @@ export function waiting(screen: Screen): string[] {
   return head < 0 ? [] : lines.slice(head + 1, at).flatMap((line) => /^ {2}↳ (\S.*)/.exec(line)?.[1] ?? []);
 }
 
+/** Right over the line for messages while somebody looks further up. */
+const UP = /^ +↓ Back to bottom · esc *\n(?:[ ─]*\n)*[›»!] (?![\s\S]*\n[›»!] )/m;
+/** Its name stands over a conversation where that begins, and over the card that /status draws in the midst of one: this one has such rows. */
+const BEGINS = /^ *>_ OpenAI Codex \(v\d[^)]*\)$/, CARD = /^ *(?:Visit https:\/\/chatgpt\.com\/|(?:Model|Directory|Token usage|Context window): )/;
+/** Its rows, with nothing where such a card begins, and with each warning in one row however the terminal has wrapped it. */
+function rowsOf(terminal: string): string[] {
+  const lines = linesOf(withoutDots(terminal));
+  for (const [at, line] of lines.entries()) {
+    if (BEGINS.test(line)) {
+      const next = lines.findIndex((other, row) => row > at && (BEGINS.test(other) || /^[›»!](?: |$)/.test(other)));
+      if (lines.slice(at + 1, next < 0 ? undefined : next).some((row) => CARD.test(row))) lines[at] = "";
+    } else if (/^ *⚠ /.test(line)) for (let row = at + 1; /^ {2}\S/.test(lines[row] ?? ""); row++) [lines[at], lines[row]] = [`${lines[at]} ${lines[row]!.trim()}`, ""];
+  }
+  return lines;
+}
+
 /** What went wrong at its start is to be read, but not how much of the allowance is left, nor that there is something to look at. */
-export const unsaid = (terminal: string): string | null => written(terminal) === null ? null : unsaidUnder(terminal, /^ *>_ OpenAI Codex \(v\d[^)]*\)$/, /^ *(?:[›»!](?! *\/)(?: |$)|■|⚠(?! \d|.*\b(?:limit|left)\b))/);
+export function unsaid(terminal: string): string | null {
+  const lines = rowsOf(terminal), at = UP.test(terminal) ? undefined : composer(lines)?.[0];
+  // its own line is the one that is let pass there, whatever stands in it: with a command in it what somebody said once was let pass instead
+  return at === undefined ? null : unsaidUnder(lines.with(at, "›").join("\n"), BEGINS, /^ *(?:[›»!](?! *\/)(?: |$)|■|⚠(?! \d|.*\b(?:limit|left)\b))/);
+}
+export function since(terminal: string): string | null {
+  const lines = rowsOf(terminal), at = lines.findLastIndex((line) => BEGINS.test(line));
+  return at < 0 ? null : lines.slice(at).join("\n");
+}
+
+export const WORKS = /^[•◦] .+ • esc to interrupt\)/;
+/** What a tool printed stands under its call behind a `└`, which may be above the terminal, and a quote behind a `>`. */
+export function said(terminal: string): string {
+  const lines = linesOf(terminal), writes = lines.some((line) => WORKS.test(line));
+  let printed = true;
+  return lines.filter((line) => {
+    printed = /^ {2,}└ /.test(line) || (printed && /^(?: {4}|$)/.test(line));
+    return !printed && !(writes && /^ {2,}> /.test(line));
+  }).join("\n");
+}
 
 /** "1 background terminal running · /ps to view · /stop to close" stands over the line for messages. */
 export const leaves = (terminal: string): boolean => /^ {2}[1-9]\d* background terminals?\b/m.test(terminal);
 
-/** The sign stands right over the line for messages. */
-export const isUp = (terminal: string): boolean => /^ +↓ Back to bottom · esc *\n(?:[ ─]*\n)*[›»!] (?![\s\S]*\n[›»!] )/m.test(terminal);
+/** A card of /status hides what came last as well, where none of what is said begins in sight: that stands at the edge. */
+export function isUp(terminal: string): boolean {
+  if (UP.test(terminal)) return true;
+  const lines = linesOf(withoutDots(terminal)), over = lines.slice(0, composer(lines)?.[0] ?? 0).filter((line) => line && !/^─+$/.test(line));
+  return over.every((line) => line.startsWith(" ")) && over.filter((line) => CARD.test(line)).length > (over.some((line) => BEGINS.test(line)) ? 0 : 1);
+}
 
 /**
  * A side chat has a row of tabs over it, or other words in its empty line for messages, or says so in the last row. Where

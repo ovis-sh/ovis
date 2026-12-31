@@ -103,6 +103,17 @@ it("asks for no pull requests where somebody turned them off", async () => {
   expect(asked).toHaveBeenCalledTimes(1);
 });
 
+it("calls a worktree as the conversation in it while that is wanted, and as before once it is not", async () => {
+  const name = "worktree-clear-valley-41ab", now = { reading: { ...reading, workspaces: [{ ...reading.workspaces[0]!, name, folder: `/trees/${name}`, repo: { id: "r", linked: true } }] } };
+  let wanted = true;
+  // a runtime of another machine: what it says of a repository is not looked up on this disk
+  const list = new List({ ...fake(now), elsewhere: "vps" }, "desk", 1_000, undefined, undefined, undefined, null, undefined, undefined, undefined, undefined, () => wanted);
+  const names = async () => { await list.refresh(); return (list.all() as Event & { type: "all" }).entities.flatMap((entity) => entity.kind === "workspace" ? [entity.name] : []); };
+  expect(await names()).toEqual(["Fix"]);
+  wanted = false;
+  expect(await names()).toEqual([name]);
+});
+
 it("tells all that is there once a runtime answers that did not when Ovis was started, and never waits for it with what the host says", async () => {
   const now: { reading: Reading | null } = { reading: null };
   let usage = true;
@@ -234,6 +245,18 @@ it("asks nobody anything for an agent that the runtime calls blocked and whose l
   expect(await told({ otherwise: "done" }, 4_000)).toEqual(["done", 0]);
   // it is read a moment later: what it is by then the next reading tells
   expect(await told({ status: "done" })).toEqual(["blocked", 0]);
+});
+
+it("tells an agent that somebody stopped while it asked as one that waits for nobody, until it goes on", async () => {
+  const screen = await Bun.file(join(import.meta.dir, "../agents/pi/recordings/1.4.0-permission.txt")).text(), panes = [{ ...reading.panes[0]!, agent: { id: "pi", name: "Pi" }, status: "blocked" as const }];
+  let front = { pid: 7, argv: ["pi"] };
+  const list = new List({ ...fake({ reading: { ...reading, panes } }), state: async () => ({ agent: "pi", status: "blocked", mark: "1", since: 5 }), running: async () => ({ folder: "/", session: null, processes: [front] }), history: async () => "", screen: async () => screen }, "desk");
+  const told = async (pid: number, ...argv: string[]): Promise<unknown> => {
+    front = { pid, argv };
+    await list.refresh();
+    return [list.pane("p")?.status, (list.all() as Extract<Event, { type: "all" }>).entities.filter(({ kind }) => kind === "question").length];
+  };
+  expect([await told(7, "pi"), await told(5, "-zsh"), await told(9, "vim", "a.md"), await told(5, "-zsh"), await told(7, "pi")]).toEqual([["blocked", 1], ["unknown", 0], ["unknown", 0], ["unknown", 0], ["blocked", 1]]);
 });
 
 it("shows a dialog that a message opened, however long the agent worked before, also when nobody listened meanwhile", async () => {

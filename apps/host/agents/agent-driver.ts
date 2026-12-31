@@ -1,9 +1,11 @@
 import { SHELL_AGENT_KINDS } from "../../../packages/hc/agent-identity.ts";
+import { isGeminiProcess } from "./gemini-process.ts";
 import type { HerdrPane, SlashCommand } from "../../../packages/protocol/protocol.ts";
 import type { PaneProcessInfoProcess } from "../../../packages/protocol/runtime-api.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import type { SessionHistoryAgent } from "../../../packages/protocol/session-history.ts";
-import { claudeApprovals, claudeHookSelection } from "../approvals/claude.ts";
+import { claudeApprovals, claudeHookSelection, claudeStatusLineArgs } from "../approvals/claude.ts";
+import { AGY_TRUST_VERSION, agyTrustArgs } from "./agy/agy-trust.ts";
 import { agyRunningVersion } from "./agy/agy-version.ts";
 import { claudeGeneration } from "./claude/claude-selection.ts";
 import type { CodexServers } from "../approvals/codex-servers.ts";
@@ -49,6 +51,8 @@ interface NativeLaunch {
   readonly shell?: false;
   readonly projectSettings?: true;
   readonly args?: typeof agentStartArgs;
+  /** From version `since`: the options that trust the pane's folder for this run, null for one the agent must ask about. */
+  readonly trust?: { since: string; args: typeof agyTrustArgs };
   /**
    * The agent's own file, for one its installer may leave off the PATH: `installed` where it is on this PC, `toStart` what
    * to start in place of the name, null to start the name. Only herdr-core starts an agent by its file; herdr types the name.
@@ -81,6 +85,8 @@ export interface AgentDriver {
   readonly backslashContinuesLine?: true;
   /** What makes words of a message that starts with "!", which an agent may run in its shell, as `Agent.shell` in packages/agents/ has it for the new screens. Without this nobody knows, and none is sent. */
   readonly bangAsWords?: "" | " " | "\u200b";
+  /** What begins a message that it would run, where that is more than a "!", as `Agent.signs` has it. */
+  readonly signs?: RegExp;
   /** herdr gives this label to an OmO as well, while that asks this agent. Whether such a program is this agent, and has the terminal itself. */
   readonly ownsTerminal?: (argv: readonly string[]) => boolean;
   /** Choices for launching a new process, independent of controls on a running pane. */
@@ -94,6 +100,8 @@ export interface AgentDriver {
   readonly typedModel?: true;
   readonly terminalModelReason?: (canType: boolean) => string;
   readonly launch: ShellLaunch | NativeLaunch;
+  /** Words on its command where the new screens start it in `folder` (packages/api/work.ts). `dir` keeps the files they name, and `relay` runs Ovis's own hook. */
+  readonly startWords?: (folder: string, dir: string, relay: readonly string[]) => readonly string[];
   readonly resume?: ReturnType<typeof sessionResume>;
   readonly approval?: ApprovalAdapter;
   readonly prompt?: PromptDriver;
@@ -102,7 +110,7 @@ export interface AgentDriver {
 }
 
 type ShellKind = (typeof SHELL_AGENT_KINDS)[number];
-type DriverKind = CommandAgent | ShellKind | keyof typeof streamReaders | Exclude<keyof typeof pageReaders, "dsh">;
+type DriverKind = CommandAgent | "devin" | "kimi" | "muse" | ShellKind | keyof typeof streamReaders | Exclude<keyof typeof pageReaders, "dsh">;
 type Registration = Omit<AgentDriver, "source" | "readVersion" | "launch"> & { launch?: NativeLaunch | ShellLaunch };
 type Registry = {
   [K in DriverKind]: Registration
@@ -122,6 +130,7 @@ const drivers = {
     prompt: dialogs("claude", { suggestion: parseClaudeSuggestion }),
     stream: streamReaders.claude, resume: sessionResume("claude", "-r"),
     model: (_pane, host) => host.claude(), typedModel: true, backslashContinuesLine: true, bangAsWords: " ", ownsTerminal: claudeOwnsTerminal, launch: { projectSettings: true, args: agentStartArgs, file: { installed: () => nativeClaude(), toStart: claudeProgram } },
+    startWords: claudeStatusLineArgs,
     terminalModelReason: (canType) => canType
       ? "Ovis could not read Claude Code's models: pick one in its terminal with /model"
       : "Ovis types /model for Claude Code only on herdr-core: pick one in its terminal",
@@ -156,6 +165,12 @@ const drivers = {
     rewriteCommand: text => text.trim() === "/model" ? "/switch" : text,
     terminalModelReason: () => "omp lists its models only by refreshing its sign-in: pick one in its terminal with /model",
   },
+  devin: { models: cliProbe("devin"), bangAsWords: "" },
+  kimi: { bangAsWords: " " },
+  muse: { bangAsWords: " " },
+  // herdr names neither by its command in time: gjc tells of itself later, and Gemini never does
+  gjc: { bangAsWords: "\u200b", signs: /^\s*[!$]/, launch: { shell: true, windows: true, process: ([program = ""]) => /(?:^|[\\/])gjc(?:\.exe)?$/i.test(program) } },
+  gemini: { bangAsWords: "", launch: { shell: true, windows: true, process: isGeminiProcess } },
   "dsh-tui": { launch: { shell: true, windows: false, process: isDshProcess, start: startDshTui }, prompt: dialogs("dsh-tui", { blockedOnly: true }), page: pageReaders.dsh },
   opencode: {
     commands: { sessionBound: true, route: openCodeCommand, send: sendOpenCodeCommand }, bangAsWords: "", prompt: dialogs("opencode"),
@@ -171,6 +186,7 @@ const drivers = {
   agy: {
     models: cliProbe("agy"), bangAsWords: " ", prompt: ownDialogs("agy", unlessIdleShell, recordedApproval("agy")), stream: streamReaders.agy, resume: sessionResume("agy"),
     model: (_pane, host) => host.agy(), typedModel: true, runningVersion: agyRunningVersion,
+    launch: { trust: { since: AGY_TRUST_VERSION, args: agyTrustArgs } },
     terminalModelReason: (canType) => canType
       ? "Ovis could not read Antigravity's models or its status row: pick one in its terminal with /model"
       : "Ovis types /model for Antigravity only on herdr-core: pick one in its terminal",

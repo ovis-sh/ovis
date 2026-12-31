@@ -1,5 +1,5 @@
 import type * as z from "zod/mini";
-import { BrowserInput, BrowserQuery, type BrowserWord, type PageAct, type PageEnded } from "../wire/v1.ts";
+import { BrowserInput, BrowserQuery, type BrowserWord, type PageAct, type PageEnded, type PageTab } from "../wire/v1.ts";
 import type { Until } from "./index.ts";
 import type { Wire, Wired } from "./terminals.ts";
 import type { Handed } from "./upload.ts";
@@ -15,7 +15,7 @@ export interface Beside {
   /** What is told of it; but where it is only to who may use it while it is `held`: a person does, if only for the moment. */
   page: NonNullable<Extract<BrowserWord, { type: "page" }>["page"]>;
   held: boolean;
-  /** The last one of it, a JPEG: another object when it is another one. */
+  /** The last one of it, a JPEG or WebP: another object when it is another one. */
   picture: Uint8Array | null;
   /** What it was drawn in: what stands in front, by the name that `page` has for that, or what did before. */
   drawnIn?: string | undefined;
@@ -26,7 +26,7 @@ export interface Beside {
 }
 
 /** What somebody does with a page, and does not only say of themselves. The files that they give it are another matter. */
-export type Deed = Exclude<z.output<typeof BrowserInput>, { type: "size" | "seen" | "there" | "files" }>;
+export type Deed = Exclude<z.output<typeof BrowserInput>, { type: "size" | "seen" | "there" | "files" | "visibility" }>;
 /** What whoever did it is told of that: why it could not be done, or what they copied. */
 export type Answer = Exclude<BrowserWord, { type: "page" | "act" | "acts" }>;
 
@@ -36,6 +36,8 @@ export type Answer = Exclude<BrowserWord, { type: "page" | "act" | "acts" }>;
  */
 export interface Pages {
   of(pane: string): Beside | null;
+  /** All that are open beside it, in their order. */
+  tabs?(pane: string): PageTab[];
   /** Why there is none any more, where that is to be told. */
   ended?(pane: string): PageEnded | undefined;
   /** Those that a person has though their pane is gone: `of` finds each by its own id too. */
@@ -43,7 +45,7 @@ export interface Pages {
   /** Hears of each change of any of them. */
   listen(changed: () => void): void;
   /** Which pages somebody looks at by now, by their ids. */
-  looked?(pages: ReadonlySet<string>): void;
+  looked?(pages: ReadonlySet<string>, congested: ReadonlySet<string>): void;
   /** Gives a page the room of a window, or takes that back. */
   size(page: string, room: Room | null): Promise<void>;
   /** Does it as a person, and answers what there is to say of that. `by`: whose mouse and keyboard it is done with. `within`: in that one of its windows, though another one stands in front by now. */
@@ -137,6 +139,7 @@ interface Viewer {
   /** What it was told that the agent has done there; undefined before the first word of that. */
   acts?: readonly PageAct[] | undefined;
   waits: OnTheirWay;
+  hidden?: boolean;
   seen: number;
   /** What it has begun in the page and not ended, each by its name (`nameOf`), and in which window: the buttons and the keys that are down, and the word that an input method writes. */
   begun: Map<number | string, string | undefined>;
@@ -219,10 +222,19 @@ export class Browsers {
     let said: unknown;
     try { said = JSON.parse(message); } catch { return; }
     const word = BrowserInput.safeParse(said).data;
+    if (word?.type === "visibility") {
+      if (viewer.uses && !!viewer.hidden !== word.hidden) {
+        viewer.hidden = word.hidden;
+        this.#looked();
+      }
+      return;
+    }
     if (word?.type === "there") this.#tell(viewer, true);
     if (word?.type === "seen" && word.frames > viewer.seen && word.frames <= viewer.seen + viewer.waits.count) {
+      const before = viewer.waits.congested;
       viewer.waits.seen(word.frames - viewer.seen, word.stood);
       viewer.seen = word.frames;
+      if (viewer.waits.congested !== before) this.#looked();
       this.#tell(viewer);
     }
     if (!word || word.type === "there" || word.type === "seen" || !viewer.uses) return;
@@ -273,7 +285,7 @@ export class Browsers {
     const its = (name: number | string | undefined) => name !== undefined && begun.has(name) ? begun.get(name) : null;
     switch (deed.type) {
       // an answer and a choice name what they are for
-      case "answer": case "pick": case "read": case "open": case "back": case "forward": case "reload": case "take": case "give": case "close": case "close_window": return undefined;
+      case "answer": case "pick": case "read": case "open": case "back": case "forward": case "reload": case "take": case "give": case "close": case "close_window": case "show": case "close_tab": return undefined;
       case "copy": return deed.front;
       case "key": if (deed.do === "up" || deed.again) return its(nameOf(deed)); break;
       case "pointer":
@@ -289,10 +301,10 @@ export class Browsers {
   #do(viewer: Viewer, deed: Deed, letters = 0): void {
     const { pane, wire, begun } = viewer, { id: page = pane, page: { front } = {} } = this.pages.of(pane) ?? {};
     const tell = (answer?: Answer): void => { if (answer) wire?.send(JSON.stringify(answer)); };
-    // whoever has it next has no button down
-    if (deed.type === "give") for (const one of this.#viewers.values()) if (this.pages.of(one.pane)?.id === page) this.#letGo(one);
+    // whoever has it next has no button down, nor has one that somebody turns away from
+    if (deed.type === "give" || deed.type === "show" || deed.type === "close_tab" || (deed.type === "open" && deed.tab)) for (const one of this.#viewers.values()) if (this.pages.of(one.pane)?.id === page) this.#letGo(one);
     // these ask nothing of the page's browser, or are what the page waits for
-    if (deed.type === "take" || deed.type === "give" || deed.type === "close" || deed.type === "close_window" || deed.type === "answer" || deed.type === "read") return void this.pages.does(pane, deed, viewer).then(tell);
+    if (deed.type === "take" || deed.type === "give" || deed.type === "close" || deed.type === "close_window" || deed.type === "show" || deed.type === "close_tab" || deed.type === "answer" || deed.type === "read") return void this.pages.does(pane, deed, viewer).then(tell);
     const within = this.#within(viewer, deed, front);
     if (within === null) return;
     const does = () => this.pages.does(pane, deed, viewer, within), way = this.#way(deed.type === "open" || deed.type === "back" || deed.type === "forward" || deed.type === "reload" ? "goes" : "does", page);
@@ -312,9 +324,25 @@ export class Browsers {
     for (const button of [...viewer.begun.keys()]) if (typeof button === "number") this.#do(viewer, { type: "pointer", do: "up", x: -1, y: -1, button, buttons: 0, clicks: 0 });
   }
 
+  /** One screencast feeds every active viewer of a page. Keep the sharper stream
+   * while anyone can use it. Each slower viewer still has its own pacing window. */
+  #looked(): void {
+    if (!this.pages.looked) return;
+    const active = new Set<string>(), congested = new Set<string>();
+    for (const { pane, wire, uses, waits, hidden } of this.#viewers.values()) {
+      if (!wire || !uses || hidden) continue;
+      const page = this.pages.of(pane)?.id;
+      if (page === undefined) continue;
+      if (!active.has(page)) congested.add(page);
+      if (!waits.congested) congested.delete(page);
+      active.add(page);
+    }
+    this.pages.looked(active, congested);
+  }
+
   /** A page has the room of the window that was opened or used last, and none of a window that is gone. */
   #size(): void {
-    this.pages.looked?.(new Set([...this.#viewers.values()].flatMap(({ pane, wire, uses }) => wire && uses ? this.pages.of(pane)?.id ?? [] : [])));
+    this.#looked();
     const rooms = new Map([...this.#viewers.values()].flatMap(({ pane, uses, room }) => {
       const page = uses ? this.pages.of(pane)?.id : undefined;
       return page === undefined || !room ? [] : [[page, room] as const];
@@ -346,7 +374,7 @@ export class Browsers {
     if (!beside?.page.taken) viewer.begun.delete(WORD);
     // who only watches is not told either what becomes of it meanwhile, as that a window opened there
     const page = beside && (uses ? beside.page : { ...beside.page, pictured: undefined, wide: undefined, document: undefined, front: undefined, blank: undefined, dialog: undefined, pick: undefined, file: undefined, note: undefined, ...beside.held && { url: undefined, title: undefined, shape: undefined, window: undefined, loading: false, back: false, forward: false } });
-    const told = JSON.stringify({ type: "page", uses, page, ended: uses && !page ? this.pages.ended?.(viewer.pane) : undefined } satisfies BrowserWord);
+    const told = JSON.stringify({ type: "page", uses, page, tabs: uses ? this.pages.tabs?.(viewer.pane) : undefined, ended: uses && !page ? this.pages.ended?.(viewer.pane) : undefined } satisfies BrowserWord);
     if (again || told !== viewer.told) wire.send(told);
     viewer.told = told;
     if (uses) this.#acts(viewer, beside);

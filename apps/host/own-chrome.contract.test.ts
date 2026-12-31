@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChromeOffer } from "../../packages/wire/v1.ts";
@@ -18,9 +18,9 @@ afterEach(async () => {
 });
 
 /** An Ovis that nobody gets into without its token, and whoever is in front of it. */
-function server(extension = "1") {
+function server(extension?: string) {
   const stateDir = mkdtempSync(join(tmpdir(), "ovis-own-chrome-"));
-  process.env[FLAG] = extension;
+  if (extension === undefined) delete process.env[FLAG]; else process.env[FLAG] = extension;
   const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: TOKEN, tailscaleOwner: null, sidecar: false, registerBridge: false }), base = `http://127.0.0.1:${app.port}`;
   cleanup.push(async () => { await app.stop(); rmSync(stateDir, { recursive: true, force: true }); });
   const person = { origin: base, authorization: `Bearer ${TOKEN}` };
@@ -35,15 +35,12 @@ function server(extension = "1") {
   };
 }
 
-it("has no door for a Chrome that comes by itself where that is not switched on", async () => {
-  const { asks, comes, base } = server("");
+it("has no door for a Chrome that comes by itself when explicitly disabled", async () => {
+  const { asks, comes, base } = server("0");
   expect([(await asks({ do: "offer" })).status, await comes({ origin: ITS }), (await fetch(`${base}${EXTENSION_PATH}`)).status]).toEqual([404, "refused", 404]);
 });
 
-/** an Ovis on Windows has no Chrome of its person's */
-const itOffers = it.skipIf(process.platform === "win32");
-
-itOffers("opens that door for an extension alone, once a person has offered this PC, and shuts it with that", async () => {
+it("opens that door for an extension alone, once a person has offered this PC, and shuts it with that", async () => {
   const { asks, comes, base, person } = server();
   expect(await comes({ origin: ITS })).toBe("refused");
   // neither an agent of this PC nor somebody without a sign-in offers it
@@ -60,7 +57,7 @@ itOffers("opens that door for an extension alone, once a person has offered this
   expect(await comes({ origin: ITS })).toBe("refused");
 });
 
-itOffers("lets in the Chrome that takes the offer, which has nothing else of this PC, and lets go of it", async () => {
+it("lets in the Chrome that takes the offer, which has nothing else of this PC, and lets go of it", async () => {
   const { asks, comes, base, stateDir, person } = server(), { chrome, hash, code } = ChromeOffer.parse(await (await asks({ do: "offer" })).json()), offer = offerIn(`${base}/${hash}`);
   if (offer === undefined || offer === "newer") throw new Error("there is no offer in that address");
   const its = loadRelayIdentity(stateDir), dials = (address: string): WebSocket => new WebSocket(address, { headers: { origin: ITS } } as unknown as string[]);
@@ -77,7 +74,7 @@ itOffers("lets in the Chrome that takes the offer, which has nothing else of thi
       }
     } finally { await reader.cancel(); }
   };
-  expect(await shown()).toEqual([{ id: chrome, name: "Mina's MacBook", is: "ready", panes: [], comes: true }]);
+  expect(await shown()).toEqual([{ id: chrome, name: "Mina's MacBook", is: "ready", panes: [], comes: true, paused: false, always: false }]);
   // what it has shown there is no sign-in: nothing else of this PC answers to that origin
   expect((await fetch(`${base}/v1/chromes`, { headers: { origin: ITS } })).status).toBe(401);
   const log = readFileSync(join(stateDir, "http-requests.jsonl"), "utf8");
@@ -86,4 +83,29 @@ itOffers("lets in the Chrome that takes the offer, which has nothing else of thi
   expect((await asks({ do: "leave", chrome })).status).toBe(204);
   await until(() => there.is.over);
   expect(await comes({ origin: ITS })).toBe("refused");
+});
+
+it.skipIf(process.platform === "win32")("connects the browser that a person chose, and not Chrome in its place, on this PC as its own shell finds it", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "ovis-own-program-")), had = { OVIS_OWN_CHROME: process.env["OVIS_OWN_CHROME"], OVIS_OWN_CHROME_DATA: process.env["OVIS_OWN_CHROME_DATA"], OVIS_OWN_CHROME_SSH: process.env["OVIS_OWN_CHROME_SSH"] };
+  cleanup.push(() => {
+    for (const [name, was] of Object.entries(had)) if (was === undefined) delete process.env[name]; else process.env[name] = was;
+    rmSync(folder, { recursive: true, force: true });
+  });
+  // there is a computer to choose, and nothing on it is ever reached
+  writeFileSync(join(folder, "config"), "Host their-mac\n  HostName 127.0.0.1\n  Port 1\n");
+  Object.assign(process.env, { OVIS_OWN_CHROME: join(folder, "none"), OVIS_OWN_CHROME_DATA: folder, OVIS_OWN_CHROME_SSH: join(folder, "config") });
+  const { asks, base, person } = server(""), known = await (await fetch(`${base}/v1/chromes`, { headers: person })).json() as { browsers: unknown };
+  expect(known.browsers).toEqual([{ id: "chrome", name: "Chrome" }, { id: "aside", name: "Aside" }]);
+  const ids = await Promise.all([{}, { browser: "aside" }].map(async (more) => (await (await asks({ do: "begin", at: "their-mac", ...more })).json() as { chrome: string }).chrome));
+  expect(new Set(ids).size).toBe(2);
+  const events = await fetch(`${base}/v1/events`, { headers: person }), reader = events.body!.getReader();
+  let found: { id: string; browser?: string }[] | undefined;
+  for (let text = ""; found === undefined;) {
+    text += new TextDecoder().decode((await reader.read()).value);
+    const all = /"chromes":(\[.*?\}\])/.exec(text);
+    if (all) found = JSON.parse(all[1]!) as typeof found;
+  }
+  await reader.cancel();
+  expect(found.map(({ id, browser }) => [id, browser])).toEqual(expect.arrayContaining([[ids[0]!, undefined], [ids[1]!, "Aside"]]));
+  expect((await asks({ do: "begin", at: "their-mac", browser: "lynx" })).status).toBe(404);
 });

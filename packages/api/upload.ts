@@ -3,39 +3,105 @@ import { lstat, mkdir, open, readdir, rm, stat, unlink, writeFile } from "node:f
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { MOST_BYTES } from "../wire/v1.ts";
+import { isText } from "./files.ts";
 
 /** So long the pieces of a file wait for the rest of it. */
 const WAITS_MS = 24 * 60 * 60_000;
 /** So long a piece may be on its way, and so long after it the same window has the turn still: less than one waits that begins again after a miss, so that another gets it then. */
 const PIECE_MS = 30_000, TURN_MS = 2_000;
 
-/** Writes a new file, and says whether it could be kept: of one that is too large nothing stays, nor of one whose sender's `access` ends before it is whole. */
-async function put(path: string, body: ReadableStream<Uint8Array> | null, access?: AbortSignal): Promise<boolean> {
+/** How the bytes of each kind of picture begin, the end that its name is given then, and those that say the same. `mif1` is written for two kinds. */
+const PICTURES: readonly (readonly [begins: RegExp, end: string, ends: RegExp])[] = [
+  [/^\x89PNG\r\n/, ".png", /\.png$/i], [/^\xff\xd8\xff/, ".jpg", /\.(?:jpe?g|jfif)$/i], [/^GIF8[79]a/, ".gif", /\.gif$/i], [/^RIFF.{4}WEBP/s, ".webp", /\.webp$/i],
+  [/^.{4}ftyphe[iv][cmsx]/s, ".heic", /\.hei[cf]$/i], [/^.{4}ftypavi[fs]/s, ".avif", /\.avif$/i], [/^.{4}ftypm[is]f1/s, ".heic", /\.(?:hei[cf]|avif)$/i], [/^BM.{4}\0{4}/s, ".bmp", /\.bmp$/i], [/^(?:II\*\0|MM\0\*)/, ".tiff", /\.tiff?$/i],
+];
+/** Each of these begins in one way alone, so that no other file is one. */
+const PLAIN = /\.(?:png|jpe?g|jfif|gif|webp)$/i;
+/** So much of a file tells what it is. */
+const START = 4_096;
+
+/** What a file is called that says to be a picture and begins so. `isAll`: that is all of it. */
+function named(name: string, start: Buffer, isAll: boolean): string {
+  const begins = start.toString("latin1"), is = PICTURES.find(([sign]) => sign.test(begins));
+  if (is ? is[2].test(name) : !PLAIN.test(name)) return name;
+  return is ? name.replace(/\.[^.]*$/, is[1]) : `${name}${isText(start, !isAll) ? ".txt" : ".bin"}`;
+}
+
+/**
+ * What somebody attached, under a name that says what it is where the one it came with says to be a picture: an agent goes by that,
+ * and its model refuses a picture that is of another kind, or none. The file is answered whole, for whoever decides then where it is kept.
+ */
+export async function truly(name: string, body: ReadableStream<Uint8Array> | null, access?: AbortSignal): Promise<[name: string, body: ReadableStream<Uint8Array> | null]> {
+  if (!PICTURES.some(([, , ends]) => ends.test(name))) return [name, body];
   access?.throwIfAborted();
-  const file = await open(path, "wx", 0o600), parts = body?.getReader();
+  const parts = body?.getReader(), read: Uint8Array[] = [], stop = (): void => { void parts?.cancel().catch(() => { /* it broke by itself */ }); };
+  let size = 0;
+  access?.addEventListener("abort", stop, { once: true });
+  try {
+    // one part more than that says whether it goes on
+    while (size <= START) {
+      const part = (await parts?.read())?.value;
+      if (!part) break;
+      read.push(part);
+      size += part.byteLength;
+    }
+  } finally { access?.removeEventListener("abort", stop); }
+  access?.throwIfAborted();
+  const whole = parts && new ReadableStream<Uint8Array>({
+    async pull(stream) {
+      const part = read.shift() ?? (await parts.read()).value;
+      if (part) stream.enqueue(part); else stream.close();
+    },
+    cancel: (why) => parts.cancel(why),
+  });
+  return [named(name, Buffer.concat(read, Math.min(size, START)), size <= START), whole ?? null];
+}
+
+/** Takes each part of a file as it comes, and says whether that was all of it: false for one that is too large. It fails where its sender's `access` ends before it is whole. */
+async function takes(body: ReadableStream<Uint8Array> | null, take: (part: Uint8Array) => unknown, access?: AbortSignal): Promise<boolean> {
+  const parts = body?.getReader();
   // a sender that has fallen silent is waited for no longer: what is being read ends with this
   const stop = (): void => { void parts?.cancel().catch(() => { /* it broke by itself */ }); };
   access?.addEventListener("abort", stop, { once: true });
-  let size = 0;
+  let size = 0, isWhole = false;
   try {
     for (let part = await parts?.read(); part && !part.done; part = await parts!.read()) {
       access?.throwIfAborted();
       size += part.value.byteLength;
-      if (size > MOST_BYTES) break;
-      await file.writeFile(part.value);
+      if (size > MOST_BYTES) return false;
+      await take(part.value);
     }
     access?.throwIfAborted();
-  } catch (error) {
-    size = Infinity;
-    throw error;
+    return isWhole = true;
   } finally {
     access?.removeEventListener("abort", stop);
-    if (size > MOST_BYTES) stop();
-    await file.close();
-    if (size > MOST_BYTES) await unlink(path);
+    if (!isWhole) stop();
   }
-  return size <= MOST_BYTES;
 }
+
+/** Writes a new file, and says whether it could be kept. Of one that did not come whole nothing stays. */
+async function put(path: string, body: ReadableStream<Uint8Array> | null, access?: AbortSignal): Promise<boolean> {
+  access?.throwIfAborted();
+  const file = await open(path, "wx", 0o600);
+  let kept = false;
+  try { return kept = await takes(body, (part) => file.writeFile(part), access); } finally {
+    await file.close();
+    if (!kept) await unlink(path);
+  }
+}
+
+/** All of a file, for another machine; null for one that is too large. */
+export async function allOf(body: ReadableStream<Uint8Array> | null, access?: AbortSignal): Promise<Uint8Array | null> {
+  access?.throwIfAborted();
+  const parts: Uint8Array[] = [];
+  return await takes(body, (part) => parts.push(part), access) ? Buffer.concat(parts) : null;
+}
+
+/** What no shell reads anything into, and with its end, by which an agent knows a picture. */
+export const cleaned = (name: string): string => name.normalize("NFC").replace(/[^\p{L}\p{N}._-]+/gu, "_").replace(/^[._]+/, "").slice(-80) || "file";
+
+/** The folder that is to have all of them, where somebody has named one. */
+export const pasteFolder = (): string | undefined => { const own = process.env["OVIS_PASTE_DIR"]?.trim(); return own ? resolve(own.replace(/^~(?=[\\/]|$)/, () => homedir())) : undefined; };
 
 /**
  * Keeps a file that somebody attached and answers its path; null for one that is too large. It lies beside the work of
@@ -44,14 +110,18 @@ async function put(path: string, body: ReadableStream<Uint8Array> | null, access
  */
 export async function keep(folder: string, name: string, body: ReadableStream<Uint8Array> | null, access?: AbortSignal): Promise<string | null> {
   access?.throwIfAborted();
-  const own = process.env["OVIS_PASTE_DIR"]?.trim();
-  const into = own ? resolve(own.replace(/^~(?=[\\/]|$)/, homedir())) : join(folder || join(tmpdir(), "ovis"), ".ovis");
+  const own = pasteFolder(), into = own ?? join(folder || join(tmpdir(), "ovis"), ".ovis");
   await mkdir(into, { recursive: true });
   // not through a link: that is somebody's own folder
   if (!own && !(await lstat(into)).isSymbolicLink()) await writeFile(join(into, ".gitignore"), "*\n", { flag: "wx", mode: 0o600 }).catch(() => { /* there is one */ });
-  const clean = name.normalize("NFC").replace(/[^\p{L}\p{N}._-]+/gu, "_").replace(/^[._]+/, "").slice(-80) || "file";
-  const path = join(into, `${crypto.randomUUID().slice(0, 8)}-${clean}`);
+  const path = join(into, `${crypto.randomUUID().slice(0, 8)}-${cleaned(name)}`);
   return await put(path, body, access) ? path : null;
+}
+
+/** Why a file could not be kept, for whoever sent it: a code, and the same in words. */
+export function whyNotKept(error: unknown): readonly [code: string, message: string] {
+  const { code = "" } = Object(error) as { code?: string };
+  return /^(?:ENOSPC|EDQUOT)$/.test(code) ? ["no_room", "The disk of the PC is full"] : /^(?:EACCES|EPERM|EROFS)$/.test(code) ? ["not_allowed", "Ovis may not write into the folder for files"] : ["failed", "The file could not be kept"];
 }
 
 const MOST_NAME = 160;
@@ -156,7 +226,7 @@ export class Pieces {
       before = there;
       if (at <= there) {
         // the same bytes, where it came before
-        if ((await file.write(piece, 0, piece.byteLength, at)).bytesWritten < piece.byteLength) throw new Error("There is no room for it");
+        if ((await file.write(piece, 0, piece.byteLength, at)).bytesWritten < piece.byteLength) throw Object.assign(new Error("There is no room for it"), { code: "ENOSPC" });
         there = Math.max(there, at + piece.byteLength);
       }
       if (access?.aborted) await file.truncate(before);

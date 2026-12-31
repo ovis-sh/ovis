@@ -77,7 +77,9 @@ function statusItem(screen: string, shortcuts: boolean, split: boolean, cols?: n
     if (split || !/^[›»] +\S/.test(editor) || rows[composer - 1] !== separator || !draftWraps(tail, cols)) return null;
   } else if (shortcuts) {
     const hint = tail.pop();
-    if (!SHORTCUTS.test(hint?.trim() ?? "") && (split || hint !== "  ? / esc close")) return null;
+    // When scrolled back, Codex replaces the shortcuts below the same live status line.
+    const history = hint === "  New activity · Earlier messages available.  enter/esc latest · ? shortcuts";
+    if (!SHORTCUTS.test(hint?.trim() ?? "") && (split || (!history && hint !== "  ? / esc close"))) return null;
   }
   if (!tail.length || tail.length > 4 || tail.some(row => !/^  \S/.test(row))) return null;
   const items = tail.map(row => row.trim()).join("").split("·").map(item => item.trim());
@@ -87,6 +89,19 @@ function statusItem(screen: string, shortcuts: boolean, split: boolean, cols?: n
   if (draft && (!MODEL_ROW.test(items[0] + " ·") || items[1] !== item || !UUID.test(item))) return null;
   if (item === items.at(-1) && cutThreadId(item)) return item;
   return UUID.test(item) ? item.toLowerCase() : TOKEN.test(item) ? item : null;
+}
+
+/** The thread that Codex's own rows name below its input box, whatever stands in that box or in the place of their hints: enough to
+ * show the conversation, not to find a target. They are the last rows without a gap. A draft may name a thread too, and ends above one. */
+export function codexFooterStatus(screen: string): CodexStatus | undefined {
+  const rows = screen.trimEnd().split("\n").map(row => row.trimEnd());
+  const gap = lastLine(rows, row => row === "" || SOLID_RULE_RE.test(row));
+  const editor = lastLine(rows, row => /^[›»!](?: |$)/.test(row));
+  if (editor < 0 || gap < editor) return undefined;
+  // an ID wraps behind one of its hyphens, and a hint may follow it on a row of its own
+  const text = rows.slice(gap + 1).reduce((all, row) => all + (all.endsWith("-") ? "" : " ") + row.trim(), "");
+  const ids = new Set(text.split("·").map(item => item.trim().split(" ", 1)[0]!.toLowerCase()).filter(word => UUID.test(word) || TOKEN.test(word) || cutThreadId(word)));
+  return ids.size === 1 ? { focus: "single", main: [...ids][0]! } : undefined;
 }
 
 /** Undefined leaves ordinary screen matching available. A contradictory status must veto it. */
@@ -120,7 +135,7 @@ function statusSettings(home: string) {
 }
 
 /** The same text could be a thread name or project. Require the user to have chosen an ID. */
-export function statusConfigured(home: string, args: readonly string[], status: CodexStatus): boolean {
+export function statusConfigured(home: string, args: readonly string[], status?: CodexStatus): boolean {
   let override: unknown;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -136,7 +151,8 @@ export function statusConfigured(home: string, args: readonly string[], status: 
   if (!file) return false;
   // Codex merges its overrides key by key: the file's provider still writes the line
   const tui = override === undefined ? file : { ...file, status_line: override };
-  if (TOKEN.test(status.main === null ? status.side : status.main)) return record(tui.status_line_provider).tool === "ovis_statusline";
+  const marker = record(tui.status_line_provider).tool === "ovis_statusline";
+  if (status ? TOKEN.test(status.main === null ? status.side : status.main) : marker) return marker;
   // Codex 0.171 added the setting; /statusline saves its own line as "default" and an MCP server's as a table.
   const builtin = tui.status_line_provider === undefined || tui.status_line_provider === "default";
   return builtin && Array.isArray(tui.status_line) && tui.status_line.includes("thread-id");

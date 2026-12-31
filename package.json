@@ -12,6 +12,7 @@
   "workspaces": [
     "apps/browser-extension",
     "apps/cli",
+    "apps/desktop",
     "apps/host",
     "apps/mobile",
     "apps/push-relay",
@@ -31,11 +32,12 @@
     "dev": "bun --bun vite apps/web/client",
     "build": "bun scripts/build-cache.ts",
     "build:extension": "bun scripts/build-extension.ts",
+    "package:extension": "bun scripts/package-extension.ts",
     "build:shell": "bun --bun vite build apps/web/client --config apps/web/bridge/shell.vite.config.ts",
     "server": "bun run apps/host/index.ts",
     "start": "bun run build && bun run apps/host/managed.ts",
     "typecheck": "bun scripts/typecheck.ts",
-    "lint": "bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/browser-extension apps/cli apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/web/client apps/web/bridge apps/web/demo apps/web/ways packages server scripts formal",
+    "lint": "bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/browser-extension apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/web/client apps/web/bridge apps/web/demo apps/web/ways packages server scripts formal",
     "check": "bun scripts/check.ts",
     "postinstall": "bun scripts/install-stamp.ts",
     "test": "bun test",
@@ -49,6 +51,7 @@
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
+    "@bufbuild/protobuf": "2.17.0",
     "@noble/ciphers": "2.4.0",
     "@noble/curves": "2.5.0",
     "@noble/hashes": "2.5.0",
@@ -57,12 +60,15 @@
     "@tanstack/highlight": "1.2.12",
     "base64-js": "1.5.1",
     "diff": "9.0.0",
+    "embla-carousel": "8.6.0",
+    "embla-carousel-wheel-gestures": "8.1.0",
+    "eventsource-parser": "3.1.1",
     "fzstd": "0.1.1",
+    "ignore": "7.0.18",
     "jsonc-parser": "3.3.1",
     "katex": "0.19.1",
     "lucide-react": "1.89.0",
     "marked": "18.4.4",
-    "marked-cjk-friendly": "0.1.4",
     "mermaid": "12.4.1",
     "pdfjs-dist": "6.5.438",
     "qrcode-generator": "2.0.4",
@@ -88,6 +94,9 @@
     "typescript": "7.1.2",
     "vite": "8.4.2"
   },
+  "trustedDependencies": [
+    "electron"
+  ],
   "patchedDependencies": {
     "@capacitor/barcode-scanner@3.1.5": "apps/mobile/patches/@capacitor%2Fbarcode-scanner@3.1.5.patch",
     "@tanstack/highlight@1.2.12": "patches/@tanstack%2Fhighlight@1.2.12.patch"
@@ -98,8 +107,13 @@
   },
   "overrides": {
     "dompurify": "3.5.1",
+    "glob": "15.0.20",
     "katex": "0.19.1",
+    "minimatch": "11.0.25",
     "plist": "5.0.1",
-    "tar": "8.1.4"
+    "rimraf": "6.1.5",
+    "semver@7": "7.8.6",
+    "tar": "8.2.3",
+    "ws": "8.23.4"
   }
 }

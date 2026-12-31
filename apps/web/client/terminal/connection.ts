@@ -18,8 +18,10 @@ export interface Screen {
 /** What a person is told of the connection. */
 export interface Line {
   state: "opening" | "live" | "lost" | "exited" | "gone" | "taken" | /** For a reason that only a newer PC knows. */ "ended";
-  /** Since when there is no connection. */
+  /** Since when what it shows is not known here, over all tries: Infinity while it is. */
   since: number;
+  /** Why the PC cannot open it, as it says that in English, until it does. */
+  problem: string | null;
   /** Typed here, and not there: there is no connection, or whether it goes in now is left to the person. */
   held: string | null;
   /** Among it is an answer that the screen does not show: that is for a question only, and what has none in it for no question. */
@@ -53,7 +55,8 @@ const SLEPT_MS = ASK_MS + SEE_MS + QUIET_MS;
 const TOLD_MS = 5_000;
 /** An agent that gets an Enter in one go with a text takes it for one more line of that: so far apart it knows it for one. */
 const APART_MS = 150;
-const RETRY_MS = [0, 500, 1_000, 2_000, 4_000];
+/** What is waited after each loss in a row. A line that had shown its screen for so long is lost by itself; one that drops sooner drops again. */
+const RETRY_MS = [0, 500, 1_000, 2_000, 4_000], STANDS_MS = 10_000;
 /** What is over sooner is said to nobody: a PC that is busy answers late for a moment, and what stands there stays as it is. */
 export const SAY_MS = 3_000;
 /** So long the line that somebody comes back to is asked before a new one is opened: one that is dead answers never. */
@@ -76,7 +79,7 @@ export class TerminalConnection {
   /** The PC has said its first word on this connection: what it is told before that would come out of turn. */
   #greeted = false;
   #console = false;
-  #line: Line = { state: "opening", since: Date.now(), held: null, secret: false, unsure: null, types: true, caught: false, confirming: false };
+  #line: Line = { state: "opening", since: Date.now(), problem: null, held: null, secret: false, unsure: null, types: true, caught: false, confirming: false };
   #changed = new Set<() => void>();
   #closed = false;
 
@@ -137,8 +140,8 @@ export class TerminalConnection {
   /** One word at a time is timed: when it went out, and how many bytes its answer counts at least. */
   #asked: { at: number; bytes: number } | undefined;
   #takes: number | undefined;
-  /** The size of the last whole screen, which this viewer has made (`yours`) or somebody else. */
-  #has: { grid: Grid; yours: boolean } | undefined;
+  /** The size of the last whole screen, which this viewer has made (`yours`) or somebody else. `asked`: that of this window was asked for since. */
+  #has: { grid: Grid; yours: boolean; asked?: true } | undefined;
 
   /** null: somebody here gave the size back. */
   #fit: "always" | "alone" | null;
@@ -146,6 +149,8 @@ export class TerminalConnection {
   #wish = 0;
   #told: { wish: number; grid: Grid };
   #tries = 0;
+  /** Since when this connection shows what the terminal shows. */
+  #stands: number | undefined;
   #retry: ReturnType<typeof setTimeout> | undefined;
   #returning: ReturnType<typeof setTimeout> | undefined;
   #take = false;
@@ -306,6 +311,7 @@ export class TerminalConnection {
     this.#fit = "always";
     this.#wish++;
     this.#sized();
+    if (this.#has) this.#has.asked = true;
   }
   /** The terminal is to have the size it has without this viewer. */
   own(): void {
@@ -319,6 +325,8 @@ export class TerminalConnection {
     this.#wish++;
     this.#sized();
   }
+  /** Somebody pressed the mouse there: a terminal that somebody else gave another size has that of this window again, as with a key. A program that asks for no mouse is not told of it, and so nor is the PC. */
+  pressed(): void { if (this.#fit === "always" && this.#has && !this.#has.asked && !same(this.#has.grid, this.grid)) this.size(this.grid); }
   /** What this viewer has room for. The terminal gets it where it has its size from here. */
   room(grid: Grid): void {
     this.grid = grid;
@@ -414,6 +422,7 @@ export class TerminalConnection {
     const socket = openSocket(`${this.url}?${new URLSearchParams(asked)}`), before = this.#socket;
     socket.binaryType = "arraybuffer";
     this.#socket = socket;
+    this.#stands = undefined;
     this.#greeted = false;
     this.#asked = undefined;
     this.#told = { wish: this.#wish, grid: this.grid };
@@ -437,11 +446,12 @@ export class TerminalConnection {
     clearTimeout(this.#confirming);
     this.#confirming = undefined;
     const asked = !this.#line.caught;
-    this.#show({ state: "lost", since, confirming: false });
+    this.#show({ state: "lost", since: Math.min(since, this.#line.since), confirming: false });
     if (asked) this.#tellLeft();
   }
   #lost(socket: WebSocket): void {
     if (this.#socket !== socket) return;
+    if (Date.now() - (this.#stands ?? Infinity) >= STANDS_MS) this.#tries = 0;
     this.#socket = null;
     this.#greeted = false;
     socket.close();
@@ -463,6 +473,7 @@ export class TerminalConnection {
   };
   #look = (): void => {
     if (document.hidden) { this.#hidden = Date.now(); return; }
+    if (this.#socket && this.#socket.readyState >= WebSocket.CLOSING) return this.#back();
     if (Date.now() - this.#hidden <= AWAY_MS && this.#line.state === "live") return;
     if (!this.#isThere()) return this.#back();
     // it is mostly well, and is asked: only where it says nothing a new one is opened, and only where that says nothing either it is lost
@@ -515,6 +526,7 @@ export class TerminalConnection {
       // where the PC goes on, more of what was missed may come behind it
       if (this.#missed === "screen") this.#catch();
     }
+    if (word?.type === "problem") this.#show({ problem: word.why });
     if (word?.type === "end") {
       this.#stopConfirming();
       this.#show({ state: word.why, since: Date.now() });
@@ -536,10 +548,10 @@ export class TerminalConnection {
     const socket = this.#socket;
     void this.#drawn.then(() => {
       if (this.#socket !== socket || this.#line.state !== "live") return;
-      this.#tries = 0;
+      this.#stands ??= Date.now();
       // whoever pressed Enter meanwhile has not seen yet where it would go
       this.#seen = Date.now();
-      this.#show({ caught: true });
+      this.#show({ caught: true, since: Infinity, problem: null });
       this.#decide();
       this.#see();
     });

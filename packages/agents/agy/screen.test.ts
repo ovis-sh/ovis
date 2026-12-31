@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
 import { runs } from "./models.ts";
-import { activity, input, press, question, unsaid } from "./screen.ts";
+import { activity, input, pasted, press, question, typed, unsaid, written } from "./screen.ts";
 
 const recorded = (name: string): string => readFileSync(new URL(`recordings/${name}.txt`, import.meta.url), "utf8");
 const option = (...ids: string[]): Choice => ({ options: ids, text: null });
@@ -71,13 +71,16 @@ it("finds its line over the commands that go on in the background", () => {
 
 it("finds its line over whatever goes on under that, and what it does, and types nothing while the pointer is there", () => {
   const reads = (...names: string[]): unknown[] => names.map((name) => readFileSync(new URL(`recordings/1.6.4-${name}.ansi`, import.meta.url), "utf8")).map((screen) => [input(screen), activity(screen)?.working]);
-  expect(reads("tray-swarm-130", "tray-swarm-46", "tray-focus-130", "tray-focus-46", "menu-over-tray-130")).toEqual([["empty", false], ["empty", false], [null, false], [null, false], [null, undefined]]);
+  expect(reads("tray-swarm-130", "tray-swarm-46", "tray-focus-130", "tray-focus-46", "menu-over-tray-130")).toEqual([["empty", false], ["empty", false], [null, false], [null, false], ["draft", undefined]]);
   // rows of a kind that nobody has seen, in as many parts as there may be; and what is not indented lies over the line
   const rule = "─".repeat(60), screen = (...under: string[]): string => ["  ok", rule, ">", rule, ...under, "? for shortcuts            Gemini 4 Neon · high", ""].join("\n");
   expect([["  ◆ Workflow(Release) step 2 of 5", rule], ["  ⏺ one", "    goes on here", rule, "  two", rule]].map((under) => input(screen(...under)))).toEqual(["empty", "empty"]);
   expect([["  ◆ one", "> ◆ two", rule], ["  ◆ one", rule, "> ◆ two", rule], [rule, "> ◆ two", rule], ["Choose one", "  1. Yes", rule]].map((under) => input(screen(...under)))).toEqual([null, null, null, null]);
   // in a pane that was made as narrow as the rule over what somebody said
   expect(input([rule, "> Build it", screen()].join("\n"))).toBe("empty");
+  // what it lists for a command it lists for the lowest line, and nobody has tried yet what takes that out
+  const lists = [rule, "> Build it", "", "  ok", rule, "> /mo", rule, "> /model   Switch model", "  /mode    Switch mode", "", "  ↑/↓ Navigate · enter Select · tab Complete", "esc to cancel      Gemini 4 Neon · high"].join("\n");
+  expect([input(lists), typed(lists), written(lists)]).toEqual(["draft", "/mo", null]);
   // nobody asks a new conversation for a swarm
   const banner = "  ▀▀ Antigravity CLI 1.6.4";
   expect([screen(), screen("  Waiting for p… · alt+s board", rule)].map((shown) => unsaid([banner, "", ...shown.split("\n").slice(1)].join("\n")) !== null)).toEqual([true, false]);
@@ -89,4 +92,43 @@ it("reads the model alongside the queue hint and ignores a hint by itself", () =
   expect(runs(footer("    Press up to edit queued messages   Gemini Neon · high"), null)).toEqual(reading);
   expect(runs(footer("Press up to edit queued messages    Gemini Neon · high"), null)).toEqual(reading);
   expect(runs(footer("    Press up to edit queued messages"), null)).toEqual({});
+});
+
+it("recognizes a paste only at the previously empty AGY prompt with the same surroundings", () => {
+  const rule = "─".repeat(80), words = "한글  test";
+  const screen = (draft: string, ...tray: string[]) => [
+    rule, ">", "[1]+ Stopped", "$ agy", rule, draft ? "> " + draft : ">", rule, ...tray,
+    (draft ? "" : "? for shortcuts").padEnd(60) + "Gemini Neon · medium",
+  ].join("\n");
+  const idle = screen(""), ready = screen(words);
+  expect(input(idle)).toBe("empty");
+  expect(input(ready)).toBeNull();
+  expect(pasted(idle, ready, words)).toBe(true);
+  expect(pasted(idle, ready.replace(words, "\x1b[37m" + words + "\x1b[0m"), words)).toBe(true);
+  expect(pasted(ready, ready, words)).toBe(false);
+  const tray = ["  ● task", rule];
+  expect(pasted(screen("", ...tray), screen(words, ...tray), words)).toBe(true);
+  for (const other of [
+    screen("한글 test"), screen(words + "!"), screen(words + "\nmore"), ready.replace("> " + words, "! " + words),
+    ready.replace("Stopped", "Changed"), ready.replace("medium", "high"), ready.replace(rule, ""),
+    screen(words, "> ● task", rule), screen(words, "Choose one", "  1. Yes", rule), screen(words, ...tray),
+    recorded("1.5.19-command-review"),
+  ]) expect(pasted(idle, other, words)).toBe(false);
+  expect(pasted(idle, "a long message\n" + words, words)).toBeUndefined();
+});
+
+it("checks the indentation of every AGY continuation row without accepting edits or a new divider", () => {
+  const rule = "─".repeat(80), bar = "─".repeat(12);
+  const frame = (rows: string[]) => [
+    rule, ">", "Stopped", rule, ...rows, rule,
+    (rows.length === 1 ? "? for shortcuts" : "").padEnd(60) + "Gemini Neon · medium",
+  ].join("\n");
+  const idle = frame([">"]), words = ["Check", bar, "", "  끝"].join("\n");
+  const ready = frame(["> Check", "  " + bar, "", "    끝"]);
+  expect(pasted(idle, ready, words)).toBe(true);
+  expect(pasted(idle, ready, words.replaceAll("\n", "\r\n"))).toBe(true);
+  for (const changed of [
+    ready.replace("    끝", "  끝"), ready.replace("  " + bar, rule), ready.replace(bar + "\n\n", bar + "\n"),
+    ready.replace("    끝", ">   끝"), ready.replace("    끝", "    끝!"), ready.replace("    끝", "    끝\n  more"),
+  ]) expect(pasted(idle, changed, words)).toBe(false);
 });

@@ -68,6 +68,10 @@
   /* over the whole window: there a drag moves the picture */
   .still { -webkit-app-region: no-drag; app-region: no-drag; }
 }
+/* the same in the window of the desktop app on a Mac, whose three buttons stand there (apps/desktop/src/preload.ts) */
+[data-window-buttons] { --top: 28px; }
+[data-window-buttons] body::before { content: ""; position: fixed; inset: 0 0 auto; height: var(--top); -webkit-app-region: drag; }
+[data-window-buttons] .still { -webkit-app-region: no-drag; }
 
 html { height: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body {
@@ -123,7 +127,8 @@ textarea::placeholder { transform: translateZ(0); }
 .shines { position: relative; overflow: hidden; }
 .shines::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 36%, color-mix(in srgb, var(--panel) 72%, transparent) 50%, transparent 64%); transform: translateX(-100%); animation: shine 2.8s steps(24) infinite; }
 @keyframes shine { 60%, 100% { transform: translateX(100%); } }
-@media (forced-colors: active) { .shines::after { display: none; } }
+/* these have no grounds, and what is open would be told from the rest by its thicker letters alone */
+@media (forced-colors: active) { .shines::after { display: none; } [aria-current] { border-left: 2px solid Highlight; } }
 /* a face of a pane that the other one covers */
 .invisible *, .invisible ::after { animation-play-state: paused; }
 

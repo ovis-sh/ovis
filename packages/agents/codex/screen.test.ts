@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
 import { codex } from "./agent.ts";
-import { asides, input, isBeside, isUp, leaves, press, question, recap, waiting, written } from "./screen.ts";
+import { asides, input, isBeside, isUp, leaves, press, question, recap, unsaid, waiting, written } from "./screen.ts";
 
 const recorded = (name: string): string => readFileSync(new URL(`recordings/0.179.0-${name}.ansi`, import.meta.url), "utf8");
 const option = (id: string): Choice => ({ options: [id], text: null });
@@ -28,6 +28,10 @@ it("finds the line for messages of a new conversation under the dots that drift 
   const own = (dot: string, words: string): string => `  >_ OpenAI Codex (v0.180.0)\n     ${dot}\n\n${words}\n\n  gpt-5.6 high · ~/shop\n  ? for shortcuts\n`;
   expect(written(own("\x1b[2m⠈⠙\x1b[0m", "\x1b[1m›\x1b[0m real ⠁ draft \x1b[2m⠂\x1b[0m"))).toBe("real ⠁ draft");
   expect(written(own("\x1b[38;2;58;64;74m⠈⠙\x1b[0m", "\x1b[38;2;255;255;255m\x1b[48;2;65;69;76m› real ⠁ draft\x1b[0m\x1b[38;2;58;64;74m⠂\x1b[0m"))).toBe("real ⠁ draft");
+  // over the ground that the line has in a terminal of many colours they are of any grey, and what somebody wrote is of the colour of its sign
+  const ground = (line: string): string => own("\x1b[38;2;58;64;74m⠈⠙\x1b[0m", `\x1b[38;2;255;255;255m\x1b[48;2;65;69;76m\x1b[1m›\x1b[22m ${line}\x1b[38;2;139;141;145m⠁ \x1b[38;2;82;85;92m⠂\x1b[0m`);
+  expect(input(ground("\x1b[2mAsk Codex to do anything\x1b[22m"))).toBe("empty");
+  expect(written(ground("real ⠁ draft "))).toBe("real ⠁ draft");
   // its name in an answer is no new conversation: the signs in the line are somebody's
   expect(written("• It says >_ OpenAI Codex (v0.180.0) there.\n\n› real ⠁ draft\n\n  gpt-5.6 high · ~/shop\n  ? for shortcuts\n")).toBe("real ⠁ draft");
 });
@@ -42,6 +46,13 @@ it("has no line for messages while an editor that it opened has the terminal, th
     expect(input(screen.replace(hint, "? for shortcuts").replace("say ok CONTROL", "$&\n  Save and close external editor to continue."))).toBe("empty");
     expect(input(screen.replace(hint, "? for shortcuts").replace("\x1b[2mAsk Codex to do anything", "one\n  Save and close external editor to continue."))).toBe("draft");
   }
+});
+
+it("has no line for messages while Ctrl+R looks through what was sent before", () => {
+  const screen = readFileSync(new URL("recordings/0.180.0-editor.ansi", import.meta.url), "utf8"), shows = (row: string): string => screen.replace(/Save and close external.*/, row);
+  // the row that Codex 0.180.0 has there then, before and after somebody typed
+  expect(["reverse-i-search:", "reverse-i-search: tests"].map((row) => input(shows(row)))).toEqual([null, null]);
+  expect(input(shows("? for shortcuts").replace("say ok CONTROL", "$&\n  reverse-i-search: x"))).toBe("empty");
 });
 
 it("knows by its own count that commands run on", () => {
@@ -167,4 +178,12 @@ it("tells what waits in its queue, and takes nothing that it says for that", () 
   expect(waiting(recorded("input-queued"))).toEqual(["queued words"]);
   const at = (rows: string): string => `› Run it\n\n${rows}\n• Working (2s • esc to interrupt)\n\n› Ask Codex to do anything\n\n  gpt-5.6 high · ~/shop\n  ? for shortcuts\n`;
   for (const none of ["", "  • Queued follow-up inputs\n  ↳ /new\n"]) expect(waiting(at(none))).toEqual([]);
+});
+
+it("takes what stands in its own line for nothing that somebody said, and what was said once for that, whatever stands there", () => {
+  const at = (said: string, line: string): string => `  >_ OpenAI Codex (v0.180.0)\n     ~/shop\n\n${said}› ${line}\n\n  gpt-5.6 high · ~/shop\n  ? for shortcuts\n`;
+  const once = "› Run it\n\n• Working (2s • esc to interrupt)\n\n", menu = "› /new  start a new chat during a conversation\n\n";
+  // a command that was given there says nothing to anybody, as before
+  expect(["", menu, "› /status\n\n"].flatMap((said) => ["Ask Codex to do anything", "/new", "fix it"].map((line) => unsaid(at(said, line)) !== null))).toEqual(Array(9).fill(true));
+  expect(["Ask Codex to do anything", "/new", "fix it"].flatMap((line) => [once, once + menu].map((said) => unsaid(at(said, line)) !== null))).toEqual(Array(6).fill(false));
 });

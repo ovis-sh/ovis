@@ -6,12 +6,14 @@ import { beginSignIn, SignInError } from "../../../packages/account/signin.ts";
 import { ACCOUNT_OS_NAMES, accountLabel } from "../../../packages/protocol/account-asker.ts";
 import type { Account, AccountRefusal, SignedIn, SignInEnd } from "../client/way.ts";
 import { signInFor } from "./lib/account/heldSignIn.ts";
-import { addPc, blockAccountDevice, deleteAccount, isSettled, readAnew, signsHere, soon, takeAdded } from "./lib/account/manage.ts";
+import { addPc, blockAccountDevice, deleteAccount, followName, isSettled, readAnew, signsHere, soon, takeAdded } from "./lib/account/manage.ts";
 import { ACCOUNT_PCS_CHANGED_EVENT, accountSilentSince } from "./lib/account/myPcs.ts";
 import { nativeSignIn, nativeSignInAvailable } from "./lib/account/native.ts";
+import { appSignIn } from "./lib/account/byApp.ts";
 import { ownWindowRedirect, ownWindowSignIn } from "./lib/account/ownWindow.ts";
 import { addHere, addLeaves } from "./lib/account/ways.ts";
 import { SIGN_IN_KEY_REGISTERED_EVENT, trySignInKey } from "./lib/account/signInKey.ts";
+import { desktopApp } from "./desktop.ts";
 import { reserveTab } from "./lib/externalLink.ts";
 import { asOf } from "./joins.ts";
 import { forgetLater } from "./lib/account/leftovers.ts";
@@ -81,7 +83,11 @@ async function signedIn(session: AccountSession, hosted: boolean, isOwnWindow: b
       }));
     },
     pcs: async () => {
-      const [pcs, isOwn, may] = await Promise.all([service.listAllPcs(patience()), own, removes()]), now = accountNow();
+      const named = async () => {
+        const all = await service.listAllPcs(patience());
+        return isOwnWindow ? followName(service, all, ask).catch((error: unknown) => { warn("the account was not told this PC's name", error); return all; }) : all;
+      };
+      const [pcs, isOwn, may] = await Promise.all([named(), own, removes()]), now = accountNow();
       const tails = nameTails(pcs.map(({ server_id: id, label }) => ({ key: id, name: accountLabel(label), serverId: id })));
       return pcs.map((pc) => {
         const { server_id: id, label, last_seen_at: seen, listing_id: listing } = pc, waits = pc.unconfirmed === true;
@@ -110,8 +116,9 @@ async function signedIn(session: AccountSession, hosted: boolean, isOwnWindow: b
       const mayChange = isOwn && settles === null, has = (provider: AccountProvider): boolean => list.identities.some((one) => one.provider === provider);
       const add = (provider: AccountProvider) => async () => {
         try {
-          if (inNativeApp()) {
-            const made = await addHere(service, provider, (link) => nativeSignIn(provider, { store, service: session.service, link }));
+          const desktop = desktopApp();
+          if (desktop || inNativeApp()) {
+            const made = await addHere(service, provider, (link) => desktop ? appSignIn(provider, { by: desktop.signIn, store, service: session.service, link }) : nativeSignIn(provider, { store, service: session.service, link }));
             trySignInKey(store, indexedAccountService, made, thisDeviceLabel()).catch((error: unknown) => { warn("this device's key was not registered", error); });
             return "done" as const;
           }
@@ -163,13 +170,13 @@ function ended(error: unknown, signal: AbortSignal): SignInEnd {
 
 /** The account as this page may use it: null where it cannot sign in, as a page that a PC hands out without https. */
 export async function account(eachPc: EachPc = async () => {}, pairing: () => PendingPairing | undefined = () => undefined): Promise<Account | null> {
-  const hosted = shellMode() === "relay", app = hosted && inNativeApp() && nativeSignInAvailable();
+  const hosted = shellMode() === "relay", app = hosted && inNativeApp() && nativeSignInAvailable(), desktop = desktopApp();
   const service = hosted ? shellAccountServiceOf(document, location.origin, inNativeApp()) : inNativeApp() ? null : pcAccountServiceOf(document, isSecureContext);
   if (service === null) return null;
   /** Whether this is the PC's own window, which alone brings that PC into the account, and where the service may then send a browser back to. */
   const health = hosted ? {} : await ask("/api/health?scope=bridge").then((answer) => answer.json() as Promise<{ own_window?: { port: number } }>).catch(() => ({})), redirect = hosted ? null : ownWindowRedirect(health, location);
   // a service that does not answer keeps nobody from what is known here, nor from signing out
-  const offered = await soon(offeredProviders(service, accountProvidersOf(document)), OFFERED_MS).catch((): OfferedProviders => ({ providers: accountProvidersOf(document), listed: null, device: ["github"], page: [] })), byCode = !hosted && redirect === null;
+  const offered = await soon(offeredProviders(service, accountProvidersOf(document)), OFFERED_MS).catch((): OfferedProviders => ({ providers: accountProvidersOf(document), listed: null, device: ["github"], page: [] })), byCode = !hosted && redirect === null && !desktop;
   return {
     ways: !byCode ? offered.providers : offered.page.length > 0 ? ["ovis"] : offered.device,
     who: async () => { const session = await indexedAccountService.session(); return session ? signedIn(session, hosted, "own_window" in health, eachPc, offered.providers) : null; },
@@ -181,7 +188,7 @@ export async function account(eachPc: EachPc = async () => {}, pairing: () => Pe
     signIn: async (way, signal, shows) => {
       const provider = ACCOUNT_PROVIDERS.find((one) => one === way) as AccountProvider | undefined;
       // in the press itself: a browser opens no tab later
-      const tab = hosted || byCode || provider === undefined ? null : reserveTab();
+      const tab = hosted || byCode || desktop || provider === undefined ? null : reserveTab();
       try {
         // whoever is signed in is renewed, and nobody else takes their place
         const from = await store.get("session");
@@ -200,7 +207,7 @@ export async function account(eachPc: EachPc = async () => {}, pairing: () => Pe
         if (provider === undefined) return "failed";
         // where the service is away, its page would be all that somebody sees
         if (hosted && !await answers(service, signal)) return "unreachable";
-        if (hosted && !app) {
+        if (hosted && !app && !desktop) {
           // it comes back at the root of this address, which leads here again (first.ts), also to a link that waits for it
           const waits = pairing();
           const url = await beginSignIn(provider, { store, service, redirectUri: `${location.origin}/`, ...waits ? { pairing: waits } : { pc: serverIdOfPath(location.pathname) ?? "" } });
@@ -208,7 +215,7 @@ export async function account(eachPc: EachPc = async () => {}, pairing: () => Pe
           location.assign(url);
           return "leaves";
         }
-        const made = await keeps((held) => app ? nativeSignIn(provider, { store: held, service, wanted: () => !signal.aborted })
+        const made = await keeps((held) => desktop ? appSignIn(provider, { by: desktop.signIn, store: held, service, signal }) : app ? nativeSignIn(provider, { store: held, service, wanted: () => !signal.aborted })
           : ownWindowSignIn(provider, { service, store: held, redirect: redirect!, signal, tab, blocked: (page) => shows({ page, code: null }) }));
         if (typeof made === "string") return made;
         // it is done, and nothing is left to be called off: `follow` hears of the key

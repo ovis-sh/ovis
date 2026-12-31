@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { asProse, beginsText, type Cell, cells, joined, linesOf, numbered, paragraphs, placed, SENDS, showsText, tabsIn, unwrapped } from "../screen.ts";
+import { asProse, beginsText, type Cell, cells, joined, linesOf, numbered, paragraphs, parted, placed, SENDS, showsText, tabsIn, unwrapped } from "../screen.ts";
 
 /** A question, and how it stands. `null` in the place of a key: this answer cannot be given with keys. `had`: own words that it was answered with before, and whether they still count. */
 interface Dialog { asked: Asked; ticks: boolean[]; own: string[] | null; had?: { words: string; taken: boolean } | null; /** The words there have several lines, of which no key takes out more than one. */ lines?: boolean; page: string; keys: (string | null)[] }
@@ -26,23 +26,29 @@ function boxOn(screen: Screen): Cell[][] {
 
 function dialogOn(screen: Screen): Dialog | null {
   const box = boxOn(screen), rows = box.map((row) => words(row).replace(/^ {1,2}/, "")), parts = paragraphs(rows);
-  if (parts[0]?.[0] === "△ Permission required") return permission(box, parts);
+  if (parts[0]?.[0] === "△ Permission required") return permission(box, rows);
   if (parts[0]?.[0] === "△ Reject permission") return reason(parts);
   return form(box, parts);
 }
 
 /** Whether a tool may run. Which of its buttons the keys are on, only the colours tell. */
-function permission(box: readonly Cell[][], [head, ...parts]: string[][]): Dialog | null {
-  const title = head?.[1] ?? "";
-  const line = box.findLast((row) => /^ +Allow once +(?:Always allow +)?Reject(?: |$)/.test(words(row)));
+function permission(box: readonly Cell[][], rows: readonly string[]): Dialog | null {
+  // a line of the command may read like that of the buttons, which stands under all of it
+  const at = box.findLastIndex((row) => /^ +Allow once +(?:Always allow +)?Reject(?: |$)/.test(words(row))), line = box[at];
   if (!line) return null;
   const labels = words(line).match(/Allow once|Always allow|Reject/g)!, text = words(line);
   const under = labels.map((label) => line[text.indexOf(label)]!.back), on = under.findIndex((back) => under.indexOf(back) === under.lastIndexOf(back) && back !== line[0]!.back);
-  const body = parts.slice(0, parts.findIndex((part) => /^ *Allow once /.test(part[0]!))).map((part) => unwrapped(part, box[0]!.length - 4).join("\n")).join("\n\n");
-  // it goes no higher than this unless somebody has it fill the screen, and says nothing of what is left out
-  const at = box.indexOf(line), cut = box.length >= 15 && box.slice(at - 3, at).some((row) => words(row));
+  // in a low pane they may be out of sight, and what reads like them is a line of the command
+  if (on < 0 && line.some(({ back }) => back)) return null;
+  // its rows stay as they are: a path is broken too where a row is full, and nothing tells that from a new line, or from a blank there
+  const from = rows.findIndex(Boolean) + 1, end = rows.indexOf("", from), title = rows.slice(from, end).map((row) => row.trim()).join("\n"), about = rows.slice(end, at).join("\n").replace(/^\n+|\n+$/g, "");
+  // It goes no higher than this, and says nothing of what is left out: an empty row there may be one of the command's own. Whether it has room to grow is seen where its keys and all of
+  // its foot are in sight, which are below the end of a low pane, and where nobody has it fill the screen: its key says `minimize` then
+  const foot = box.slice(at), cut = box.length >= 15 || foot.length < (/ enter /.test(text) ? 2 : 4) || !foot.some((row) => /\bfullscreen\b/.test(words(row)));
+  // of a patch it shows the first file alone (`permissionPresentation`)
+  const file = /^→ Edit ([^]+)$/.exec(title)?.[1]?.replaceAll("\n", "");
   return {
-    asked: { text: title.replace(/^ *\S+ /, "") || "Permission required", about: body.replace(/^\$ /, "") || null, ...cut ? { cut } : {}, many: false, write: false, options: options(labels) },
+    asked: { text: title.replace(/^\S+ /, "") || "Permission required", about: about.replace(/^\$ /, "") || null, ...cut ? { cut } : {}, ...file ? { alone: file } : {}, many: false, write: false, options: options(labels, file ? [`${file}, …`] : []) },
     ticks: [], own: null, page: String(on),
     keys: labels.map((label, to) => to === on ? "enter" : on < 0 ? label === "Reject" && /fullscreen/.test(words(box.at(-2) ?? []) + text) ? "escape" : null : (to - on + labels.length) % labels.length === 1 ? "right" : "left"),
   };
@@ -133,18 +139,26 @@ export function press(screen: Screen, { options: ids, text, over: was }: Choice)
 const isLaidOver = (lines: readonly string[]): boolean => lines.some((line) => /\S {3,}esc(?: {3}|$)/.test(line));
 
 /** The line to write on: a box closed by `╹▀▀▀`, its last line saying who works with which model. */
-export function input(screen: Screen): "empty" | "draft" | null {
-  const lines = linesOf(screen), end = lines.findLastIndex((line) => /^ *╹▀{8,}/.test(line));
-  if (end < 0 || isLaidOver(lines)) return null;
-  const box = boxOn(screen.split(/\r?\n/).slice(0, end).join("\n")), who = box.pop() ?? [], dot = who.find(({ char }) => char === "·");
+function lineOn(screen: Screen): { box: Cell[][]; who: Cell[] } | null {
+  const lines = linesOf(screen), end = lines.findLastIndex((line) => /^ *╹▀{8,}/.test(line)), edge = Bun.stringWidth(/^ *╹▀+/.exec(lines[end] ?? "")?.[0] ?? "") - 1;
+  // what may be written there is listed over it, in the same box with a line at its right too, where no word of a text comes
+  const isListed = (line: string): boolean => parted(line, edge)[1].startsWith("┃"), from = lines.findLastIndex((line, at) => at < end && isListed(line)) + 1;
+  const box = end < 0 ? [] : boxOn([...from > 0 ? [""] : [], ...screen.split(/\r?\n/).slice(from, end)].join("\n"));
+  // what somebody writes there may read as the corner of a list
+  if (box.length < 2 || isLaidOver(lines.toSpliced(end - box.length, box.length).filter((line) => !isListed(line)))) return null;
+  const who = box.pop()!;
   // behind `!` a message would be a command for the shell
-  if (box.length === 0 || /^ *(?:Shell)?$/.test(words(who))) return null;
-  const typed = box.flat().filter(({ char }) => char !== " ");
+  return /^ *(?:Shell)?$/.test(words(who)) ? null : { box, who };
+}
+export function input(screen: Screen): "empty" | "draft" | null {
+  const line = lineOn(screen), typed = line?.box.flat().filter(({ char }) => char !== " "), dot = line?.who.find(({ char }) => char === "·");
+  if (!line || !typed) return null;
   if (typed.length === 0) return "empty";
   // its own example is as grey as that dot
   if (dot?.color) return typed.every(({ color }) => color === dot.color) ? "empty" : "draft";
-  return /^Ask anything…/.test(box.map(words).join("").trim()) ? null : "draft";
+  return /^Ask anything…/.test(line.box.map(words).join("").trim()) ? null : "draft";
 }
+export const typed = (screen: Screen): string | null => lineOn(screen)?.box.map(words).join("\n") ?? null;
 
 /** "2 queued · Fix the login": of several it shows the first one only. The lowest, as a message further up may say the same. */
 export const queued = (screen: Screen): number => Number([...Bun.stripANSI(screen).matchAll(/^\s*┃\s+(\d+) queued · /gm)].at(-1)?.[1] ?? 0);

@@ -16,6 +16,7 @@ import { passOn, passOnSocket } from "../services/machines/next-pcs.ts";
 import type { RelayStatus } from "../../../packages/protocol/protocol.ts";
 import { relayNoticeFromStatus, type RelayNoticeKind } from "../../../packages/protocol/relay-notice.ts";
 import { personCaller } from "./browser-routes.ts";
+import { filmsFor } from "./file-routes.ts";
 import { waitingJoins } from "./machine-pairing-events.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 
@@ -69,7 +70,8 @@ export function nextRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnsw
     const way = requestIngress();
     cameBy(request, way === "direct" ? loopback ? "local" : "lan" : way);
   }
-  return next.fetch(request, until, owner, !permissions.readOnly, person).then((answer) => answer ?? NO_ROUTE);
+  const films = path === "/v1/page" || path === "/v1/files" && url.searchParams.has("page") ? filmsFor(request, route, until) : null;
+  return next.fetch(request, until, owner, !permissions.readOnly, person, { films, inParts: ctx.peer.kind === "relay" }).then((answer) => answer ?? NO_ROUTE).finally(films?.done);
 }
 
 /** What only this host knows and whoever uses this PC ought to: how open it is, which devices are new, and which Ovis. */
@@ -111,11 +113,11 @@ function pageDone(message: string | Uint8Array): PageFrame["type"] | undefined {
   try { said = typeof message === "string" && JSON.parse(message); } catch { return undefined; }
   const word = BrowserInput.safeParse(said).data;
   switch (word?.type) {
-    case undefined: case "size": case "seen": case "there": case "read": case "wheel": return undefined;
+    case undefined: case "size": case "seen": case "there": case "visibility": case "read": case "wheel": return undefined;
     case "open": case "take": case "give": case "close": return `browser-${word.type}`;
     // a mouse on its way over it is no action, as on a terminal
     case "pointer": return word.do === "move" ? undefined : "browser-input";
-    case "back": case "forward": case "reload": case "close_window": case "answer": case "pick": case "files": case "key": case "text": case "composing": case "copy": return "browser-input";
+    case "back": case "forward": case "reload": case "close_window": case "show": case "close_tab": case "answer": case "pick": case "files": case "key": case "text": case "composing": case "copy": return "browser-input";
   }
 }
 

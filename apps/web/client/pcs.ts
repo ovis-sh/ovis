@@ -168,6 +168,8 @@ export const isHeld = (pc: PcView, pane: string): boolean => pcOf(pc)?.pages?.so
 export const goneOf = (id: string): Pane => ({ kind: "pane", id, agent: null, status: "unknown", title: "", folder: "" });
 /** The id by which the pane is told that herdr itself has as `own`, where that is another one: it went to another workspace. */
 export const toldBy = ({ entities }: PcView, own: string): string | undefined => [...entities.values()].find((entity): entity is Pane => entity.kind === "pane" && entity.own === own)?.id;
+/** One that the plugin omo-herdr-dag opens beside an OmO, to draw its jobs there: it calls that by the number of the conversation. */
+export const isGraph = ({ agent, title }: Pane): boolean => !agent && /^DAG · [\da-f]{8}$/.test(title);
 export const panesOf = (pc: PcView, workspace: Workspace): Pane[] => workspace.panes.flatMap((id) => paneOf(pc, id) ?? []);
 /** The Collies of a PC, which stand in no workspace. */
 export const dogsOf = ({ entities }: PcView): Pane[] => [...entities.values()].filter((entity): entity is Pane => entity.kind === "pane" && isCollie(entity.id));
@@ -265,6 +267,8 @@ export const needs = ({ status, asks }: Pane): boolean => status === "blocked" |
 export const halts = (pane: Pane): boolean => needs(pane) || pane.failed === true;
 /** How many agents go no further until somebody looks, as the title and the icon of the app say it: one that asks, and one whose turn failed. */
 export const inNeed = (pcs: readonly PcView[]): number => shownOf(pcs).filter((pc) => isOn(pc) || pc.connection !== "connecting" && !isAway(pcs, pc)).flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace))).filter((pane) => pane.agent && halts(pane)).length;
+/** What the tab of the browser says: how many need somebody, and what one looks at, with a sign while its agent works, as far as its PC is `there` to say so. */
+export const titleOf = (needs: number, one: { title: string; status?: Pane["status"] } | undefined, there: boolean | undefined): string => `${needs > 0 ? `(${needs}) ` : ""}${there && one?.status === "working" ? "◐ " : ""}${one?.title ? `${one.title} · ` : ""}Ovis`;
 /** Where agents wait for an answer, and after those the ones whose turn failed, from `place` (`address|pane`) on and round again, so that one after the other has its turn. On a PC that is hidden they do while somebody is there. The very pane too, first of all, where what it asks is not on that `face` of it. */
 export function waitingAfter(pcs: readonly PcView[], place: string | undefined, face?: string): string[] {
   const there = pcs.find(({ address }) => place?.startsWith(`${address}|`)), other = there?.twin && !isAway(pcs, there) ? there.server : undefined, shown = shownOf(pcs).filter(({ server }) => !other || server !== other);

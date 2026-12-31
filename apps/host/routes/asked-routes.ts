@@ -8,6 +8,7 @@ import { handleAgentSkillsRequest } from "./agent-skills-routes.ts";
 import { appBuild } from "../services/updates/app-revision.ts";
 import { homedir } from "node:os";
 import { handleFileRequest } from "./file-routes.ts";
+import { machineFolder } from "../services/files/machine-files.ts";
 import { handleWorkspaceRequest } from "./workspace-routes.ts";
 import { serverFileScope } from "../services/files/file-view.ts";
 import { handlePluginRequest } from "./plugin-routes.ts";
@@ -42,7 +43,7 @@ function agentModelsHandler(detector: AgentDetector): ReturnType<typeof createAg
 
 /** The handlers asked in turn, each answering only the paths it knows, with the routes between them. */
 export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
-  const { request, url, pathname, ctx, access, forwarded, requestHost, client, readOnly } = route;
+  const { request, url, pathname, ctx, access, forwarded, requestHost, client, readOnly, permissions } = route;
   const { options, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, piReader, orderSequence } = ctx.services;
   const { serialize, settleAfterTyping, personTyped, machines, agents } = ctx.services.core;
   // A PC proxy sends its full token for watchers too, with an opt-out from profile refresh.
@@ -65,14 +66,14 @@ export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
 
   const fileScope = serverFileScope(options);
 
-  const filesResponse = await handleFileRequest(request, url, pathname, { requestHost, forwarded, client, access }, fileScope);
+  const filesResponse = await handleFileRequest(request, url, pathname, { requestHost, forwarded, client, access }, fileScope, permissions.streamLifetime(ctx.services.devices));
   if (filesResponse) return filesResponse;
 
   const workspaceResponse = await handleWorkspaceRequest(request, url, pathname, ctx, ctx.services.core, () => {
     const receipt = orderSequence.moved();
     void machines?.refreshLocal();
     return receipt;
-  }, options.localFiles !== false, fileScope);
+  }, options.localFiles === false ? async (path) => options.machineFiles ? machineFolder(options.machineFiles(), path) : { path } : null, fileScope);
   if (workspaceResponse) return workspaceResponse;
 
   const pluginResponse = await handlePluginRequest(request, url, pathname, options);

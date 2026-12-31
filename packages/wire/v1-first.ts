@@ -26,8 +26,9 @@ export type Status = z.infer<typeof Status>;
  * itself, whatever it is called and whoever names it. `way`: how it is reached, `address` where somebody typed its
  * address. `update`: a newer Ovis can be put on it from here, by today's /api/machines/:id/update; that was `offered`, `runs`, or `failed` the last time.
  * `cut`: somebody disconnected it there, by today's /api/machines/:id, where it is renamed and removed too; not one of `way` "hc", which herdr-core has.
+ * `why`: why one of `way` "ssh" is not reached, by a name (`SshPcFailure`, ../protocol/machines.ts); `command` ends that where somebody runs it in a terminal of this PC.
  */
-export const OtherPc = z.object({ id, name: z.string(), server: z.optional(z.string()), way: z.optional(z.string()), update: z.optional(word(["offered", "runs", "failed"], undefined)), cut: z.optional(z.literal(true)) });
+export const OtherPc = z.object({ id, name: z.string(), server: z.optional(z.string()), way: z.optional(z.string()), update: z.optional(word(["offered", "runs", "failed"], undefined)), /** With the release that it offers it can be seen here. */ brings: z.optional(z.literal(true)), cut: z.optional(z.literal(true)), why: z.optional(z.string()), command: z.optional(z.string()) });
 export type OtherPc = z.infer<typeof OtherPc>;
 
 /** The agents a restart of the PC or of its runtime ended, each while its terminal stands there again with only a shell: `at` is when it last ran. What the runtime brings back by itself is not among them. */
@@ -44,6 +45,9 @@ export type Ended = z.infer<typeof Ended>;
 
 /** A `Question.tool`: whether the agent may work in that Chrome. `topic` is the name of its computer, `about` the page that it is to open there. */
 export const OWN_CHROME = "my Chrome";
+/** Its options. `always`: every agent may from then on, and nobody is asked any more. An older Ovis has no such one. */
+export const OWN_ANSWERS = ["yes", "always", "no"] as const;
+export type OwnAnswer = typeof OWN_ANSWERS[number];
 
 export const Pc = z.object({
   kind: z.literal("pc"),
@@ -113,8 +117,8 @@ export const Workspace = z.object({
   loose: z.optional(z.literal(true)),
   /** The git repository of that folder: all workspaces with the same `id` are of one. `linked`: in one of its worktrees, not in its main checkout. `told`: the runtime knows it too, as it does of a workspace that worktrees were made from, and not only from looking at the folder. */
   repo: z.optional(z.object({ id, linked: z.boolean(), told: z.optional(z.literal(true)) })),
-  /** What can be done here with the worktrees of that repository: from its main checkout others are made and opened (`starts`), and one that is a worktree itself can be deleted (`deletes`). */
-  worktrees: z.optional(word(["starts", "deletes"], undefined)),
+  /** What can be done here with the worktrees of that repository: from its main checkout others are made and opened (`starts`), and one that is a worktree itself can be deleted (`deletes`). A folder that is in no repository may have some `inside`, to choose from. */
+  worktrees: z.optional(word(["starts", "deletes", "inside"], undefined)),
   /** The folder that is deleted then: the workspace may work further down in it. */
   checkout: z.optional(z.string()),
   /** The branch checked out there; none is told while no branch is. */
@@ -214,8 +218,10 @@ export const Pane = z.object({
   context: z.optional(z.object({ used: z.number(), window: z.number() })),
   /** How many of the steps of its agent's plan are done, and what it says of the one it is at. */
   plan: z.optional(z.object({ done: z.number(), total: z.number(), current: z.optional(z.string()) })),
+  /** What plugins of herdr attached to it, each a few words such as "5h 95%", as far as herdr's own list shows them and in that order. */
+  notes: z.optional(z.array(z.string())),
   /** The page that its agent opened last and that is still open, and when it did that. `driven`: one that it presses and types in now, since then, in a browser of its own, as /v1/panes/:pane/browser shows it, and today's Ovis beside the pane with this id there. */
-  page: z.optional(z.object({ url: z.string(), at: time, driven: z.optional(id), /** In the person's own Chrome, on the computer of that name. */ chrome: z.optional(z.string()) })),
+  page: z.optional(z.object({ url: z.string(), at: time, driven: z.optional(id), /** In the person's own Chrome, on the computer of that name; another `browser` than Chrome by its name. */ chrome: z.optional(z.string()), browser: z.optional(z.string()) })),
   /** Its agent handed a page beside it to a person at a computer, for this `reason` in words of its own, and hears nothing of that page until it has it back: the pane is `blocked` for so long, whether its turn goes on or has ended, and `since` then, unless its screen asks something too. */
   handed: z.optional(z.object({ at: time, reason: z.string() })),
   /** herdr 1: nothing is above what its agent shows. The wheel goes to the agent then, and does not move old lines of herdr's. */
@@ -239,6 +245,8 @@ export type Pane = z.infer<typeof Pane>;
  *
  * Whoever reads drops a field it does not know. So a question that must not be answered without one is told as a dialog that
  * cannot be read, and with that field.
+ *
+ * A sign that nobody would see, or that turns words around, stands in its words by its number: `⟨U+202E⟩`.
  */
 export const Question = z.object({
   kind: z.literal("question"),
@@ -254,10 +262,14 @@ export const Question = z.object({
   plan: z.optional(z.literal(true)),
   /** What it is about in a word or two, as the agent calls it: a heading for `text`. */
   topic: z.optional(z.string()),
+  /** Which browser of their own that is, where it is not Chrome. */
+  browser: z.optional(z.string()),
   /** Which one it is of several that are asked together, such as `1/2`. */
   place: z.optional(z.string()),
   /** It comes behind the last of those: its one option sends the answers, which `about` tells, also where some have none. */
   sends: z.optional(z.literal(true)),
+  /** It is out of sight, as somebody has scrolled up in the terminal, and its one option brings it back there. The words are Ovis's: whoever draws it has its own for them. */
+  away: z.optional(z.literal(true)),
   /** Empty together with `write: false`: this dialog cannot be read, and is answered key by key where `screen` is told, else in the terminal. */
   options: z.array(z.object({ id, label: z.string(), detail: z.nullable(z.string()) })),
   /** More than one option may be chosen. */

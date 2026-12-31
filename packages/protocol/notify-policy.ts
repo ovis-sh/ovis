@@ -21,27 +21,30 @@ export function alertStatus(status: AgentStatus, backgroundWorkRuns: boolean | u
   return backgroundWorkRuns === true && !isAgentBusy(status) ? "working" : status;
 }
 
-export function paneTitle(pane: Pick<PaneInfo, "pane_id" | "cwd" | "terminal_title" | "terminal_title_stripped">): string {
+export function paneTitle(pane: Pick<PaneInfo, "pane_id" | "cwd" | "terminal_title" | "terminal_title_stripped"> & { title?: string | null | undefined }): string {
   const title = pane.terminal_title_stripped ?? pane.terminal_title;
+  // an agent's own report of its title; herdr-core gives the terminal's as the pane's title too where there is none
+  if (pane.title?.trim() && pane.title !== pane.terminal_title && pane.title !== pane.terminal_title_stripped) return pane.title;
   // herdr-core reports a title no program set as "": that is none, and the folder names the pane (#3231)
   return title?.trim() ? title : pane.cwd || pane.pane_id;
 }
 
 export function pushPaneTitle(pane: Parameters<typeof paneTitle>[0] & Pick<PaneInfo, "agent" | "label">): string {
-  return pane.label?.trim() || shortPathTitle(stripPaneChrome(paneTitle(pane), pane.agent, true)) || pane.pane_id;
+  return pane.label?.trim() || shortPathTitle(stripPaneChrome(paneTitle(pane), pane.agent, true)) || shortPathTitle(pane.cwd ?? "") || pane.pane_id;
 }
 
 /**
  * The name the window (tab) holding a pane was given, or null while herdr names it by its place in
  * its workspace's row: an alert that names no window leaves two sessions of one project sending the same one.
  * herdr-core's "Other terminals" hold one terminal per tab, named after it (or its address): no window of its own.
- * A name longer than Ovis lets a tab have (herdr takes any) is cut there, to keep a push within its size.
+ * A name longer than Ovis lets a tab have (herdr takes any) is cut there, to keep a push within its size: after `conceals`
+ * took the secrets out, as half a one would not be known.
  */
-export function paneWindowName(pane: Pick<PaneInfo, "tab_id" | "workspace_id">, tabs: readonly Pick<TabInfo, "tab_id" | "workspace_id" | "label" | "number">[]): string | null {
+export function paneWindowName(pane: Pick<PaneInfo, "tab_id" | "workspace_id">, tabs: readonly Pick<TabInfo, "tab_id" | "workspace_id" | "label" | "number">[], conceals = (name: string): string => name): string | null {
   if (pane.workspace_id === HC_OTHER_WORKSPACE_ID) return null;
   const row = tabs.filter((tab) => tab.workspace_id === pane.workspace_id);
   const place = row.findIndex((tab) => tab.tab_id === pane.tab_id);
-  const name = place === -1 ? null : customTabLabel(row[place]!, place + 1);
+  const label = place === -1 ? null : customTabLabel(row[place]!, place + 1), name = label === null ? null : conceals(label);
   const chars = name === null ? [] : [...name];
   return chars.length > MAX_LABEL_CHARS ? `${chars.slice(0, MAX_LABEL_CHARS - 1).join("")}…` : name;
 }

@@ -22,6 +22,7 @@ import { withLiveStack } from "./bench/live-stack.ts";
 import { summarize } from "./bench/stats.ts";
 import { ensureEvidenceDir, saveEvidence, withBrowser } from "./browser-page.ts";
 import { chromePath } from "./chrome-path.ts";
+import { DRAFT } from "./draft-page.ts";
 import { formSite } from "./form-site.ts";
 import { signInSites } from "./sign-in-sites.ts";
 
@@ -88,7 +89,7 @@ const site = Bun.serve({
     if (pathname === "/heard") { heard.push(await request.json() as Heard); return new Response(); }
     if (pathname === "/ends") { await ends.promise; return new Response(); }
     if (pathname === "/goes") { await goes.promise; return new Response(); }
-    return new Response(pathname === "/second" ? "<title>Second</title><p>second" : FORM, { headers: { "content-type": "text/html; charset=utf-8" } });
+    return new Response(pathname === "/second" ? "<title>Second</title><p>second" : pathname === "/draft" ? DRAFT : FORM, { headers: { "content-type": "text/html; charset=utf-8" } });
   },
 });
 const at = (path: string): string => `http://127.0.0.1:${site.port}${path}`;
@@ -103,6 +104,17 @@ const SCREEN = { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.5,
 const evidence = ensureEvidenceDir();
 const picture = (page: Page): Locator => page.locator("canvas[role=img]");
 const button = (page: Page, name: string): Locator => page.getByRole("button", { name, exact: true });
+/** What the agent asked for is done. It is folded away once they went on in the page, and its sign brings it back. */
+async function handsBack(page: Page): Promise<void> {
+  const sign = button(page, "내 답을 기다려요");
+  if (await sign.getAttribute("aria-expanded") === "false") await sign.click();
+  await page.getByRole("button", { name: /에게 넘기기$/ }).click();
+}
+/** The page and the windows that it has opened, side by side. */
+const TABS = "열린 페이지";
+const tabs = (page: Page): Locator => page.getByRole("navigation", { name: TABS }).locator(":scope > div");
+/** Closes the one in front. */
+const closesTab = (page: Page): Promise<void> => tabs(page).filter({ has: page.locator("[aria-current=true]") }).getByRole("button", { name: / 닫기$/ }).click();
 /** Where a pixel of the page is on the screen. */
 async function on(page: Page, x: number, y: number): Promise<[number, number]> {
   const box = (await picture(page).boundingBox())!;
@@ -121,15 +133,15 @@ const name = (page: Page): Promise<{ dark: number; open: number }> => picture(pa
 /** The picture has a dot of it for each dot of the screen, over all of its box. */
 const sharp = (page: Page): Promise<boolean> => picture(page).evaluate((canvas) => { const { width, height, clientWidth, clientHeight, parentElement } = canvas as HTMLCanvasElement; return clientWidth === parentElement!.clientWidth && clientHeight === parentElement!.clientHeight && width === Math.round(clientWidth * devicePixelRatio) && height === Math.round(clientHeight * devicePixelRatio); });
 
-/** What befalls the line that shows a page: it is `away`, the pictures that come are `held` and not read yet, and the PC is not told that one was seen while a window is in front (`unheard`). */
-interface Trouble { away: boolean; held?: ReturnType<typeof Promise.withResolvers<void>> | undefined; unheard: boolean; /** The connection on which something was said last. */ line?: WebSocket }
-async function troubles(page: Page): Promise<{ unheard(is: boolean): Promise<void>; away(is: boolean): Promise<void>; held(is: boolean): Promise<void>; cuts(): Promise<void> }> {
-  const now = await page.evaluateHandle((closes) => {
+/** What befalls the line that shows a page: it is `away`, the pictures that come are `held` and not read yet, and the PC is not told that one was seen while a window is in front (`unheard`, so often as `kept` says). */
+interface Trouble { away: boolean; kept: number; held?: ReturnType<typeof Promise.withResolvers<void>> | undefined; unheard: boolean; /** The connection on which something was said last. */ line?: WebSocket }
+async function troubles(page: Page): Promise<{ unheard(is: boolean): Promise<number>; away(is: boolean): Promise<void>; held(is: boolean): Promise<void>; cuts(): Promise<void> }> {
+  const now = await page.evaluateHandle((tabs) => {
     const Socket = WebSocket, send = Reflect.get(Socket.prototype, "send") as (this: WebSocket, said: unknown) => void, read = createImageBitmap;
-    const trouble: Trouble = { away: false, unheard: false }, isLine = (url: string | URL): boolean => String(url).includes("/browser?");
+    const trouble: Trouble = { away: false, kept: 0, unheard: false }, isLine = (url: string | URL): boolean => String(url).includes("/browser?");
     Socket.prototype.send = function (said) {
       if (isLine(this.url)) {
-        if (trouble.unheard && typeof said === "string" && said.includes('"seen"') && [...document.querySelectorAll("button")].some(({ textContent }) => textContent === closes)) return;
+        if (trouble.unheard && typeof said === "string" && said.includes('"seen"') && document.querySelectorAll(`nav[aria-label="${tabs}"] > div`).length > 1) { trouble.kept += 1; return; }
         trouble.line = this;
       }
       send.call(this, said);
@@ -140,9 +152,9 @@ async function troubles(page: Page): Promise<{ unheard(is: boolean): Promise<voi
       createImageBitmap: async (picture: Blob) => { await trouble.held?.promise; return read(picture); },
     });
     return trouble;
-  }, "창 닫기");
+  }, TABS);
   return {
-    unheard: (is) => now.evaluate((trouble, is) => { trouble.unheard = is; }, is),
+    unheard: (is) => now.evaluate((trouble, is) => { trouble.unheard = is; return trouble.kept; }, is),
     away: (is) => now.evaluate((trouble, is) => { trouble.away = is; if (is) trouble.line!.close(); }, is),
     held: (is) => now.evaluate((trouble, is) => { trouble.held?.resolve(); trouble.held = is ? Promise.withResolvers<void>() : undefined; }, is),
     /** It is lost, and another one follows, on which the PC has heard that a picture was seen. */
@@ -212,7 +224,8 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await driver.click("#go");
     await until("the agent's press", () => last("click")?.id === "go");
     const size = await picture(page).evaluate(({ parentElement }) => [parentElement!.clientWidth, parentElement!.clientHeight]);
-    assert.deepEqual(last("click")!.room, [...size, 1.5]);
+    // a page in a window is drawn by the dots of the screen that this is on, and its pictures by those of the person's
+    assert.deepEqual(last("click")!.room, [...size, process.env["OVIS_BROWSER_WINDOW"] === "1" ? 2 : 1.5]);
     await saveEvidence(page, evidence, "live-agent.png");
     return `${size.join("x")}, 1.5 dots each`;
   });
@@ -226,14 +239,17 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     // a browser tells whole pixels of the mouse, and the box may begin between two
     assert.ok(trusted && Math.abs(x - 100) <= 1 && Math.abs(y - 60) <= 1, `pressed at ${x}, ${y}`);
     const method = await context.newCDPSession(page), shown = [(await name(page)).dark];
+    let marked = 0;
     assert.deepEqual(shown, [0]);
     const compose = async (...parts: string[]): Promise<void> => {
       for (const text of parts) {
         // the key itself: with an input method a browser has only this number of it
         await method.send("Input.dispatchKeyEvent", { type: "rawKeyDown", windowsVirtualKeyCode: 229, key: "Process" });
         await method.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
-        await until(`${text} is being written, and shows so`, async () => { const { dark, open } = await name(page); return last("compositionupdate")?.text === text && open > 100 && dark !== shown.at(-1); });
-        shown.push((await name(page)).dark);
+        await until(`${text} is being written, and shows so`, async () => { const { dark, open } = await name(page); return last("compositionupdate")?.text === text && open > 100 && (dark !== shown.at(-1) || open !== marked); });
+        const now = await name(page);
+        shown.push(now.dark);
+        marked = now.open;
       }
     };
     await compose("ㅎ", "하", "한");
@@ -309,6 +325,52 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     assert.ok((await driver.read()).elements.some(({ selector }) => selector === "#name"));
     await driver.press("Escape");
   });
+  await check("an agent adds to a draft that a form has, or replaces it with one change, whatever kind of field has it", async () => {
+    await comes(() => driver.navigate(at("/draft")));
+    const drafts = async (id: string, change: () => Promise<unknown>, whole: string): Promise<(string | undefined)[]> => {
+      const before = told("draft").length, all = () => told("draft").slice(before).filter((one) => one.id === id).map(({ text }) => text);
+      await change();
+      await until(`${id} has "${whole}": ${JSON.stringify(all())}`, () => all().at(-1) === whole);
+      return all();
+    };
+    // without it, as before
+    assert.deepEqual(await drafts("line", () => driver.type(" more", { selector: "#line" }), "old line more"), ["old line more"]);
+    assert.deepEqual(await drafts("area", () => driver.type(" more", { selector: "#area", clear: false }), "old one\nold two more"), ["old one\nold two more"]);
+    for (const id of ["line", "area", "held", "rich", "keys", "empty", "mail", "secret", "spaces", "writes"]) assert.deepEqual([id, await drafts(id, () => driver.type("new", { selector: `#${id}`, clear: true }), "new")], [id, ["new"]]);
+    // by its ref, and longer than what goes there at once
+    const { elements } = await driver.read(), ref = elements.find(({ selector }) => selector === "#held")!.ref!, long = "a longer draft, ".repeat(5);
+    assert.deepEqual(await drafts("held", () => driver.type(long, { ref, clear: true }), long), [long]);
+    // in the one that has the keyboard
+    assert.deepEqual(await drafts("held", () => driver.type("last", { clear: true }), "last"), ["last"]);
+    // by a ref of the accessibility tree, which is another one than that of the read before
+    const tree = await driver.read({ accessibility: true }), [node] = /@e\d+(?= textbox "Shadowed")/.exec(tree.snapshot!)!;
+    assert.deepEqual(await drafts("shadowed", () => driver.type("new", { ref: node, clear: true }), "new"), ["new"]);
+    assert.deepEqual(await drafts("many", () => driver.type("345", { selector: "#many", clear: true }), "345"), ["345"]);
+    // one that shows something which is no number yet
+    await drafts("many", () => driver.press("e"), "");
+    assert.deepEqual(await drafts("many", () => driver.type("6", { selector: "#many", clear: true }), "6"), ["6"]);
+    // a part of an editor, and the part beside it stays
+    assert.deepEqual((await drafts("editor", () => driver.type("new", { selector: "#one", clear: true }), "new\n\nold two")), ["new\n\nold two"]);
+    // an editor in another one goes alone: Chrome says of the outer one that it has changed
+    assert.deepEqual(await drafts("outer", () => driver.type("new", { selector: "#inner", clear: true }), "old outer\n\nnew"), ["old outer\n\nnew"]);
+    // what cannot be replaced stays as it is, and nothing is sent
+    const before = told("draft").length;
+    for (const [selector, why] of [["#outer", /has other editors or fields/], ["#holds", /has other editors or fields/], ["#short", /only the beginning/], ["#deaf", /did not take the text/], ["#back", /did not take the text/], ["#stern", /did not take the text/], [".first", /does not have the keyboard/], ["#list", /no text field/], ["#day", /no text field/], ["#fixed", /only be read/], ["#leads", /does not have the keyboard/]] as const) {
+      assert.match(await driver.type("new", { selector, clear: true, submit: true }).then(() => `${selector} was typed into`, String), why);
+    }
+    // whatever those had said would have come before this: one told of what it took back, and so did the form around it. None was sent
+    assert.deepEqual(await drafts("other", () => driver.type("!", { selector: "#other" }), "old other!"), ["old other!"]);
+    assert.deepEqual(told("draft").slice(before).map(({ id }) => id), ["short", "cuts", "back", "returns", "other"]);
+    // what these do as they are drawn next may come a moment too late: they have the new text alone then, or nothing was typed
+    for (const [id, why] of [["moves", /did not let all|did not take the text/], ["shuts", /only be read|did not take the text/]] as const) {
+      const typed = await driver.type("new", { selector: `#${id}`, clear: true }).then(() => "typed", String), has = (): string | undefined => told("draft").filter((one) => one.id === id).at(-1)?.text;
+      if (typed === "typed") await until(`${id} has the new text alone`, () => has() === "new");
+      else { assert.match(typed, why); assert.equal(has(), undefined); }
+    }
+    // the next page counts what it tells from the start
+    heard = [];
+    await comes(() => driver.navigate(at("/")));
+  });
   await check("a page that the agent hands over waits for the person who is at another pane, also once its turn is over", async () => {
     const terminal = sdk.terminals.get(pane), group = page.locator(".agents h3", { hasText: /^응답 필요\s*1$/ }), note = page.getByRole("region", { name: "다른 패널의 소식" }), done = page.locator(".agents h3", { hasText: /^완료/ });
     await page.goto(`${hub.origin}/pane/${encodeURIComponent(other)}`);
@@ -345,7 +407,7 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await until("the last press", () => last("click")?.id === "go");
     await assert.rejects(driver.read());
     assert.deepEqual([heardOf, waits.ended()], [false, false]);
-    await button(page, "다 했어요").click();
+    await handsBack(page);
     const from = performance.now(), { control } = await hears, after = Math.round(performance.now() - from);
     assert.equal(control?.holder, "agent");
     const says = await waits.says;
@@ -354,7 +416,7 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await driver.press("Escape");
     return `asked for ${Math.round(asked)} ms after the call; heard ${after} ms after the press: ${says.trim().split("\n")[0]}`;
   });
-  const sites = signInSites(), windows = (): Promise<number> => button(page, "창 닫기").count();
+  const sites = signInSites(), windows = async (): Promise<number> => Math.max(0, await tabs(page).count() - 1);
   await check("the agent hands over a sign-in with another site, the person signs in in its window, and the agent goes on as who they are", async () => {
     await driver.navigate(sites.shop);
     const led = await driver.click("#leads");
@@ -379,7 +441,7 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await until("its window is gone", async () => await windows() === 0);
     await until("a picture of the page", () => sharp(page));
     await saveEvidence(page, evidence, "live-signed-in.png");
-    await button(page, "다 했어요").click();
+    await handsBack(page);
     await button(page, "넘겨받기").waitFor();
     const { text, window } = await driver.read();
     assert.match(text, /Kim is signed in/);
@@ -397,7 +459,7 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await until("a picture of its size", () => sharp(page));
     await page.mouse.click(...await on(page, 100, 130));
     await page.getByRole("heading", { name: "Example accounts" }).waitFor();
-    await button(page, "창 닫기").click();
+    await closesTab(page);
     await page.getByRole("heading", { name: "Shop, and its window is closed" }).waitFor();
     assert.equal(await windows(), 0);
     await button(page, "돌려주기").click();
@@ -426,15 +488,18 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await line.cuts();
     await composes("한");
     await ends("한");
-    await until("it is whole", () => told("compositionend").length === 1);
+    await until("it is whole", () => names("/opens").length === 4 && told("compositionend").length > 0);
+    // in a window Chrome ends it as the other one comes, and what follows goes over that
+    const whole = told("compositionend").length;
+    assert.ok(whole === 1 || process.env["OVIS_BROWSER_WINDOW"] === "1", `it ended ${whole} times`);
     assert.deepEqual([names("/opens"), names("/window")], [["ㅎ", "하", "한", "한"], []]);
     await page.mouse.click(...await on(page, 100, 60));
     await until("the press there", () => last("click")?.page === "/window");
     await composes("글");
     await ends("글");
-    await until("the next one is there", () => names("/window").at(-1) === "글" && told("compositionend").length === 2);
+    await until("the next one is there", () => names("/window").at(-1) === "글" && told("compositionend").length > whole);
     assert.equal(names("/opens").length, 4);
-    await button(page, "창 닫기").click();
+    await closesTab(page);
     await button(page, "돌려주기").click();
     await button(page, "넘겨받기").waitFor();
   });
@@ -444,12 +509,12 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     for (const text of ["ㅎ", "하"]) await word.composes(text);
     await sees("/window");
     await word.ends("하");
-    await until("the word is whole", () => told("compositionend").length === 1);
+    await until("the word is whole", () => names("/opens").length === 3 && told("compositionend").length > 0);
     // it closes while there is no connection, and once there is one, there is no picture yet of what is behind it
     await line.away(true);
     ends.resolve();
     await until("the window has closed", () => told("closed").length === 1);
-    await line.unheard(false);
+    assert.ok(await line.unheard(false) > 0, "the PC was kept from hearing something");
     await line.held(true);
     await line.away(false);
     await until("they are told", async () => await windows() === 0);
@@ -701,11 +766,33 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await row(framed).click();
     await says(...given);
     await framed.waitFor({ state: "detached" });
-    await button(page, "다 했어요").click();
+    await handsBack(page);
     await button(page, "넘겨받기").waitFor();
     assert.match((await driver.read({ selector: "#says" })).text, /beside 이력서\.pdf/);
     await comes(() => driver.navigate(at("/")));
     await until("nothing waits there any more", async () => await page.locator(".agents h3", { hasText: /^응답 필요/ }).count() === 0);
+  });
+  await check("an agent gives a form the files that it asks for, in a frame of another site too, and none that Ovis keeps to itself", async () => {
+    const before = form.said.length, says = async (...all: string[]): Promise<void> => { await until(all.join(), () => form.said.length >= before + all.length).catch(() => undefined); assert.deepEqual(form.said.slice(before), all); };
+    const cv = join(hub.home, "서류", "이력서.pdf"), secret = join(hub.home, "서류", ".env");
+    await Bun.write(cv, "on the PC");
+    await Bun.write(secret, "KEY=1");
+    await comes(() => driver.navigate(form.url));
+    const asks = async (): Promise<string> => { const pressed = await driver.click("#cv"); assert.ok(pressed.kind === "done" && pressed.file, JSON.stringify(pressed)); return pressed.file.id; };
+    const id = await asks();
+    await assert.rejects(driver.giveFiles(id, [secret]), /gives no page keys/);
+    const given = await driver.giveFiles(id, [cv]);
+    assert.ok(given.kind === "done" && !given.file, JSON.stringify(given));
+    await says("cv 이력서.pdf says on the PC");
+    await assert.rejects(driver.giveFiles(id, [cv]), /asks for that file any more/);
+    await driver.screenshot();
+    // at once after the picture, while they see the page sharper than that is (#8902)
+    const framed = await driver.click({ x: 60, y: 530 });
+    assert.ok(framed.kind === "done" && framed.file, JSON.stringify(framed));
+    assert.match(framed.file.from, /^localhost/);
+    await driver.giveFiles(framed.file.id, [cv]);
+    await says("cv 이력서.pdf says on the PC", "beside 이력서.pdf says on the PC");
+    await comes(() => driver.navigate(at("/")));
   });
   await check("a file on its way gets to the field that they chose it for, though a window comes in front meanwhile and asks something", async () => {
     const card = page.getByRole("dialog", { name: new URL(form.url).host }), before = form.said.length, held = Promise.withResolvers<void>(), pieces = "**/browser/pieces?*";
@@ -729,7 +816,7 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await card.waitFor({ state: "detached" });
     await page.unroute(pieces);
     await page.getByRole("heading", { name: "Terms" }).waitFor();
-    await button(page, "창 닫기").click();
+    await closesTab(page);
     await page.getByRole("heading", { name: "Order" }).waitFor();
     await button(page, "돌려주기").click();
     await button(page, "넘겨받기").waitFor();

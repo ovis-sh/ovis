@@ -5,7 +5,7 @@ export const agentsWords: AgentsSettingsWords = {
   loading: "불러오는 중…", tryAgain: "다시 시도", cancel: "취소", apply: "적용", copy: "복사", copied: "복사됨",
   default: "기본값", reset: "재설정", off: "끄기", custom: "직접 입력", offline: "오프라인",
   pcOffline: (pc) => `${pc}에 연결할 수 없습니다. 이 PC가 오프라인인 동안에는 변경을 저장할 수 없습니다.`,
-  scopeNewSessions: (pc) => `${pc}에 저장되어 모든 기기에 적용됩니다. Ovis에서 새로 시작하는 세션부터 적용되며 이미 실행 중인 에이전트는 바뀌지 않습니다.`,
+  scopeNewSessions: "모든 기기에서, Ovis로 새로 시작하는 세션부터 적용됩니다. 실행 중인 에이전트는 바뀌지 않습니다.",
   scopeAllDevices: (pc) => `${pc}에 저장되어 모든 기기에 적용됩니다.`,
   agents: {
     onThisPc: "이 PC", pcPicker: "PC", checkAgain: "다시 확인", checking: "확인 중…",
@@ -41,13 +41,14 @@ export const agentsWords: AgentsSettingsWords = {
   },
   browser: {
     pages: "웹 페이지", pressLast: "마지막 버튼은 내가 누르기", pressLastNote: "에이전트에게 알려 주는 규칙이며, 누르지 못하게 막는 장치는 아닙니다.",
-    pressLastDesc: "결제·지원·게시·삭제의 마지막 버튼 앞에서 에이전트가 화면을 나에게 넘깁니다. 끄면 다음에 여는 페이지부터 에이전트가 직접 누를 수 있습니다. 로그인과 인증 코드는 따로 맡기지 않으면 그대로 내가 합니다.",
+    pressLastDesc: "켜면 결제·지원·게시·삭제의 마지막 버튼 앞에서 에이전트가 화면을 나에게 넘깁니다. 끄면 내가 바로 그 일을 시켰을 때 에이전트가 마지막 버튼까지 직접 누릅니다. 바꾼 설정은 에이전트가 다음에 페이지를 맡을 때부터 적용됩니다. 로그인과 인증 코드는 따로 맡기지 않으면 그대로 내가 합니다.",
   },
   models: {
     agent: "에이전트", model: "모델", effort: "추론 강도", unavailable: "사용 불가",
     invalidModel: "띄어쓰기 없는 모델 이름 하나를 적으세요.", notInstalled: "설치되지 않음", signedOut: (agent) => `${agent}에 로그인하면 모델 목록이 보여요`,
   },
   usage: {
+    goOn: "사용 한도가 풀리면 이어서 하기", goOnNote: "한도 때문에 턴이 끝난 에이전트에게, 한도가 풀리고 2분 뒤에 이어서 하라고 한 번 말합니다.", goOnDesc: "그 사이 누가 메시지를 보냈거나 한도가 하루 넘게 이어지면 말하지 않습니다. 언제 이어서 하는지는 채팅에 나오고, 거기서 취소할 수 있습니다.",
     planLimits: "요금제 사용량 표시", planLimitsDesc: "요금제 한도를 미터로 보여 주며 모든 기기에 함께 적용됩니다. 사용량은 이미 쓴 비율을, 남은 양은 남은 비율을 보여 주고, 끄기는 미터를 숨깁니다.",
     used: "사용량", remaining: "남은 양", readFrom: "사용량 출처 PC", readFromDesc: "연결된 PC들의 사용량을 하나로 합쳐 보거나 특정 PC 한 대만 선택합니다. 오프라인인 PC는 마지막으로 알린 사용량을 보여 주고, 목록에서 지운 PC는 이 PC의 사용량으로 대신합니다.",
     allPcs: "모든 PC", thisPc: "이 PC", limitShown: "표시할 한도", limitShownDesc: "미터에 먼저 보일 한도를 주간 한도와 5시간 세션 한도 중에서 고릅니다. 그 한도가 없는 계정은 가장 먼저 바닥날 한도를 보여 줍니다.",

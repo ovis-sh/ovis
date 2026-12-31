@@ -3,7 +3,7 @@ import type { Locator, Page } from "playwright-core";
 import type { Change, Pane, Pc, Workspace } from "../../../packages/wire/v1.ts";
 import { projectNextSettings } from "../../../packages/wire/preferences.ts";
 import type { ScriptedPc } from "./server.ts";
-import { enters, gone, openList, picks, see, tap, until, type Ways } from "./ways.ts";
+import { acts, enters, gone, openList, picks, see, tap, until, type Ways } from "./ways.ts";
 import { chosen, fingers, middle, typing } from "./ways.terminal.ts";
 
 const PC = { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 } };
@@ -95,7 +95,7 @@ async function closesAlone(page: Page, pc: ScriptedPc, press: (name: string) => 
   await see(asks(page).getByText("The workspaces of its 2 worktrees stay open."));
   await asks(page).getByRole("button", { name: "Close workspace", exact: true }).click();
   await gone(asks(page));
-  deepEqual(pc.layouts, [{ do: "close_workspace", workspace: "checkout" }]);
+  deepEqual(pc.layouts, [{ do: "close_workspace", workspace: "checkout", run: "first" }]);
   await gone(row(page, "workspace", "|checkout"));
   await see(row(page, "workspace", "|stock"));
   await see(row(page, "workspace", "|refund"));
@@ -487,12 +487,17 @@ export const MENU_WAYS: Ways = {
     const box = page.locator(".composer textarea"), checkout = row(page, "workspace", "|checkout");
     await come(page);
     await box.focus();
-    deepEqual(await menuOf(page, checkout), ["Rename workspace", "Close group", "Collapse"]);
+    deepEqual(await menuOf(page, checkout), ["Rename workspace", "Close group"]);
+    // desktop workspace menus start directly at actions and highlight the row instead of repeating its name and path
+    equal(await menu(page).getByText("checkout-api").count(), 0);
+    equal(await menu(page).getByText(/\/home\/me\/shop/).count(), 0);
+    await see(checkout.and(page.locator("[data-asked]")));
     // the button that asked for it is let go of over it, and presses nothing there
     await entry(page, "Close group").hover();
     await page.mouse.up({ button: "right" });
     await page.keyboard.press("Escape");
     await gone(menu(page));
+    equal(await page.locator("[data-asked]").count(), 0);
     ok(await box.evaluate((box) => box === document.activeElement));
     // a click elsewhere closes it, and is for nothing that stands there; a right click asks there
     await menuOf(page, checkout);
@@ -503,13 +508,13 @@ export const MENU_WAYS: Ways = {
     await menuOf(page, checkout);
     await page.mouse.click(...await middle(row(page, "agent", "|export")), { button: "right" });
     await see(entry(page, "Rename tab"));
+    equal(await page.locator("[data-asked]").count(), 0);
     await page.keyboard.press("Escape");
-    await menuOf(page, checkout);
-    await entry(page, "Collapse").click();
+    await page.getByRole("button", { name: "Worktrees of checkout-api" }).click();
     await gone(row(page, "workspace", "|refund"));
-    deepEqual((await menuOf(page, checkout)).at(-1), "Expand");
-    await entry(page, "Expand").click();
+    await page.getByRole("button", { name: "Worktrees of checkout-api" }).click();
     deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["Rename workspace", "Close workspace"]);
+    await see(row(page, "workspace", "|refund").and(page.locator("[data-asked]")));
     await page.keyboard.press("Escape");
     equal(pc.layouts.length, 0);
     await menuOf(page, checkout);
@@ -517,7 +522,8 @@ export const MENU_WAYS: Ways = {
     await see(asks(page).getByText(/2 worktrees close with it.*All 6 terminals/));
     await asks(page).getByRole("button", { name: "Close" }).click();
     await until(() => pc.layouts.length === 3);
-    deepEqual(pc.layouts, ["stock", "refund", "checkout"].map((workspace) => ({ do: "close_workspace", workspace })));
+    // each says what it is closed with: its PC looks whether it still belongs there
+    deepEqual(pc.layouts, ["stock", "refund", "checkout"].map((workspace) => ({ do: "close_workspace", workspace, repo: "/home/me/shop/.git", run: "first" })));
     // nobody stays at a pane that is gone
     await until(() => new URL(page.url()).pathname === "/");
   } },
@@ -543,7 +549,7 @@ export const MENU_WAYS: Ways = {
     pc.put(...trees);
     await until(async () => !await has());
     pc.put({ ...pc.entities.get("pc") as Pc, runtime: "herdr-core" });
-    await until(async () => { const has = (await menuOf(page, checkout)).join(); await page.keyboard.press("Escape"); await gone(menu(page)); return has === "Rename workspace,Close group,Close workspace,Collapse"; });
+    await until(async () => { const has = (await menuOf(page, checkout)).join(); await page.keyboard.press("Escape"); await gone(menu(page)); return has === "Rename workspace,Close workspace,Close group"; });
     await closesAlone(page, pc, async (name) => { await menuOf(page, checkout); await entry(page, name).click(); });
     equal(new URL(page.url()).pathname.startsWith("/pane/count"), true);
   } },
@@ -558,7 +564,8 @@ export const MENU_WAYS: Ways = {
     withTrees(pc);
     await open("/pane/pay");
     const checkout = row(page, "workspace", "|checkout");
-    deepEqual(await menuOf(page, checkout), ["Rename workspace", "Close group", "New worktree", "Open worktree…", "Collapse"]);
+    deepEqual(await menuOf(page, checkout), ["New worktree", "Open worktree…", "Rename workspace", "Close group"]);
+    equal(await menu(page).getByRole("separator").count(), 2);
     await entry(page, "New worktree").click();
     await see(page.getByRole("heading", { name: "New worktree · checkout-api" }));
     ok(/^worktree\/[a-z]+-[a-z]+-[0-9a-f]{4}$/.test(await field(page, "Branch").inputValue()));
@@ -608,6 +615,96 @@ export const MENU_WAYS: Ways = {
     await page.getByRole("button", { name: /^Detached HEAD/ }).click();
     await until(() => pc.layouts.length === 3);
     deepEqual(pc.layouts[2], { do: "open_worktree", workspace: "checkout", path: "/home/me/old" });
+  } },
+
+  "a worktree form that is opened again has its branch as it was left, there to be typed over, before its PC has told of its agents": { ...PC, async walk({ page, pc, open }) {
+    withTrees(pc);
+    pc.agents = pc.agents.map((one) => one.id === "claude" ? { ...one, first: true } : one);
+    // nobody chooses the agent here: it is the one of the last work
+    await page.addInitScript(() => localStorage.setItem("ovis:new-session-agent", "claude"));
+    await open("/pane/pay");
+    const checkout = row(page, "workspace", "|checkout"), branch = field(page, "Branch"), first = field(page, "First message (optional)");
+    const begins = async (): Promise<void> => { await menuOf(page, checkout); await entry(page, "New worktree").click(); await see(make(page)); };
+    await begins();
+    await first.fill("Fix the login error");
+    const left = await branch.inputValue();
+    ok(left.startsWith("worktree/fix-login-error-"), left);
+    await page.keyboard.press("Escape");
+    await gone(make(page));
+    const told = Promise.withResolvers<void>();
+    pc.agentsWait = told.promise;
+    await begins();
+    const early = await branch.inputValue();
+    told.resolve();
+    await until(() => make(page).isEnabled());
+    const late = await branch.inputValue();
+    await page.keyboard.type("mine");
+    deepEqual([early, late, await branch.inputValue()], [left, left, "mine"]);
+    // what was thrown away or made is not proposed again
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await gone(make(page));
+    await begins();
+    await until(() => make(page).isEnabled());
+    const next = await branch.inputValue();
+    ok(next.slice(-4) !== left.slice(-4), `${next} after ${left}`);
+    await first.fill("Fix the payment");
+    await page.keyboard.press("Escape");
+    await gone(make(page));
+    await begins();
+    await until(() => make(page).isEnabled());
+    equal(await branch.inputValue(), `worktree/fix-payment-${next.slice(-4)}`);
+    await make(page).click();
+    await until(() => /\/pane\/new\d+/.test(page.url()));
+    await begins();
+    await until(() => make(page).isEnabled());
+    deepEqual([await first.inputValue(), (await branch.inputValue()).slice(-4) === next.slice(-4)], ["", false]);
+  } },
+
+  "a worktree is called by its first message, but for what somebody wrote": { ...PC, async walk({ page, pc, open }) {
+    withTrees(pc);
+    pc.agents = pc.agents.map((one) => one.id === "claude" ? { ...one, first: true } : one);
+    await open("/pane/pay");
+    const checkout = row(page, "workspace", "|checkout"), branch = field(page, "Branch"), name = field(page, "Name"), first = field(page, "First message (optional)");
+    await menuOf(page, checkout);
+    await entry(page, "New worktree").click();
+    await picks(page, "Claude Code");
+    const proposed = await branch.inputValue(), end = proposed.slice(-4);
+    await first.fill("Please fix the login error");
+    equal(await branch.inputValue(), `worktree/fix-login-error-${end}`);
+    equal(await name.inputValue(), "Please fix the login error");
+    await first.fill("로그인 오류 고쳐줘");
+    deepEqual([await branch.inputValue(), await name.inputValue()], [`worktree/로그인-오류-고쳐줘-${end}`, "로그인 오류 고쳐줘"]);
+    await first.fill("");
+    deepEqual([await branch.inputValue(), await name.inputValue()], [proposed, proposed.replace("/", "-")]);
+    // a name of one's own stays, and the branch still follows; both wait for whoever looks something up
+    await name.fill("Mine");
+    await first.fill("Fix the login error");
+    await page.keyboard.press("Escape");
+    await gone(make(page));
+    // until the PC has told which of its agents hear a first message the branch has only its proposal, and nothing is made of that, not with Enter either
+    const told = Promise.withResolvers<void>(), before = pc.layouts.length;
+    pc.agentsWait = told.promise;
+    await menuOf(page, checkout);
+    await entry(page, "New worktree").click();
+    await see(make(page));
+    ok(await make(page).isDisabled());
+    for (const one of [branch, name]) await one.press("Enter");
+    await Bun.sleep(300);
+    deepEqual([pc.layouts.length, await make(page).isVisible()], [before, true]);
+    told.resolve();
+    await until(() => make(page).isEnabled());
+    deepEqual([await branch.inputValue(), await name.inputValue()], [`worktree/fix-login-error-${end}`, "Mine"]);
+    await make(page).click();
+    await until(() => /\/pane\/new\d+/.test(page.url()));
+    const { start, ...made } = pc.layouts.at(-1) as unknown as { start: { agent: string; first: { text: string } } };
+    deepEqual([made, start.agent, start.first.text], [{ do: "new_worktree", workspace: "checkout", branch: `worktree/fix-login-error-${end}`, name: "Mine" }, "claude", "Fix the login error"]);
+    // the next one begins with a proposal of its own, and a branch of one's own stays
+    await menuOf(page, checkout);
+    await entry(page, "New worktree").click();
+    ok(/^worktree\/[a-z]+-[a-z]+-[0-9a-f]{4}$/.test(await branch.inputValue()));
+    await branch.fill("fix/mine");
+    await first.fill("Fix the payment");
+    deepEqual([await branch.inputValue(), await name.inputValue()], ["fix/mine", "fix-mine"]);
   } },
 
   "what is typed as a worktree is opened that has an agent in it already goes to no agent": { ...PC, async walk({ page, pc, open }) {
@@ -726,23 +823,27 @@ export const MENU_WAYS: Ways = {
     await until(() => new URL(page.url()).pathname === "/pc/mini/new");
   } },
 
-  "a file that the PC does not take is named beside its message, and both go once, with another press": { ...PC, async walk({ page, pc, open }) {
+  "a file that the PC does not take is named beside its message, with the reason, and both go once, with another press (#4612)": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const fetch = pc.fetch.bind(pc), box = page.locator(".composer textarea"), mine = page.locator(".mine", { hasText: "read this" });
-    let refuses = true;
-    pc.fetch = async (request, path, query, behind) => refuses && path.endsWith("/pieces") ? Response.json({ error: { code: "failed", message: "The disk is full" } }, { status: 507 }) : fetch(request, path, query, behind);
+    let refuses = true, code = "no_room";
+    pc.fetch = async (request, path, query, behind) => refuses && path.endsWith("/pieces") ? Response.json({ error: { code, message: "The folder is on a disk that sleeps" } }, { status: 500 }) : fetch(request, path, query, behind);
     await open("/pane/pay/chat");
     await see(box);
     await page.locator("input[type=file]").setInputFiles({ name: "report.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(100) });
     await box.fill("read this");
     await page.getByRole("button", { name: "Send", exact: true }).click();
-    await see(mine.getByText("Not sent."));
+    await see(mine.getByText("Not sent: the PC's disk is full. Make room there, then send this again."));
     await see(mine.getByText("report.pdf"));
+    // one for which there are no words here is told in the PC's own
+    code = "of a later one";
+    await mine.getByRole("button", { name: "Try again" }).click();
+    await see(mine.getByText("Not sent: the PC did not take an attached file (The folder is on a disk that sleeps)."));
     deepEqual(pc.typed, []);
     refuses = false;
     await mine.getByRole("button", { name: "Try again" }).click();
     await until(() => pc.typed.length > 0);
-    await gone(mine.getByText("Not sent."));
+    await gone(mine.getByText("Not sent"));
     deepEqual([pc.typed, pc.uploads], [["pay gets read this /shop/.ovis/report.pdf"], [{ name: "report.pdf", size: 100 }]]);
   } },
 
@@ -1118,7 +1219,8 @@ export const MENU_WAYS: Ways = {
     await until(async () => await box.inputValue() === "then the refund mail");
     equal(new URL(page.url()).pathname, "/pane/pay/chat");
     // each says where it is, those of the same workspace first
-    await menuOf(page, page.getByRole("log").first().or(page.locator(".scroller").first()));
+    // at the agent's name, where no link has a menu of its own
+    await menuOf(page, page.getByRole("log").locator("[data-who]").last());
     await entry(page, "Bring pane here…").click();
     await see(menu(page).getByText("Bring a pane right of 결제 중복 막기"));
     deepEqual((await menu(page).getByRole("menuitem").allInnerTexts()).map((text) => text.replace(/\s*\n\s*/, ": ")), ["재고 세기: Tab 1", "내보내기 버튼: checkout-api · Tab 1", "재시도 테스트: checkout-api · Tab 2", "환불 단추 만들기: 환불 화면"]);
@@ -2114,7 +2216,7 @@ export const MENU_WAYS: Ways = {
       return page.getByRole("textbox", { name: "New file" });
     } },
     "a device": { at: "/settings/environments", find: async (page: Page) => {
-      await page.getByRole("button", { name: "Rename Old phone" }).click();
+      await acts(page, "Old phone", "Rename");
       return page.getByRole("textbox", { name: "Device name" });
     } },
     "a group of agents": { at: "/settings/experimental", find: async (page: Page) => {
@@ -4098,6 +4200,36 @@ export const MENU_WAYS: Ways = {
     await until(async () => await proposes() === words);
     equal(await box.inputValue(), "");
     deepEqual(pc.typed, [`pay gets ${words}`, "pay gets something else"]);
+  } },
+
+  "what an agent proposes to say next is taken on a phone by a finger that goes along the empty box, and by nothing else it does there (#4251)": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const words = "run the tests", box = page.locator(".composer textarea");
+    pc.change("pay", { status: "done", suggestion: words });
+    await open("/pane/pay/chat");
+    await until(async () => await box.getAttribute("placeholder") === words);
+    /** From its middle, so far along it and down. */
+    const goes = async (along: number, down = 0): Promise<string> => {
+      const [x, y] = await middle(box);
+      await fingers(page, Array.from({ length: 9 }, (_, step) => ({ 1: [x + along * step / 8, y + down * step / 8] as [number, number] })));
+      await settles(page);
+      return box.inputValue();
+    };
+    await box.tap();
+    deepEqual([await box.inputValue(), await goes(-120), await goes(30), await goes(60, 120)], ["", "", "", ""]);
+    equal(await goes(120), words);
+    // it waits there for whoever sends it, or writes on
+    equal(pc.typed.length, 0);
+    await box.fill("no, wait");
+    equal(await goes(120), "no, wait");
+    await box.fill("");
+    equal(await goes(120), words);
+    await page.locator(".composer").getByRole("button", { name: "Send", exact: true }).tap();
+    await until(() => pc.typed.length === 1);
+    deepEqual(pc.typed, [`pay gets ${words}`]);
+    // the one that was answered stands there no more for a finger either
+    await until(async () => await box.getAttribute("placeholder") !== words);
+    equal(await goes(120), "");
   } },
 
   "a held message that the browser's store does not give out holds up none behind it, and goes once it does": { ...PC, on: "chromium", async walk({ page, pc, open }) {

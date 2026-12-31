@@ -13,7 +13,7 @@ export const ja: Words = {
   pages: "アーティファクト", pagesOf: (n) => `アーティファクト ${n} 件`,
   sides: "サイド会話", sidesOf: (n) => `サイド会話 ${n} 件`, followUps: (n) => `追加の質問 ${n} 件`, sideIs: { running: "回答中", cancelled: "キャンセル", interrupted: "中断", error: "失敗" }, sidesLeft: "一部のサイド会話は表示されていません。ターミナルではすべて表示されます。",
   plan: "計画", behind: "バックグラウンドタスク", planAndBehind: "計画とバックグラウンドタスク", doneOf: (done, all) => `${all} 件中 ${done} 件完了`, run: (n) => `バックグラウンドタスク ${n} 件`,
-  noneRuns: "現在実行中のものはありません", ended: (n) => `最近終了 ${n} 件`, states: { runs: "実行中", now: "進行中", open: "待機中", done: "完了", failed: "失敗", cancelled: "キャンセル", lost: "消失", unknown: "状態不明" },
+  noneRuns: "現在実行中のものはありません", ended: (n) => `最近終了 ${n} 件`, states: { runs: "実行中", now: "進行中", open: "待機中", done: "完了", failed: "失敗", cancelled: "キャンセル", lost: "消失", unknown: "状態不明", over: "終了" },
   goal: "目標", goalIs: { active: "進行中", paused: "一時停止", blocked: "停滞中", limited: "上限に到達", done: "達成", unknown: "状態不明" }, kinds: { helper: "ヘルパー", command: "コマンド", monitor: "監視", workflow: "ワークフロー" }, tokens: (n) => `${n} トークン`,
   worked: (time, whole) => whole ? `作業時間 ${time}` : `作業時間 ${time} 以上`, transcript: (size) => `記録 ${size}`,
   handed: "委任したタスク", handedMany: (open, over) => [open > 0 && `委任 ${open} 件`, over > 0 && `終了 ${over} 件`].filter(Boolean).join("、"), handedTo: (agent) => `${agent} に委任`, handedBy: (agent) => `${agent} からのタスク`, anAgent: "エージェント",
@@ -23,5 +23,5 @@ export const ja: Words = {
   findInChat: "会話を検索", findPlaceholder: "メッセージと回答を検索…", findsWhat: "自分のメッセージと回答から語を探します。以前のメッセージも含みます。", atLeast: (n) => `${n} 文字以上入力してください。`, searching: "以前のメッセージを検索中…", you: "あなた", tryAgain: "再試行",
   searchedAll: "会話全体を検索しました。", newestFinds: (n) => `最新の一致 ${n} 件を表示しています。`, noFinds: "これを含むメッセージや回答はありません。", searchFailed: "会話を検索できませんでした。", conversationGone: "検索中に会話が置き換えられました。", noRecord: "この会話は Ovis が読み取れる場所に保存されていないため、検索できません。",
   olderFind: "前の一致", newerFind: "次の一致", allFinds: "すべての一致", loadsEarlier: "以前のメッセージを読み込み中…", notThere: "このメッセージはもう会話にありません。", earlierFailed: "以前のメッセージを読み込めませんでした。",
-  openedPage: "ページを開きました", usesBrowser: "ブラウザーを使用中", usesOwn: (pc) => `${pc} の自分の Chrome を使用中`, showInOld: "以前の Ovis で表示", copyPicture: "画像をコピー", pictureCopied: "画像をコピーしました。", pictureNotCopied: "画像をコピーできませんでした。", previousPicture: "前の画像", nextPicture: "次の画像", putAway: "閉じる",
+  openedPage: "ページを開きました", usesBrowser: "ブラウザーを使用中", usesOwn: (pc) => `${pc} の自分の Chrome を使用中`, showInOld: "以前の Ovis で表示", copyPicture: "画像をコピー", previousPicture: "前の画像", nextPicture: "次の画像", putAway: "閉じる",
 };

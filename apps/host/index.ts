@@ -14,6 +14,7 @@ import { RelayReceiptIds } from "./services/machines/machine-relay.ts";
 import { nextHost } from "./services/machines/next-pcs.ts";
 import { randomUUID } from "node:crypto";
 import { OrderSequence } from "./platform/order-sequence.ts";
+import { stateDirNames } from "./platform/update-state.ts";
 import { accessSync, chmodSync, constants, lstatSync, rmSync, statSync } from "node:fs";
 import { serverUrl } from "./herdr-core/core-lock.ts";
 import { nextOvis } from "./herdr-core/next.ts";
@@ -27,17 +28,20 @@ import { readDeviceRegistry, type StoredDevice } from "./services/access/device-
 import { PreferenceStore } from "./services/preferences.ts";
 import { readOmpHeldFilesSetting } from "./agents/omp/omp.ts";
 import { readAgentAliases, useApprovalHub } from "./panes/agent-launch.ts";
-import { ApprovalHub } from "./approvals/hub.ts";
+import { ApprovalHub, relayCommand } from "./approvals/hub.ts";
 import { useTerminalCommandDeps } from "./pane-models/type-command.ts";
 import { endLeftoverAcpKeepers } from "./services/acp-leftovers.ts";
 
-import { driverApprovals } from "./agents/agent-driver.ts";
+import { agentDriver, driverApprovals } from "./agents/agent-driver.ts";
 import { CodexServers, codexSession } from "./approvals/codex-servers.ts";
 import { SeenStore } from "./services/notify/seen.ts";
 import { BrowserControls } from "./services/browser/browser-control.ts";
 import { ownChromes } from "./services/browser/own-reached.ts";
 import { BrowserPanels } from "./services/browser/browser-panels.ts";
+import { handsOf } from "./services/browser/page-hands.ts";
 import { AGENT_BROWSER_DIR, AgentBrowser } from "./services/browser/headless-page.ts";
+import { virtualScreen } from "./services/browser/virtual-screen.ts";
+import { ensureManagedChrome } from "./services/browser/managed-chrome.ts";
 import { nextPages } from "./services/browser/next-pages.ts";
 import type { SeenFinish } from "../../packages/protocol/seen.ts";
 import { TailnetIdentitySource } from "./services/access/tailscale.ts";
@@ -48,13 +52,13 @@ import { agentCatalogFor } from "./routes/agent-catalog-routes.ts";
 import { AGENT_CATALOG, catalogPlatform } from "../../packages/protocol/agent-catalog.ts";
 import { AgentInstaller } from "./panes/agent-catalog-install.ts";
 import { herdrSocketPath, ping } from "./herdr/client.ts";
-import { coreConnection, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, runtime, type RuntimeAgents, setRuntime, startCoreConfig, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
+import { coreComesUp, coreConnection, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, runtime, type RuntimeAgents, setRuntime, startCoreConfig, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
 import { platformProcesses, ResumeReports } from "./agents/resume-report.ts";
 import { opencodeDatabasePath, opencodeRootSessions, opencodeSessionsTitled, opencodeTabsOn } from "./agents/opencode/opencode.ts";
 import { processEnvironment } from "./agents/letta/letta-store.ts";
 import { capabilities } from "./runtime/capabilities.ts";
-import { chooseRuntime, runtimeService, type RuntimeChoice, type RuntimeService } from "./herdr-core/runtime-choice.ts";
-import { startChosenRuntime } from "./herdr-core/runtime-start.ts";
+import { chooseRuntime, runtimeService, runtimeTraces, type RuntimeChoice, type RuntimeService } from "./herdr-core/runtime-choice.ts";
+import { retryCore, startChosenRuntime } from "./herdr-core/runtime-start.ts";
 import { answeredTerminalEnv } from "./herdr-core/terminal-env.ts";
 import { moveService, type HcInstaller } from "./services/machines/runtime-move-service.ts";
 import { moveLockPath } from "./services/machines/runtime-move-lock.ts";
@@ -94,7 +98,12 @@ import { carryPin, lockedBefore, nextPins } from "./services/next-pins.ts";
 import { nextStopped } from "./services/next-stopped.ts";
 import { Telemetry } from "./services/telemetry.ts";
 import { UsageService } from "./services/usage/usage.ts";
+import { goesOnWith } from "../../packages/wire/preferences.ts";
+import { concealed } from "../../packages/wire/secrets.ts";
 import { createSystemSampler } from "./services/system-stats.ts";
+import { keepsAwake } from "./services/power/keep-awake.ts";
+import { awakeHold } from "./platform/awake-hold.ts";
+import { powerSource } from "./platform/power-source.ts";
 import { CLIProxyService } from "./services/usage/cliproxy.ts";
 import { CLIProxyRoutes } from "./routes/cliproxy-routes.ts";
 import { UsageLoginService } from "./services/usage/usage-login.ts";
@@ -116,7 +125,7 @@ import { accessEnds, alertAccess, choicesOf, deviceOf, wishesOf } from "./routes
 import { handleRequest, type RequestServices, type ServerContext } from "./routes/dispatch.ts";
 import type { ServerOptions } from "./routes/server-options.ts";
 import { catalogLocate, startSideQuestions } from "./panes/side-question.ts";
-import { proving } from "./panes/next-held.ts";
+import { omoIn, proving } from "./panes/next-held.ts";
 import { lanHttpsCertificate, lanHttpsConfig, privateLanAddresses, privateLanPeer } from "./services/access/lan-https.ts";
 
 export const SUBMIT_DELAY_MS = 120;
@@ -567,7 +576,7 @@ export function createServer(
   const carry = (pc: string, from: string, to: string): void => { try { carryPin(preferences, pc, from, to); } catch (error) { console.warn(`preferences: could not carry the pin of ${from} to ${to}:`, error); } };
   /** made below, once there are panels: the core asks it which agents wait for their person in a page */
   let browserControls: BrowserControls | null = null;
-  const core = createCore({ shellAgents, options: { ...options, codexServers, stateDir, openCodeState, orderSequence, ...(options.profile === "machine" ? { herdrFailure: machineFailure } : {}), serverId: () => ovisRelay.serverId(), seenMoved: (from, to, renumber) => { carry(LOCAL_MACHINE, from, to); void seen.moved(LOCAL_MACHINE, from, to, renumber).catch((error) => console.warn("seen: could not carry local reads:", error)); },
+  const core = createCore({ shellAgents, options: { ...options, conceals: concealed, codexServers, stateDir, openCodeState, orderSequence, ...(options.profile === "machine" ? { herdrFailure: machineFailure } : {}), serverId: () => ovisRelay.serverId(), seenMoved: (from, to, renumber) => { carry(LOCAL_MACHINE, from, to); void seen.moved(LOCAL_MACHINE, from, to, renumber).catch((error) => console.warn("seen: could not carry local reads:", error)); },
     hookContextOf: (paneId, kind) => approvals.contextOf(paneId, kind),
     observeHookAgent: (paneId, kind) => approvals.observeContextAgent(paneId, kind),
     resetLocalPaneBindings: () => { approvals.forgetPanes(); codexServers.forgetPanes(); },
@@ -707,12 +716,17 @@ export function createServer(
   // an agent's control of a panel's page goes with its pane and the panel (BrowserControls.observe); its page is a tab
   // of the agent's browser, on the agent profile kept in this server's state folder, which the agent may also reach by
   // the DevTools Protocol on a loopback port of its own (agent-cdp-server.ts)
-  const chromes = browserPanels && machines ? ownChromes(stateDir, machines, (...ends) => { browserControls?.endsOwn(...ends); }, process.env, process.platform, () => { const { phase, relay } = ovisRelay.status(); return phase === "online" ? relay : undefined; }) : undefined;
+  const chromes = browserPanels && machines ? ownChromes(stateDir, machines, (...ends) => { browserControls?.endsOwn(...ends); }, process.env, process.platform, () => { const { phase, relay } = ovisRelay.status(); return phase === "online" ? relay : undefined; }, (chrome) => { browserControls?.haltsOwn(chrome); }) : undefined;
   browserControls = browserPanels && machines
     ? new BrowserControls({ own: chromes, panels: browserPanels, machines: () => machines.list(), localSnapshot: core.passiveSnapshot,
-      conversation: (roster, pane) => askTarget(roster, pane).then((target) => target?.conversation ?? null, () => null), openPage: new AgentBrowser(join(stateDir, AGENT_BROWSER_DIR)).openPage, cdp: true,
+      conversation: (roster, pane) => askTarget(roster, pane).then((target) => target?.conversation ?? null, () => null),
+      openPage: new AgentBrowser(join(stateDir, AGENT_BROWSER_DIR), process.platform === "darwin", undefined, undefined,
+        process.env["OVIS_CHROME_PATH"] || process.env["OVIS_MANAGED_CHROME"] === "0" ? null : () => ensureManagedChrome(stateDir),
+        process.env["OVIS_BROWSER_WINDOW"] === "1" ? (profile) => virtualScreen(profile) : null).openPage, cdp: true,
       toolConnected: () => options.telemetry?.host.count("browser_agent_tool"),
       lastPress: () => lastPressOf(preferences.get().settings),
+      // of a machine that this server stands for no file is on this PC
+      ...hcMachine() === null ? { hands: handsOf([stateDir, ...Object.values(stateDirNames(process.env))]) } : {},
       asks: core.handedChanged }) : null;
   if (browserPanels) machines?.subscribe((event) => {
     if (event.type === "machines") {
@@ -728,15 +742,18 @@ export function createServer(
   // what a restart of the runtime stops is recorded from the first roster on, so it can be offered after the next one
   const stoppedSessions = new StoppedSessions(serverPorts(stateDir, core));
   stoppedSessions.start();
+  const awake = options.awake ? keepsAwake(options.awake, preferences, core) : null;
   const services: RequestServices = {
     chromes: chromes ?? null,
     next: next = nextOvis(stateDir, {
-      proving,
+      proving, owner: omoIn, shows: herdrSidebar.shows,
       usage() {
         const { showUsage } = preferences.get().settings;
         return typeof showUsage === "boolean" ? showUsage : null;
       },
       pulls: () => preferences.get().settings.showPullRequests !== false,
+      callsTrees: () => preferences.get().settings.autoWorktreeNames !== false,
+      goesOn: () => goesOnWith(preferences.get().settings),
       git: hasGit,
       settings: () => nextSettings(preferences.get().settings),
       onlyMarks: () => !readHerdrUi(options.herdrConfigPath).copy_on_select,
@@ -744,6 +761,7 @@ export function createServer(
         const skipped = skippedAccounts();
         return removedReadable ? skipped : null;
       },
+      hubLists: (hub, files) => cliProxy.listedElsewhere(hub, files),
       order: () => {
         const saved: unknown = preferences.get().settings.usageOrder;
         return Array.isArray(saved) ? saved.filter((key): key is string => typeof key === "string") : [];
@@ -760,7 +778,8 @@ export function createServer(
         if (!wanted) throw new Error("No more panes can be muted");
         preferences.set(wanted);
       },
-      here: core.usedTill,
+      here(until) { core.usedTill(until); awake?.used(until); },
+      awake: awake?.status,
       lost: core.lostAt,
       onEnded: core.onEnded,
       ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit)) } : {},
@@ -780,6 +799,7 @@ export function createServer(
       typed(pane) { core.personTyped(pane); chromes?.typed(pane); },
       seen: (pane) => { core.workers.seen(pane); },
       asks,
+      adds: (agent, folder) => agentDriver(agent).startWords?.(folder, join(stateDir, "start-words"), relayCommand()) ?? [],
       stopped: nextStopped(stoppedSessions),
       installedAgents: async () => {
         const platform = catalogPlatform(process.platform);
@@ -822,6 +842,7 @@ export function createServer(
     browserControls,
     tailscaleBinary: options.tailscaleBinary,
   };
+  preferences.subscribe(() => services.next.chosen());
   const { alerts: newAlerts } = services.next;
   push.besideNew({
     has: (endpoint) => newAlerts.has(endpoint),
@@ -905,6 +926,7 @@ export function createServer(
     stop() {
       services.runtimeMove?.stop();
       stoppedSessions.stop();
+      awake?.stop();
       // here, not in stopHost: a failed listen stops the host before the panels exist
       browserPanels?.stop();
       browserControls?.stop();
@@ -991,10 +1013,12 @@ async function startServing(): Promise<void> {
   }
   let launchAccepted = process.env["OVIS_MANAGED"] !== "1";
   let serverRuntime: RuntimeService | undefined;
+  let waitForCore: (() => void) | undefined;
   process.on("message", (message: unknown) => {
     if (message !== null && typeof message === "object" && (message as { type?: unknown }).type === "bridge-accepted") {
       launchAccepted = true;
       serverRuntime?.up?.();
+      waitForCore?.();
     }
   });
   const startEnv = { ...process.env };
@@ -1059,10 +1083,11 @@ async function startServing(): Promise<void> {
   const createRelay = () => relay = new RelayService({ stateDir, ...(profile && !MACHINE_DIRECT_CARRIER_ENABLED ? {} : { direct: { tailnetIp: () => tailnet.identity().tailnetIp } }), accountService: passAccountService() });
   const lanConfig = profile ? null : lanHttpsConfig(process.env);
   if (lanConfig !== null && "error" in lanConfig) console.error(`LAN HTTPS is off: ${lanConfig.error}.`);
+  const holdsAwake = awakeHold();
   let instance: ReturnType<typeof createServer>;
   serverRuntime = profile ? undefined : runtimeService({ stateDir, port: Number(startEnv["PORT"] || DEFAULT_PORT), serving: choice.runtime, source: choice.source, detected: choice.detected, ...(fallback ? { fallback } : {}), env: startEnv, core: herdrCoreFacts, accepted: () => launchAccepted, restart: (id) => process.send?.({ type: "runtime-restart", id }) });
   try {
-    instance = createServer({ updates, ...(profile ? { profile: "machine", machineRefusal, port: Number(startEnv["PORT"] ?? 0) } : { herdrUpdate: new HerdrUpdater(), herdrCoreFacts, herdrCoreInstaller: herdrCoreInstaller(),
+    instance = createServer({ updates, ...(profile ? { profile: "machine", machineRefusal, port: Number(startEnv["PORT"] ?? 0) } : { herdrUpdate: new HerdrUpdater(), herdrCoreFacts, herdrCoreInstaller: herdrCoreInstaller(), ...(holdsAwake ? { awake: { take: holdsAwake, power: powerSource } } : {}),
       launchAccepted: () => launchAccepted,
       ...(serverRuntime ? { runtimeService: serverRuntime } : {}) }),
       relay: createRelay, tailnet, telemetry, registerBridge: true, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, stateFolderClaimed: true, ...(stateFolderHold ? { stateFolderHold } : {}), siblingStateDir: siblingStateDir(stateDir),
@@ -1104,9 +1129,26 @@ async function startServing(): Promise<void> {
   }
   telemetry.start();
   let stopping = false;
+  let stopWaiting: (() => void) | undefined;
+  // herdr-core failed to start and no herdr is here to serve instead: a PC still busy after its boot has it later
+  const traces = fallback === "herdr_core_failed" ? runtimeTraces({ env: startEnv }) : null;
+  if (traces !== null && !traces.tuiInstalled && !traces.tuiRunning) {
+    waitForCore = () => {
+      if (stopping || stopWaiting !== undefined) return;
+      console.log("No herdr is on this PC either, so no terminal works yet: herdr-core is asked again until it answers.");
+      stopWaiting = retryCore(() => coreComesUp(), () => {
+        // only a launcher that restarts the server on a switch can start it again
+        if (startEnv["OVIS_RUNTIME_SWITCH"] !== "1" || typeof process.send !== "function") { console.error("herdr-core answers now: restart Ovis to use it."); return; }
+        console.log("herdr-core answers now: starting again on it.");
+        process.send({ type: "runtime-restart", id: randomUUID() });
+      });
+    };
+    if (launchAccepted) waitForCore();
+  }
   const shutdown = () => {
     if (stopping) return;
     stopping = true;
+    stopWaiting?.();
     telemetry.stop();
     // the supervisor kills a server 6 s after SIGTERM (apps/host/supervisor.ts): what the drain has not saved by
     // SHUTDOWN_DRAIN_MS the browser sends again, as its request then fails

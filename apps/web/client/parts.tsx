@@ -30,7 +30,7 @@ export const SMALL = "relative grid size-6.5 flex-none place-items-center rounde
 /** On a PC each pane, and each box beside them, is a card. */
 export const CARD = "flex min-h-0 flex-1 flex-col border-hair bg-panel wide:overflow-hidden wide:rounded-md wide:border data-on:border-accent/60";
 
-export const SettingsLink = ({ size }: { size: number; on?: boolean }) => <a className={`${TOOL} text-dim`} {...use("settings_by_button")} aria-label={t.settings} title={t.settings} href={`${HOME}/settings`}><Settings size={size} /></a>;
+export const SettingsLink = ({ size }: { size: number }) => <a className={`${TOOL} text-dim`} {...use("settings_by_button")} aria-label={t.settings} title={t.settings} href={`${HOME}/settings`}><Settings size={size} /></a>;
 
 /** Where a phone's header ends. */
 export const UNDER = "top-[calc(3.25rem+var(--top))]";
@@ -48,14 +48,10 @@ export const useUpdates = later(() => import("./updates.tsx"));
 
 /** The agent's mark; an unknown one has its first letter in a circle, a plain terminal its icon. */
 export function Mark({ agent, size = 18, tint = "" }: { agent: { id: string; name: string } | null; size?: number; tint?: string }) {
-  const usual = agent && MARKS.get(agent.id), others = useMarks(agent !== null && !usual), svg = usual || (agent && others && others.MARKS.get(agent.id.startsWith("collie-") && !others.MARKS.has(agent.id) ? "collie" : agent.id));
+  const usual = agent && MARKS.get(agent.id), others = useMarks(agent !== null && !usual), drawn = usual || (agent && others?.markOf(agent));
   const given = { className: `mark grid flex-none place-items-center overflow-hidden not-italic ${tint}`, style: { width: size, height: size }, "aria-hidden": true };
-  if (svg) return <i {...given} dangerouslySetInnerHTML={{ __html: svg }} />;
-  if (agent && !others) return <i {...given} />;
-  return <i {...given}>{agent ? <b className="grid size-full place-items-center rounded-full border border-current bg-raised text-2xs" style={{ color: `oklch(0.65 0.13 ${hueOf(agent.id)})` }}>{agent.name.slice(0, 1).toUpperCase()}</b> : <SquareTerminal size={size} />}</i>;
+  return drawn ? <i {...given} dangerouslySetInnerHTML={{ __html: drawn }} /> : <i {...given}>{!agent && <SquareTerminal size={size} />}</i>;
 }
-/** Always the same colour for one name, and mostly another for another. */
-const hueOf = (name: string): number => Array.from(name).reduce((hash, char) => (hash * 31 + char.codePointAt(0)!) % 360, 0);
 
 export const useSigns = (): Signs => useSyncExternalStore(subscribeSettings, () => settings.signs);
 type Stands = Status | "failed" | "background";
@@ -71,13 +67,15 @@ const INKS: Record<Stands, string> = { idle: "text-done", working: "text-working
 /**
  * How a pane stands, as the one small sign the tabs and the list have for it, drawn as somebody chose. At rest Ovis has
  * none; one that others have for that is not told to a screen reader, which hears the same with all of them. `pill`: there
- * is room to say that it needs somebody, and nothing else there does.
+ * is room to say that it needs somebody, and nothing else there does. `backgroundCount`: so many jobs go on though it is
+ * ready for a message. At rest it has the sign of those; that it is done, asks or has stopped comes first.
  */
-export function StatusSign({ status, failed = false, background = false, pill = false }: { status: Status; failed?: boolean | undefined; background?: boolean | undefined; pill?: boolean }): ReactNode {
+export function StatusSign({ status, failed, background, backgroundCount, pill }: { status: Status; failed?: boolean | undefined; background?: boolean | undefined; backgroundCount?: number | undefined; pill?: boolean }): ReactNode {
   const signs = useSigns();
+  if (status === "idle" && !failed && backgroundCount) { status = "working"; background = true; }
   if (signs === "dots" || signs === "symbols") {
     const stands: Stands = failed ? "failed" : status === "working" && background ? "background" : status;
-    const says = stands === "idle" || stands === "unknown" ? null : stands === "failed" ? t.stopped : stands === "blocked" ? t.question : t[stands];
+    const says = stands === "idle" || stands === "unknown" ? null : stands === "failed" ? t.stopped : stands === "blocked" ? t.question : stands === "background" ? t.background : t.groups[stands];
     return <i className={`w-3 flex-none text-center font-mono text-sm/none font-semibold not-italic ${INKS[stands]}`} {...says === null ? { "aria-hidden": true } : { role: "img", "aria-label": says }}>{GLYPHS[signs][stands]}</i>;
   }
   // the ring of one that works is ours, and what nobody knows has none
@@ -85,14 +83,14 @@ export function StatusSign({ status, failed = false, background = false, pill = 
     // 14px in the 12px that a sign has
     case "blocked": return pill ? <i className={`flex h-4.5 flex-none items-center rounded-[5px] ${ALERTS} px-1.5 text-[calc(.65625rem*var(--ui))]/none font-semibold whitespace-nowrap text-blocked not-italic`} role="img" aria-label={t.question}>{t.groups.blocked}</i>
       : <i className={`-m-px grid size-3.5 flex-none place-items-center rounded-xs ${ALERTS} text-[.65625rem]/none font-bold text-blocked not-italic`} role="img" aria-label={t.question}>!</i>;
-    case "done": return <i className="mx-0.5 block size-1.75 flex-none rounded-full bg-behind" role="img" aria-label={t.done} />;
+    case "done": return <i className="mx-0.5 block size-1.75 flex-none rounded-full bg-behind" role="img" aria-label={t.groups.done} />;
     case "idle": return <i className="mx-0.5 block size-1.75 flex-none rounded-full border-[1.5px] border-faint" aria-hidden />;
   }
   if (failed) return <TriangleAlert size={14} className="flex-none text-blocked" role="img" aria-label={t.stopped} />;
   switch (status) {
-    case "working": return <i className={`block flex-none ${background ? "mx-[1.5px] size-2 rounded-full border-2 border-behind" : signs === "earlier" ? "mx-[1.5px] size-2 breathes rounded-full" : "size-2.75 turns"}`} role="img" aria-label={background ? t.background : t.working} />;
+    case "working": return <i className={`block flex-none ${background ? "mx-[1.5px] size-2 rounded-full border-2 border-behind" : signs === "earlier" ? "mx-[1.5px] size-2 breathes rounded-full" : "size-2.75 turns"}`} role="img" aria-label={background ? t.background : t.groups.working} />;
     case "blocked": return <i className="w-2.5 flex-none text-center text-sm/none font-semibold text-blocked not-italic" role="img" aria-label={t.question}>?</i>;
-    case "done": return <Check size={12} strokeWidth={2.5} className="flex-none text-done" role="img" aria-label={t.done} />;
+    case "done": return <Check size={12} strokeWidth={2.5} className="flex-none text-done" role="img" aria-label={t.groups.done} />;
     case "idle": case "unknown": return null;
   }
 }

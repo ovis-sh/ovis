@@ -37,6 +37,8 @@ Ovis は、エージェントが作業しているコンピューター上で動
 
 ## インストール
 
+**アプリで：** [Apple シリコンの Mac](https://ovis.sh/Ovis-mac-arm64.dmg), [Intel の Mac](https://ovis.sh/Ovis-mac-x64.dmg), [Windows](https://ovis.sh/Ovis-win-x64.exe)、Linux（[.deb](https://ovis.sh/Ovis-linux-x64.deb)、[AppImage](https://ovis.sh/Ovis-linux-x64.AppImage)）用をダウンロードして開き、**このコンピューター** を選びます。Ovis の準備はアプリが行い、トレイからそのままエージェントに回答できます。すでに Ovis がある PC では、その Ovis を開きます。[デスクトップアプリ →](docs/guide.md#the-desktop-app)
+
 **ターミナルから、** 3 ステップで：
 
 1. **インストール：** Linux か macOS では `curl -fsSL https://ovis.sh/install.sh | sh`、Windows では PowerShell で `irm https://ovis.sh/install.ps1 | iex`。
@@ -51,9 +53,9 @@ Ovis は、エージェントが作業しているコンピューター上で動
 
 GitHub、Google、Apple のいずれかで Ovis アカウントにサインインすると（最初のサインインでアカウントができます）、アカウントに入っているコンピューターがほかのデバイスに表示されます。iPhone と Android のアプリ、そして [app.ovis.sh](https://app.ovis.sh) を開いた任意のブラウザです。アプリはコンピューターと同じ Wi-Fi や Tailscale にあれば直接つながり、そうでないときとブラウザではエンドツーエンドで暗号化された Ovis リレーを通ります。ネットワーク側の設定はいりません。[アカウントのしくみ →](docs/guide.md#through-an-account)
 
-- **コンピューターを追加。** そのコンピューターで **設定 → PC とデバイス → 接続を追加** を開いて Ovis リレーをオンにし、**アカウント** でサインインして **この PC を追加** を選びます。
+- **コンピューターを追加。** そのコンピューターで **設定 → PC とデバイス → 接続** を開いて Ovis リレーをオンにし、**アカウント** でサインインして **この PC を追加** を選びます。
 - **スマートフォンやほかのデバイスを追加。** そのデバイスで同じアカウントにサインインし、コンピューターを開きます。承認は不要で、サインインがそのまま鍵になります。なくしたデバイスは **設定 → PC とデバイス → アカウント管理** の **削除** で、アカウントのすべてのコンピューターから外せます。コードでのペアリングは、そのコンピューターで削除します。
-- **アカウントなしで。** Tailscale や同じ Wi-Fi でも使えます。スマートフォンでは最初の画面の **PC のリンクまたはアドレス** にアドレスを入力し、デスクトップでは **接続を追加 → アドレスで PC を追加** を選びます。[リモート PC →](docs/guide.md#remote-pcs)
+- **アカウントなしで。** Tailscale や同じ Wi-Fi でも使えます。スマートフォンでは最初の画面の **アドレス · リンク** にアドレスを入力し、デスクトップでは **接続 → PC を追加** を選びます。[リモート PC →](docs/guide.md#remote-pcs)
 
 ## 機能
 
@@ -96,6 +98,10 @@ GitHub、Google、Apple のいずれかで Ovis アカウントにサインイ�
 ## 謝辞
 
 [herdr](https://github.com/herdrdev/herdr) を基盤とし、[chatmux](https://github.com/devswha/chatmux) から着想を得て、[libghostty](https://github.com/ghostty-org/ghostty)、[React](https://react.dev)、[Bun](https://bun.sh)、[Lucide](https://lucide.dev) を使用しています。[@Yoonwoo-Ha](https://github.com/Yoonwoo-Ha) をはじめ、貢献してくださったすべての方に感謝します。アイコンとウェブサイトのデザインを手伝ってくださった [@sanguneo](https://github.com/sanguneo) にも感謝します。
+
+## コード署名ポリシー (Code signing policy)
+
+[SignPath.io](https://about.signpath.io) の無料コード署名と [SignPath Foundation](https://signpath.org) の証明書を申請中で、Windows 用プログラムにはまだ署名がありません。署名の対象、承認する人、Ovis が送信する内容は[ポリシー](docs/code-signing.md)にあります。
 
 ## ライセンス
 

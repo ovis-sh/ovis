@@ -37,6 +37,8 @@ Ovis 运行在智能体所在的那台电脑上，手机或任意浏览器都可
 
 ## 安装
 
+**用应用安装：** 下载适用于 [Apple 芯片 Mac](https://ovis.sh/Ovis-mac-arm64.dmg), [Intel Mac](https://ovis.sh/Ovis-mac-x64.dmg), [Windows](https://ovis.sh/Ovis-win-x64.exe) 或 Linux（[.deb](https://ovis.sh/Ovis-linux-x64.deb)、[AppImage](https://ovis.sh/Ovis-linux-x64.AppImage)）的版本，打开后选择 **这台电脑**。应用会准备好 Ovis，你可以直接在托盘里回答 Agent。已经装有 Ovis 的电脑，应用会直接打开它。[桌面应用 →](docs/guide.md#the-desktop-app)
+
 **在终端里，** 三步：
 
 1. **安装：** Linux 或 macOS 上运行 `curl -fsSL https://ovis.sh/install.sh | sh`，Windows 上在 PowerShell 里运行 `irm https://ovis.sh/install.ps1 | iex`。
@@ -51,9 +53,9 @@ Ovis 运行在智能体所在的那台电脑上，手机或任意浏览器都可
 
 用 GitHub、Google 或 Apple 登录你的 Ovis 账户（第一次登录即创建账户），账户里的电脑就会出现在你的其他设备上：iPhone 和 Android 应用，以及任意打开 [app.ovis.sh](https://app.ovis.sh) 的浏览器。应用与电脑在同一 Wi-Fi 或 Tailscale 上时直接连接；否则以及在浏览器中，通过端到端加密的 Ovis 中继连接，网络上无需任何设置。[账户如何工作 →](docs/guide.md#through-an-account)
 
-- **添加电脑。** 在这台电脑上打开 **设置 → 电脑和设备 → 添加连接**，开启 Ovis 中继，然后在 **账号** 中登录并选择 **添加这台电脑**。
+- **添加电脑。** 在这台电脑上打开 **设置 → 电脑和设备 → 连接**，开启 Ovis 中继，然后在 **账号** 中登录并选择 **添加这台电脑**。
 - **添加手机或其他设备。** 在该设备上登录同一账户并打开电脑。无需批准，登录就是钥匙。丢失的设备可在 **设置 → 电脑和设备 → 管理账号** 中用 **移除** 从账号的所有电脑移除。用配对码建立的配对需在那台电脑上移除。
-- **不用账户。** 也可以用 Tailscale 或同一 Wi-Fi：在手机首页的 **电脑的链接或地址** 中输入地址，在桌面上选 **添加连接 → 按地址添加电脑**。[远程电脑 →](docs/guide.md#remote-pcs)
+- **不用账户。** 也可以用 Tailscale 或同一 Wi-Fi：在手机首页的 **地址 · 链接** 中输入地址，在桌面上选 **连接 → 添加电脑**。[远程电脑 →](docs/guide.md#remote-pcs)
 
 ## 功能
 
@@ -96,6 +98,10 @@ Ovis 运行在智能体所在的那台电脑上，手机或任意浏览器都可
 ## 致谢
 
 本项目基于 [herdr](https://github.com/herdrdev/herdr) 构建，灵感来自 [chatmux](https://github.com/devswha/chatmux)，并使用了 [libghostty](https://github.com/ghostty-org/ghostty)、[React](https://react.dev)、[Bun](https://bun.sh) 和 [Lucide](https://lucide.dev)。感谢所有贡献者，包括 [@Yoonwoo-Ha](https://github.com/Yoonwoo-Ha)，也感谢帮助设计图标和网站的 [@sanguneo](https://github.com/sanguneo)。
+
+## 代码签名政策 (Code signing policy)
+
+正在申请由 [SignPath.io](https://about.signpath.io) 提供的免费代码签名和 [SignPath Foundation](https://signpath.org) 的证书，Windows 程序目前尚未签名。签名哪些程序、由谁批准、Ovis 会发送什么，见[政策](docs/code-signing.md)。
 
 ## 许可证
 

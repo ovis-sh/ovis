@@ -3,7 +3,7 @@ export const agentsWords = {
   loading: "Loading…", tryAgain: "Try again", cancel: "Cancel", apply: "Apply", copy: "Copy", copied: "Copied",
   default: "Default", reset: "Reset", off: "Off", custom: "Custom", offline: "Offline",
   pcOffline: (pc: string) => `Cannot reach ${pc}. Changes cannot be saved while this PC is offline.`,
-  scopeNewSessions: (pc: string) => `Saved on ${pc} for all devices. Applies to new sessions started from Ovis; a running agent is not changed.`,
+  scopeNewSessions: "Applies to new sessions started from Ovis, on every device; a running agent is not changed.",
   scopeAllDevices: (pc: string) => `Saved on ${pc} for all devices.`,
   agents: {
     onThisPc: "On this PC", pcPicker: "PC", checkAgain: "Check again", checking: "Checking…",
@@ -39,13 +39,14 @@ export const agentsWords = {
   },
   browser: {
     pages: "Web pages", pressLast: "I press the last button myself", pressLastNote: "This is a rule the agents are told, not a lock.",
-    pressLastDesc: "For the last press that pays, sends an application, posts or deletes, an agent hands the page to you. Off: it may press that itself, from the next page it opens. Sign-ins and codes stay yours unless you tell it otherwise.",
+    pressLastDesc: "On: for the last press that pays, sends an application, posts or deletes, an agent hands the page to you. Off: it presses that itself where you asked for just that. A change holds from the next time an agent takes on a page. Sign-ins and codes stay yours unless you tell it otherwise.",
   },
   models: {
     agent: "Agent", model: "Model", effort: "Effort", unavailable: "Unavailable",
     invalidModel: "One model name, without spaces.", notInstalled: "Not installed", signedOut: (agent: string) => `Sign in to ${agent} to see its models`,
   },
   usage: {
+    goOn: "Go on after a usage limit", goOnNote: "An agent whose turn a limit ended is told once to go on, two minutes after the limit resets.", goOnDesc: "Not where somebody has written since, or where the limit lasts longer than a day. The chat says when, and Cancel is there.",
     planLimits: "Plan limits", planLimitsDesc: "Meters of your plans' limits, on every device: Used shows the share already spent, Remaining what is left, and Off hides them.",
     used: "Used", remaining: "Remaining", readFrom: "Read usage from", readFromDesc: "Combine connected PCs into one unified view, or pick a single PC. A PC that is offline shows what it last reported, and one that was removed gives way to this PC.",
     allPcs: "All PCs", thisPc: "This PC", limitShown: "Limit shown", limitShownDesc: "Which limit the meter shows first: the week's or the 5-hour session's. An account without that limit shows the one closest to running out.",

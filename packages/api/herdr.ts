@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import * as z from "zod/mini";
-import { AGENTS, agentNamed } from "../agents/index.ts";
+import { agentNamed, agentOf, isOf, whoIsIn } from "../agents/index.ts";
 import { type Shape, Status } from "../wire/v1.ts";
 import { ask as askOne, closedFolder, Refusal } from "./ask.ts";
 import { find, lines } from "./herdr-find.ts";
@@ -11,11 +11,14 @@ import { type Herdr, ownTab, put } from "./herdr-put.ts";
 import { attaching, controlling, sizeOf, watching } from "./herdr-holds.ts";
 import { herdrTerminal } from "./herdr-terminal.ts";
 import { movesTo } from "./moves.ts";
-import { Homes, pasted, type Runtime } from "./runtime.ts";
+import { Homes, type Owner, pasted, type Runtime, type State } from "./runtime.ts";
 import type { Grid } from "./terminal.ts";
+import { Untolds } from "./untold.ts";
 import { leavesNobody } from "./worktrees.ts";
 
 const text = z.nullish(z.string());
+/** What plugins attached to a pane or its agent: values by their names, and a line in place of the agent's name. */
+const Attached = { display_agent: text, tokens: z.nullish(z.record(z.string(), z.unknown())) };
 /** The conversation, where the agent has a hook that tells herdr. */
 const Session = z.nullish(z.object({ value: z.string(), agent: text, source: text, kind: text }));
 
@@ -34,20 +37,20 @@ const Snapshot = z.object({
     })),
     panes: z.array(z.object({
       pane_id: z.string(), terminal_id: z.string(), workspace_id: z.string(), tab_id: z.string(), agent: text, agent_status: z.catch(Status, "unknown"),
-      label: text, title: text, terminal_title: text, foreground_cwd: text, cwd: text, restore_error: text,
+      label: text, title: text, terminal_title: text, foreground_cwd: text, cwd: text, restore_error: text, ...Attached,
       scroll: z.nullish(z.object({ max_offset_from_bottom: z.number() })),
     })),
-    agents: z._default(z.array(z.object({ pane_id: z.string(), terminal_id: z.string(), agent_status: z.catch(Status, "unknown"), state_change_seq: z._default(z.number(), 0), completion_seq: z.nullish(z.number()), agent_session: Session })), []),
+    agents: z._default(z.array(z.object({ pane_id: z.string(), terminal_id: z.string(), agent_status: z.catch(Status, "unknown"), state_change_seq: z._default(z.number(), 0), completion_seq: z.nullish(z.number()), agent_session: Session, ...Attached })), []),
   }),
 });
 
 const Info = z.object({
   pane: z.object({
-    pane_id: z.string(), terminal_id: z.string(), foreground_cwd: text, cwd: text, agent_session: Session,
+    pane_id: z.string(), terminal_id: z.string(), foreground_cwd: text, cwd: text, agent_session: Session, agent: text, title: text, terminal_title: text,
     scroll: z.nullish(z.object({ offset_from_bottom: z.number(), max_offset_from_bottom: z.number(), viewport_rows: z.number() })),
   }),
 });
-const Agent = z.object({ pane_id: z.string(), terminal_id: z.string(), agent: text, agent_status: z.catch(Status, "unknown"), state_change_seq: z._default(z.number(), 0) });
+const Agent = z.object({ pane_id: z.string(), terminal_id: z.string(), agent: text, agent_status: z.catch(Status, "unknown"), state_change_seq: z._default(z.number(), 0), title: text, terminal_title: text, foreground_cwd: text, cwd: text });
 const Agents = z.object({ agents: z.array(Agent) }), OneAgent = z.object({ agent: Agent });
 /** It leaves the processes out of a terminal that has just been opened, as on Windows, until its shell runs. */
 const Processes = z.object({
@@ -98,8 +101,26 @@ function nameOf(tabs: z.infer<typeof Snapshot>["snapshot"]["tabs"], { tab_id, wo
 const NO_WINDOW = { width: 120, height: 40 };
 const hasWindow = ({ width, height }: { width: number; height: number }): boolean => width !== NO_WINDOW.width || height !== NO_WINDOW.height;
 
-/** herdr 1, over its socket. `command`: how its program is started, which alone opens a terminal, on Windows in a way of its own. `moved` and `finished`: the files that say which panes went to another workspace, and what is known of the ends of its agents. */
-export function herdr(socket: string, command: readonly string[] = [process.env["OVIS_HERDR_BIN"] || "herdr"], windows = process.platform === "win32", moved: string | null = null, finished: string | null = null): Runtime {
+/** The keys that its `send_keys` has no name for, as every terminal sends them. */
+const NAMELESS: Readonly<Record<string, string>> = { "ctrl+end": "\x1b[1;5F" };
+
+/** What herdr says of a pane, as of the agent there. */
+type Said = Omit<z.infer<typeof Agent>, "agent_status" | "state_change_seq">;
+const titleOf = ({ title, terminal_title }: Pick<Said, "title" | "terminal_title">): string | null => title || terminal_title || null;
+/** Who is in a pane, and the process that says so. */
+interface Who { agent: string | null; pid: number | undefined }
+/** So long that counts while herdr says nothing else of the pane, as a shell starts a program without a word; and where a command proves whom herdr means too: with another one there it would say something else. */
+const KNOWN_MS = 2_000, MEANT_MS = 10_000;
+
+/** What the system says of a program that is not there, or that it cannot run, tells nobody what to do. */
+function notStarted(error: unknown, program: string): never {
+  const { code, message } = error as NodeJS.ErrnoException;
+  if (code === "ENOENT" || code === "EACCES" || code === "ENOEXEC") throw new Error(`herdr could not be started. Set OVIS_HERDR_BIN to its full path: ${program} is not there, or cannot be run`);
+  throw new Error(`herdr could not be started: ${message}`);
+}
+
+/** herdr 1, over its socket. `command`: how its program is started, which alone opens a terminal, on Windows in a way of its own. `moved` and `finished`: the files that say which panes went to another workspace, and what is known of the ends of its agents. `owner`: the host's word on a pane where no command tells who is there. `shows`: which of the values that plugins attached herdr's own list has of an agent, in its order. */
+export function herdr(socket: string, command: readonly string[] = [process.env["OVIS_HERDR_BIN"] || "herdr"], windows = process.platform === "win32", moved: string | null = null, finished: string | null = null, owner?: Owner, shows: (agent: string | null, tokens: Readonly<Record<string, unknown>>) => readonly string[] = () => []): Runtime {
   const ids = new PaneIds(moved), ends = new Ends(finished);
   let last: Promise<unknown> = Promise.resolve();
   /** One after the other, 1 ms each: of calls that come together herdr lets some wait for its next look, 100 ms later. */
@@ -116,12 +137,32 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     const { shell_pid, foreground_process_group_id: own, foreground_processes: all } = Processes.parse(await ask("pane.process_info", { pane_id })).process_info;
     return { shell: shell_pid ?? null, running: all.map(({ pid, argv }) => ({ pid, argv: argv ?? [] })).sort((a, b) => Number(b.pid === own) - Number(a.pid === own)) };
   };
-  /** Which agent it is that herdr calls `told`: one that is built on another it takes for that one. */
-  const named = async (pane_id: string, told: string): Promise<string> => {
-    const others = AGENTS.filter(({ builtOn }) => builtOn?.id === told);
-    if (others.length === 0) return told;
-    const own = await processes(pane_id).then(({ running }) => running[0], () => undefined);
-    return others.find(({ builtOn }) => builtOn!.runs(own?.argv ?? []))?.id ?? told;
+  const untolds = new Untolds(), inside = new Map<string, { of: string; said: string; at: number; lasts: number; who: Who }>();
+  /**
+   * Who is in a pane, by what runs there: herdr calls it by the first program there that it knows, for an OmO by the Claude
+   * that works for it, as it knows no OmO. That is asked for once herdr says something else of the pane, and again after a
+   * while. `change`: the last one of the status of whom herdr means.
+   */
+  const whoIn = async (pane: Said, change = 0): Promise<Who> => {
+    const { pane_id: id, terminal_id } = pane, told = pane.agent || null, title = titleOf(pane), last = inside.get(id), age = Date.now() - (last?.at ?? 0);
+    // before a title may stand a sign that turns
+    const of = JSON.stringify([terminal_id, told]), said = JSON.stringify([of, told && change, title?.replace(/^\P{L}+/u, "")]);
+    if (last?.said === said && age >= 0 && age < last.lasts) return last.who;
+    const seen = await processes(id).catch(() => null), { shell = null, running = [] } = seen ?? {}, { agent, by } = whoIsIn({ told, commands: running.map(({ argv }) => argv), title });
+    // while that cannot be read, it is who it was, as long as herdr means the same one
+    if (!seen && last?.of === of) return last.who;
+    // on Windows herdr names its shell alone, or what that started first
+    const own = by === undefined || windows ? await owner?.({ folder: pane.foreground_cwd || pane.cwd || "", shell, processes: running }).catch(() => undefined) : undefined;
+    const who = { agent: own ?? agent, pid: running[by ?? 0]?.pid };
+    // herdr's word alone is kept for no other look: a launcher may give way to the agent, as none can on Windows
+    if (seen) inside.set(id, { of, said, at: Date.now(), lasts: !told || (by === undefined && windows) ? KNOWN_MS : by === undefined ? 0 : isOf(told, who.agent!) ? MEANT_MS : KNOWN_MS, who });
+    return who;
+  };
+  /** What is known of an agent that herdr has no word for: what its title says, or nothing, until its own record does. */
+  const untoldOf = (pane: Said, { agent: id, pid }: Who): Omit<State, "agent"> | null => {
+    if (pane.agent || !id) return null;
+    const agent = agentOf(id)!, program = `${pane.terminal_id}.${pid}`;
+    return agent.says ? untolds.of(pane.pane_id, agent, program, titleOf(pane)) : { status: "unknown", mark: program, since: null };
   };
   /** The last pane of a repository's only own workspace takes the workspaces of its worktrees with it, in a herdr that was set to ask nothing. */
   const keepsWorktrees = async (closes: (pane: { pane_id: string; tab_id: string; workspace_id: string }) => boolean): Promise<void> => {
@@ -144,9 +185,13 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     async read() {
       const lent = borrows > 0, { version, workspaces, tabs, layouts, panes, agents, focused_pane_id: front } = await snapshot();
       const ended = ends.of(agents.map(({ pane_id: pane, terminal_id: terminal, state_change_seq: change, agent_status: status, completion_seq }) => ({ pane, terminal, change, status, completed: typeof completion_seq === "number" })), front);
+      const runs = new Map(agents.map((agent) => [agent.pane_id, agent])), who = new Map(await Promise.all(panes.map(async (pane) => [pane.pane_id, await whoIn(pane, runs.get(pane.pane_id)?.state_change_seq)] as const)));
+      const untold = new Map(panes.map((pane) => [pane.pane_id, untoldOf(pane, who.get(pane.pane_id)!)]));
+      untolds.keep(new Set(who.keys()));
+      for (const id of inside.keys()) if (!who.has(id)) inside.delete(id);
       return {
         version, front: lent || borrows > 0 ? undefined : front || undefined,
-        marks: new Map(agents.map((agent) => [agent.pane_id, markOf(agent, ended.get(agent.pane_id))])),
+        marks: new Map([...agents.map((agent) => [agent.pane_id, markOf(agent, ended.get(agent.pane_id))] as const), ...[...untold].flatMap(([id, its]) => its ? [[id, its.mark] as const] : [])]),
         workspaces: workspaces.map(({ workspace_id: id, label, active_tab_id, worktree }) => {
           const own = panes.filter((pane) => pane.workspace_id === id);
           return {
@@ -154,7 +199,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
             tabs: tabs.filter((tab) => tab.workspace_id === id).map((tab) => tab.tab_id),
             front: layouts.find(({ tab_id }) => tab_id === active_tab_id)?.focused_pane_id ?? undefined,
             // herdr knows the checkouts it opened as such. Of the others the shell's folder counts: a program may have gone into another one
-            folder: worktree?.checkout_path ?? (places.of(id, own.map(({ cwd }) => cwd || "")) || undefined),
+            folder: worktree?.checkout_path ?? (places.of(id, own.map(({ terminal_id: term, cwd }) => ({ term, folder: cwd || "" }))) || undefined),
             repo: worktree ? { id: worktree.repo_key, linked: worktree.is_linked_worktree } : undefined,
             // it deletes no checkout but one that it opened itself
             ...worktree?.is_linked_worktree ? { worktrees: "deletes", checkout: worktree.checkout_path } : { worktrees: "starts" },
@@ -164,15 +209,17 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
           const { tab_id: id } = tab, layout = layouts.find((one) => one.tab_id === id);
           return layout ? [{ kind: "tab" as const, id, name: nameOf(tabs, tab), shape: shapeOf(layout), alone: layout.zoomed ? layout.focused_pane_id : null }] : [];
         }),
-        panes: await Promise.all(panes.map(async (pane) => {
-          const agent = pane.agent ? agentNamed(await named(pane.pane_id, pane.agent)) : null;
-          const own = ids.own(pane.pane_id), folder = pane.foreground_cwd || pane.cwd || "", runs = agents.find(({ pane_id }) => pane_id === pane.pane_id);
+        panes: panes.map((pane) => {
+          const { agent: name } = who.get(pane.pane_id)!, its = untold.get(pane.pane_id), agent = name ? agentNamed(name) : null, own = ids.own(pane.pane_id), folder = pane.foreground_cwd || pane.cwd || "";
+          // what herdr says of a Claude that works there for this one says nothing of what this one does
+          const status = its ? its.status : !name || !isOf(pane.agent!, name) ? "unknown" : ended.has(pane.pane_id) ? "done" : pane.agent_status;
+          const run = runs.get(pane.pane_id), line = (run?.display_agent || pane.display_agent)?.trim(), notes = [...line ? [line] : [], ...shows(pane.agent || null, pane.tokens ?? run?.tokens ?? {})];
           return {
-            kind: "pane", id: pane.pane_id, ...own !== pane.pane_id ? { own } : {}, term: pane.terminal_id, agent, status: ended.has(pane.pane_id) ? "done" : pane.agent_status, folder,
-            given: pane.label || null, ...pane.label ? { named: true as const } : {}, titled: pane.title || pane.terminal_title || null, terminal: `${runs?.terminal_id}.${runs?.agent_session?.value}`, shellIn: pane.cwd ?? undefined,
-            ...agent && pane.scroll?.max_offset_from_bottom === 0 ? { whole: true } : {}, ...pane.restore_error ? { unrestored: pane.restore_error } : {},
+            kind: "pane", id: pane.pane_id, ...own !== pane.pane_id ? { own } : {}, term: pane.terminal_id, agent, status, folder, ...its?.since ? { since: its.since } : {},
+            given: pane.label || null, ...pane.label ? { named: true as const } : {}, titled: titleOf(pane), terminal: `${pane.terminal_id}.${runs.get(pane.pane_id)?.agent_session?.value}`, shellIn: pane.cwd ?? undefined,
+            ...agent && pane.scroll?.max_offset_from_bottom === 0 ? { whole: true } : {}, ...notes.length > 0 ? { notes } : {}, ...pane.restore_error ? { unrestored: pane.restore_error } : {},
           };
-        })),
+        }),
       };
     },
     async state(pane) {
@@ -180,7 +227,12 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
       const one = await ask("agent.get", { target: ids.own(pane) }).then((said) => OneAgent.parse(said).agent, (error: unknown) => { if (error instanceof Refusal && error.kind === "agent_not_found") return null; throw error; });
       // none is there, or another one by now, as herdr gives ids again; or it went to another workspace since all panes were read: then herdr knows it by another id, and its terminal tells which it is
       const found = one && isIt(one) ? one : Agents.parse(await ask("agent.list")).agents.find(isIt);
-      return found?.agent ? { agent: await named(pane, found.agent), status: found.agent_status, mark: markOf(found), since: null } : null;
+      if (!found?.agent) {
+        const said = { ...await info(pane), pane_id: pane, agent: null }, who = await whoIn(said);
+        return who.agent === null ? null : { agent: who.agent, ...untoldOf(said, who)! };
+      }
+      const { agent } = await whoIn({ ...found, pane_id: pane }, found.state_change_seq);
+      return agent === null ? null : { agent, status: isOf(found.agent, agent) ? found.agent_status : "unknown", mark: markOf(found), since: null };
     },
     async screen(pane) {
       const [{ scroll }, visible] = await Promise.all([info(pane), text(pane, { source: "visible", format: "ansi", strip_ansi: false })]);
@@ -190,9 +242,12 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     // asked for its colours, herdr leaves a program's wheel alone: for the bare text it turns the wheel of an idle agent, in front of whoever looks
     history: async (pane, lines) => Bun.stripANSI(await text(pane, { source: "recent_unwrapped", format: "ansi", strip_ansi: false, lines })),
     async type(pane_id, input, access, still) {
-      if ("key" in input) await ask("pane.send_keys", { pane_id, keys: [input.key] }, access, still);
-      else await ask("pane.send_text", { pane_id, text: "command" in input ? `${input.command}\r` : pasted(input.text) }, access, still);
+      const text = "key" in input ? NAMELESS[input.key] : "command" in input ? `${input.command}\r` : pasted(input.text);
+      if ("key" in input && text === undefined) await ask("pane.send_keys", { pane_id, keys: [input.key] }, access, still);
+      else await ask("pane.send_text", { pane_id, text }, access, still);
     },
+    // the names that its `pane.send_keys` has for them
+    knows: async (_, key) => /^(?:(?:ctrl|alt|shift)\+)*(?:[a-z0-9`\\[\],=.';/-]|enter|tab|space|backspace|esc|up|down|left|right|f(?:[1-9]|1[0-2]))$/.test(key),
     async running(pane) {
       const [{ foreground_cwd, cwd, agent_session }, { running }] = await Promise.all([info(pane), processes(pane)]);
       const report = agent_session?.agent && agent_session.source && agent_session.kind
@@ -237,8 +292,9 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         const [now, { area, rect: { width, height, panes } }] = await Promise.all([size(), stands()]), framed = panes > 1;
         return hasWindow(area) ? now : { columns: Math.max(now.columns, width - (framed ? 3 : 1)), rows: Math.max(now.rows, height - (framed ? 2 : 0)) };
       };
+      const holds = windows ? controlling(command, socket, terminal) : attaching(command, socket, terminal, size);
       return await herdrTerminal({
-        hold: windows ? controlling(command, socket, terminal) : attaching(command, socket, terminal, size), size, own,
+        hold: (...how) => { try { return holds(...how); } catch (error) { return notStarted(error, command[0]!); } }, size, own,
         watch: watching(command, socket, terminal, async (typed) => {
           await ask("pane.scroll", { pane_id, offset_from_bottom: 0 });
           await ask("pane.send_text", { pane_id, text: typed });
@@ -252,13 +308,13 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         arrow: async (key) => { await ask("pane.scroll", { pane_id, offset_from_bottom: 0 }); await ask("pane.send_keys", { pane_id, keys: [key] }); },
       }, wanted, take);
     },
-    async worktrees(workspace_id) {
-      return z.object({ worktrees: z.array(Listed) }).parse(await ask("worktree.list", { workspace_id })).worktrees.map(({ path, branch, is_detached, is_prunable, open_workspace_id: open }) =>
+    async worktrees(workspace_id, repository) {
+      return z.object({ worktrees: z.array(Listed) }).parse(await ask("worktree.list", repository === undefined ? { workspace_id } : { cwd: repository })).worktrees.map(({ path, branch, is_detached, is_prunable, open_workspace_id: open }) =>
         ({ path, branch: branch ?? null, ...is_detached && { detached: true as const }, ...is_prunable && { gone: true as const }, ...open && { open } }));
     },
     async change(change, access, isIt) {
       /** Not one after the other: git may take a while, and herdr answers others meanwhile. */
-      const byGit = async (method: string, params: object): Promise<unknown> => { access?.throwIfAborted(); return await askOne(socket, method, { workspace_id: "workspace" in change && change.workspace, ...params }, GIT_MS); };
+      const byGit = async (method: string, params: object): Promise<unknown> => { access?.throwIfAborted(); return await askOne(socket, method, { ..."repository" in change && change.repository !== undefined ? { cwd: change.repository } : { workspace_id: "workspace" in change && change.workspace }, ...params }, GIT_MS); };
       const act = (method: string, params: object): Promise<unknown> => ask(method, params, access);
       const done = ({ changed, reason }: z.infer<typeof Done>): void => { if (!changed) throw new Error(`herdr left it where it was: ${reason}`); };
       const made = async (pane: z.infer<typeof Made>): Promise<string> => {
@@ -302,7 +358,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
       const lends = async (work: Promise<void>): Promise<void> => { borrows++; try { await work; } finally { borrows--; } };
       switch (change.do) {
         case "new_workspace": return made(z.object({ root_pane: Made }).parse(await act("workspace.create", { cwd: change.folder, label: change.name }).catch(closedFolder)).root_pane);
-        case "close_workspace": await keepsWorktrees(({ workspace_id }) => workspace_id === change.workspace); await act("workspace.close", { workspace_id: change.workspace }); break;
+        case "close_workspace": await keepsWorktrees(({ workspace_id }) => workspace_id === change.workspace); await ask("workspace.close", { workspace_id: change.workspace }, access, isIt); break;
         case "new_tab": return made(z.object({ root_pane: Made }).parse(await act("tab.create", { workspace_id: change.workspace, cwd: change.folder ?? null, label: change.name }).catch(closedFolder)).root_pane);
         case "new_worktree": {
           // herdr calls the folder by the plain letters and digits of the branch: 로그인 and 결제 both go to `worktree`

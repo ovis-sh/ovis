@@ -9,6 +9,7 @@ import { composes } from "../keys.ts";
 import { onceWhole } from "../once-whole.ts";
 import { later } from "../later.ts";
 import { act, isOpen, isTrouble, type Sent, uuid } from "../outbox.ts";
+import { named } from "../own-named.ts";
 import { TOOL } from "../parts.tsx";
 import { clock } from "../times.ts";
 import { Unfolded } from "./code.tsx";
@@ -98,7 +99,7 @@ export function Card({ address, question, behind, sent, drafts, answer: say, wat
   const head = folded || tool === OWN_CHROME ? undefined : plan ? t.planReady : topic, dot = <i className="size-1.75 flex-none rounded-full bg-accent" />, count = nth && <small className="flex-none text-xs text-dim tabular-nums">{nth}</small>;
   const said = turned ? { sending: t.sending, lost: t.connection.lost, unclear: t.notBack }[turned] : sent && saidOf(sent);
 
-  const ticked = out?.options ?? (many ? chosen : before?.options ?? []), kinds = grants(options.map(({ label }) => label));
+  const ticked = out?.options ?? (many ? chosen : before?.options ?? []), /** there a yes is for more than this once */ kinds = tool === OWN_CHROME ? [] : grants(options.map(({ label }) => label));
   const [told, warned] = about && command ? besides(about, command) : [];
   const panel = "rounded-xl border border-hair bg-frame shadow-edge", aside = "px-2 text-xs break-words whitespace-pre-line text-dim", /** A file's name such as __init__.py stays as it is. */ inWords = (text: string): ReactNode => isMarked(question, text) ? <Words text={text} /> : text;
   return (
@@ -124,7 +125,7 @@ export function Card({ address, question, behind, sent, drafts, answer: say, wat
           {told && <p className={aside}>{told}</p>}
         </div></div>}
         {warned && <div className={WARNED}><p className={`${aside} ${SCROLLS}`}>{warned}</p></div>}
-        {tool === OWN_CHROME && topic && <p className={`${aside} flex-none`}>{t.ownChrome(topic, question.anew)}</p>}
+        {tool === OWN_CHROME && topic && <p className={`${aside} flex-none`}>{named(question.browser, (keep) => t.ownChrome(keep(topic), question.anew))}</p>}
         {ends !== undefined && <p className={`${aside} flex-none`}>{t.endsAt(clock(ends))}</p>}
         {options.length === 0 && !write && (screen && keyed
           ? <keyed.Keyed {...{ screen, sent, still, terminal }} question={`${address}|${question.id}`} busy={out !== undefined} press={watch ? null : (key, words, free) => { const goes = isMeant() ? !still : free && !out; if (goes) answer(key ? [key] : [], words); return goes; }} />
@@ -154,7 +155,7 @@ export function Card({ address, question, behind, sent, drafts, answer: say, wat
           <textarea className="max-h-36 min-h-8.5 w-full resize-none rounded-md border border-line-strong bg-input px-3 py-1.5 text-text [field-sizing:content] touch:min-h-11 touch:py-2.5 text-chat/normal touch:text-[length:max(16px,var(--chat-size))]" rows={1} value={out ? out.text ?? "" : own} placeholder={plan ? t.mendPlan : t.ownWords} aria-label={plan ? t.mendPlan : t.ownWords} readOnly={out !== undefined} onChange={({ target: { value } }) => { setOwn(value); if (value) begun.delete(emptied); else begun.set(emptied, true); drafts.write(place, { text: value, files: [], to: question.id }); }}
             onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.altKey && (settings.enterSends || event.metaKey || event.ctrlKey) && (!composes(event.nativeEvent) || onceWhole(event.nativeEvent))) { event.preventDefault(); if (words && !event.nativeEvent.isComposing) hand(); } }} />
         </label>}
-        {!watch && (many || words || sends || skips) && <button type="button" className="mx-2 mb-1 min-h-8.5 flex-none self-start rounded-md bg-primary px-4 font-medium text-on-primary aria-disabled:opacity-50 touch:min-h-11" aria-disabled={still || (!sends && !words && chosen.length === 0 && !skips)} onClick={sends ? () => press(options[0]!.id) : hand}>{skips ? t.skip : t.submit}{many && ticked.length > 0 && ` (${ticked.length})`}</button>}
+        {!watch && (many || words || sends || skips || (write && options.length === 0)) && <button type="button" className="mx-2 mb-1 min-h-8.5 flex-none self-start rounded-md bg-primary px-4 font-medium text-on-primary aria-disabled:opacity-50 touch:min-h-11" aria-disabled={still || (!sends && !words && chosen.length === 0 && !skips)} onClick={sends ? () => press(options[0]!.id) : hand}>{skips ? t.skip : t.submit}{many && ticked.length > 0 && ` (${ticked.length})`}</button>}
       </>}
       <p className={`px-2 text-xs/normal empty:hidden ${sent && isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}</p>
     </section>

@@ -55,8 +55,8 @@ for (const { name, here, start } of LIVE) {
   it.skipIf(!here)(`${name}: gives a program its keys in kitty's way where it asks for that, and leaves one on the alternate screen alone`, async () => {
     await using live = await start();
     const { runtime, root, socket } = live;
-    const keys = ["esc", "enter", "shift+tab", "ctrl+u", "alt+enter", "alt+up"];
-    for (const [modes, typed] of [["\\033[=1;1u", "^[[27u^M^[[9;2u^[[117;5u^[[13;3u^[[1;3A"], ["\\033[?1049h\\033[?1000h\\033[?1006h", "^[^M^[[Z^U^[^M^[[1;3A"]] as const) {
+    const keys = ["esc", "enter", "shift+tab", "ctrl+u", "alt+enter", "alt+up", "ctrl+end"];
+    for (const [modes, typed] of [["\\033[=1;1u", "^[[27u^M^[[9;2u^[[117;5u^[[13;3u^[[1;3A^[[1;5F"], ["\\033[?1049h\\033[?1000h\\033[?1006h", "^[^M^[[Z^U^[^M^[[1;3A^[[1;5F"]] as const) {
       const pane = await live.open(root, program(modes));
       await until(() => runtime.screen(pane), ready);
       // where it reads a wheel, asking for more than its screen must not turn it; herdr would, for an idle agent
@@ -64,6 +64,10 @@ for (const { name, here, start } of LIVE) {
       if (modes.includes("1049")) expect((await runtime.history(pane, 200)).trim()).toBe("ready grey");
       for (const key of keys) await runtime.type(pane, { key });
       await until(() => runtime.screen(pane), (screen) => Bun.stripANSI(screen).trim() === `ready grey\n${typed}`);
+      // what it says beforehand of a key that somebody has chosen holds. herdr-core has some only for a program that asked for kitty's way
+      const known: string[] = [];
+      for (const key of ["alt+enter", "ctrl+enter", "ctrl+q", "ctrl+j", "tab", "f5", "pageup", "ctrl+delete", "home", "super+k", "bogus", ""]) if (await runtime.knows!(pane, key)) { known.push(key); await runtime.type(pane, { key }); }
+      expect(known).toEqual(["alt+enter", ...runtime.kind === "herdr" || modes.includes("[=") ? ["ctrl+enter"] : [], "ctrl+q", "ctrl+j", "tab", ...runtime.kind === "herdr" ? ["f5"] : []]);
     }
   }, 60_000);
 

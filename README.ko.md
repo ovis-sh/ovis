@@ -37,6 +37,8 @@ Ovis는 에이전트가 돌아가는 바로 그 컴퓨터에서 실행되고, �
 
 ## 설치
 
+**앱으로:** [Apple Silicon Mac](https://ovis.sh/Ovis-mac-arm64.dmg), [Intel Mac](https://ovis.sh/Ovis-mac-x64.dmg), [Windows](https://ovis.sh/Ovis-win-x64.exe), Linux([.deb](https://ovis.sh/Ovis-linux-x64.deb), [AppImage](https://ovis.sh/Ovis-linux-x64.AppImage))용을 내려받아 열고 **이 컴퓨터**를 고르세요. Ovis를 알아서 준비하고, 트레이에서 바로 에이전트에게 답할 수 있습니다. 이미 Ovis가 설치된 PC에서는 그 Ovis를 엽니다. [데스크톱 앱 →](docs/guide.md#the-desktop-app)
+
 **터미널에서,** 세 단계로:
 
 1. **설치:** Linux나 macOS에서는 `curl -fsSL https://ovis.sh/install.sh | sh`, Windows에서는 PowerShell에서 `irm https://ovis.sh/install.ps1 | iex`.
@@ -51,9 +53,9 @@ Ovis는 에이전트가 돌아가는 바로 그 컴퓨터에서 실행되고, �
 
 GitHub, Google, Apple 중 하나로 Ovis 계정에 로그인하세요(처음 로그인하면 계정이 만들어집니다). 그러면 계정에 든 컴퓨터가 내 다른 기기에 나타납니다. iPhone과 Android 앱, 그리고 [app.ovis.sh](https://app.ovis.sh)를 연 아무 브라우저에요. 앱은 컴퓨터와 같은 Wi-Fi나 Tailscale에 있으면 바로 연결되고, 그렇지 않을 때와 브라우저에서는 종단 간 암호화된 Ovis 릴레이를 거칩니다. 네트워크에는 따로 설정할 것이 없습니다. [계정이 하는 일 →](docs/guide.md#through-an-account)
 
-- **컴퓨터 추가.** 그 컴퓨터에서 **설정 → PC와 기기 → 연결 추가**를 열어 Ovis 릴레이를 켠 다음, **계정**에서 로그인하고 **이 PC 추가**를 누르세요.
+- **컴퓨터 추가.** 그 컴퓨터에서 **설정 → PC와 기기 → 연결**을 열어 Ovis 릴레이를 켠 다음, **계정**에서 로그인하고 **이 PC 추가**를 누르세요.
 - **휴대폰이나 다른 기기 추가.** 그 기기에서 같은 계정으로 로그인하고 컴퓨터를 여세요. 승인할 것은 없습니다. 로그인이 곧 열쇠입니다. 잃어버린 기기는 **설정 → PC와 기기 → 계정 관리**의 **제거**로 계정의 모든 컴퓨터에서 빼냅니다. 코드로 한 페어링은 그 컴퓨터에서 따로 제거합니다.
-- **계정 없이.** Tailscale이나 같은 Wi-Fi로도 됩니다. 휴대폰에서는 첫 화면의 **PC의 링크나 주소**에 주소를 넣고, 데스크톱에서는 **연결 추가 → 주소로 PC 추가**를 고르세요. [원격 PC →](docs/guide.md#remote-pcs)
+- **계정 없이.** Tailscale이나 같은 Wi-Fi로도 됩니다. 휴대폰에서는 첫 화면의 **주소 · 링크**에 주소를 넣고, 데스크톱에서는 **연결 → PC 추가**를 고르세요. [원격 PC →](docs/guide.md#remote-pcs)
 
 ## 기능
 
@@ -96,6 +98,10 @@ GitHub, Google, Apple 중 하나로 Ovis 계정에 로그인하세요(처음 로
 ## 감사
 
 [herdr](https://github.com/herdrdev/herdr) 위에서 만들었고, [chatmux](https://github.com/devswha/chatmux)에서 영감을 받았으며, [libghostty](https://github.com/ghostty-org/ghostty), [React](https://react.dev), [Bun](https://bun.sh), [Lucide](https://lucide.dev)를 사용합니다. 기여해 주신 모든 분께 감사드립니다. 특히 [@Yoonwoo-Ha](https://github.com/Yoonwoo-Ha)님께 감사드립니다. 아이콘과 홈페이지 디자인을 도와주신 [@sanguneo](https://github.com/sanguneo)님께도 감사드립니다.
+
+## 코드 서명 정책 (Code signing policy)
+
+[SignPath.io](https://about.signpath.io)의 무료 코드 서명과 [SignPath Foundation](https://signpath.org)의 인증서를 신청하고 있으며, Windows 프로그램에는 아직 서명이 없습니다. 무엇에 서명하고 누가 승인하는지, Ovis가 무엇을 보내는지는 [정책](docs/code-signing.md)에 있습니다.
 
 ## 라이선스
 

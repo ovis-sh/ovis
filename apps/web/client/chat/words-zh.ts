@@ -1,10 +1,10 @@
 import type { Words } from "./words.ts";
 
 export const zh: Words = {
-  typeNumber: (range) => `输入 ${range} 进行选择…`, typeNumberOrWords: (range) => `输入 ${range} 或你自己的回复…`, typeNumbers: "输入所选编号，例如 1 3", typeAnswer: "输入你的回复…",
+  typeNumber: (range) => `输入 ${range} 进行选择…`, typeNumberOrWords: (range) => `输入 ${range} 或你自己的回复…`, typeNumbersOrWords: "输入多个编号（例如 1 3）或自己的回复…", typeNumbers: "输入所选编号，例如 1 3", typeAnswer: "输入你的回复…",
   answerAbove: "请在上方卡片中回答", allowsNothing: "未发送：在这里输入不会允许任何操作。请在上方卡片中回答。", asMessage: "作为消息发送", skipped: "已跳过",
   chooseFirst: (range) => `请从上方选项中选择一项：输入 ${range}。`, seeTerminal: "查看终端", findInChat: "搜索对话", empty: "还没有对话内容。", begins: (agent, folder) => `要让 ${agent} 在 ${folder} 做什么？`, older: "显示更早的消息", between: "中间的消息已省略。显示更多",
-  chatFailed: "无法读取对话。", fromScreen: "找不到此对话的记录，这里显示的是终端文本。", newBelow: "下方有新消息", toMine: "转到上方我的消息", toMyLast: "转到我的最后一条消息", isLate: "聊天显示有延迟", workingNow: "工作中…", compactsNow: "正在压缩对话…", noPc: "无法连接到电脑。正在重新连接…",
+  chatFailed: "无法读取对话。", fromScreen: (agent, why) => `${{ elsewhere: `${agent} 在另一台机器上运行，它的记录不在这台 PC 上。`, agent: `还无法读取 ${agent} 的对话记录。`, unsure: "现在无法确定这是哪个对话。", unreadable: "无法读取此对话的记录。", none: "找不到此对话的记录。" }[why ?? "none"]}这里显示的是终端文本。`, newBelow: "下方有新消息", toMine: "转到上方我的消息", toMyLast: "转到我的最后一条消息", isLate: "聊天显示有延迟", workingNow: "工作中…", awaitsReply: "正在等待回复…", compactsNow: "正在压缩对话…", noPc: "无法连接到电脑。正在重新连接…",
   did: { edit: "已编辑", write: "已写入", read: "已读取", search: "已搜索", command: "已运行", plan: "已更新计划", ask: "已向你提问", helper: "已交给助手" }, does: { edit: "正在编辑", write: "正在写入", read: "正在读取", search: "正在搜索", command: "正在运行", plan: "正在更新计划", ask: "正在向你提问", helper: "助手正在工作" }, waits: { edit: "编辑", write: "写入", read: "读取", search: "搜索", command: "命令", plan: "计划", ask: "问题", helper: "助手" },
   files: (edited, read) => edited ? `编辑了 ${edited} 个文件${read ? `，读取了 ${read} 个` : ""}` : `读取了 ${read} 个文件`, searches: (n) => `${n} 次搜索`, lookups: (n) => `${n} 次网页查询`,
   commands: (n) => `${n} 条命令`, helpers: (n) => `${n} 个助手`, times: (name, n) => `${name} ×${n}`, tools: (n, beside) => `${n} 个${beside ? "其他" : ""}工具`, inAll: (time, alone) => alone ? `共 ${time}` : `（共 ${time}）`, worked: "已工作", workedFor: (time) => `共工作 ${time}`, thought: "已思考", filesChanged: (n) => `已更改 ${n} 个文件`, failedTool: "失败",
@@ -22,6 +22,8 @@ export const zh: Words = {
     linked: "未发送：柯利启动时读取的文件（如 ovis-collie 文件夹中的 MEMORY.md）是链接，或属于其他用户。请换成普通文件后重新发送。",
     too_old: "未发送：这台电脑上此柯利所用的 Agent 版本太旧。请更新后重新发送。", other_rules: "未发送：此柯利所用的 Agent 未遵守 Ovis 设定的规则，因此没有启动。", other_tools: "未发送：此柯利所用的 Agent 带有 Ovis 不认识的工具，无法事先询问你，因此没有启动。更新 Ovis 后或许可以使用。",
   },
+  unkept: { no_room: "未发送：PC 的磁盘已满。请先在 PC 上腾出空间，再重新发送。", not_allowed: "未发送：Ovis 无权写入 PC 上存放附件的文件夹。", failed: "未发送：PC 无法保存附件。" },
+  unkeptBy: (reason) => `未发送：PC 没有接收附件（${reason}）。`,
   asksCollie: "想让柯利做什么？", allowsWhat: "柯利无需询问即可做的事", allowsAbout: "选择后立即生效，也适用于正在询问的操作。出现密钥所在位置的名称时始终会询问，但无法阻止所运行的程序自行打开这些位置。除“先询问”外，记忆由它自行记录。", allowsFailed: "未能更改", allowsUnsure: "无法确认是否更改", allows: { ask: { name: "先询问", label: "除读取外都先询问" }, small: { name: "重要时才问", label: "仅在更改或联网时询问" }, all: { name: "不询问", label: "全部直接执行，不询问" } }, collieMay: "可在下方的盾牌按钮选择柯利何时询问你。你让柯利记住的事，在新对话（/clear）中仍然记得。", stopUnheard: "柯利可能仍在工作，还没有收到停止指令。",
   modelAndEffort: "模型和推理", changeModel: "更改模型", chooseModel: "选择模型", effort: (level) => `推理强度：${level}`,
   changing: { model: "正在更改模型…", effort: "正在更改推理强度…" }, model: "模型", reasoning: "推理", searchModels: "搜索模型", clearSearch: "清除模型搜索", allModels: "所有模型",

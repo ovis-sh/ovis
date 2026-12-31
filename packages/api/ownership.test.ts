@@ -1,4 +1,5 @@
 import { expect, it, setSystemTime } from "bun:test";
+import { join } from "node:path";
 import type { Agent, Claim, Records } from "../agents/agent.ts";
 import { AGENTS } from "../agents/index.ts";
 import type { Status } from "../wire/v1.ts";
@@ -46,7 +47,7 @@ function trial(agent: Agent, count: number) {
   // Use the real record selection and delivery paths with deterministic controls.
   // The programs' individual escape sequences are tested with their recordings.
   Object.assign(agent, {
-    records: files, input: (screen) => screen === "Loading" ? null : draft ? "draft" : "empty", written: () => draft, stop: () => "esc",
+    records: files, input: (screen) => screen === "Loading" ? null : draft ? "draft" : "empty", typed: () => draft, written: () => draft, stop: () => "esc",
     question: () => status === "blocked" ? { text: "Proceed?", about: null, many: false, write: false, options: [{ id: "yes", label: "Yes", detail: null }] } : null,
     press: () => ({ at: "yes", key: "y", last: true }),
     models: { list: async () => [{ id: "small", name: "Small", usual: null, efforts: [] }], change: () => ({ words: "/model small", done: /Model: small/ }) },
@@ -54,8 +55,8 @@ function trial(agent: Agent, count: number) {
   return {
     a, b, typed, runtime, calls: () => calls, state: (next: Status) => { status = next; }, prove: (file?: Claim) => { proof = file; },
     quote: () => { terminal = [...shown(a), ...all.slice(1).flatMap(paths)]; },
-    resume: () => { terminal = shown(b); }, restart: () => { pid++; }, restore: () => {
-      for (const key of ["question", "press", "input", "written", "models", "stop"] as const) if (!(key in original)) delete agent[key];
+    shows: (text: string) => { terminal = text.split("\n"); }, resume: () => { terminal = shown(b); }, restart: () => { pid++; }, restore: () => {
+      for (const key of ["question", "press", "input", "typed", "written", "models", "stop"] as const) if (!(key in original)) delete agent[key];
       Object.assign(agent, original);
     },
   };
@@ -132,6 +133,55 @@ for (const agent of agents) {
     } finally { t.restore(); }
   });
 }
+
+it("goes by a hook that every program in the pane has only as far as the screen or the program itself has borne it out", async () => {
+  const agent = AGENTS.find(({ id }) => id === "claude")!, t = trial(agent, 2);
+  try {
+    const running = t.runtime.running.bind(t.runtime), found = async (chats: Chats): Promise<unknown> => { const { chat, disputed } = await chats.find("p"); return disputed ? null : chat && [chat.record, chat.sure]; };
+    let hint = t.a;
+    agent.records!.reported = async () => ({ hint });
+    t.runtime.running = async (pane) => ({ ...await running(pane), report: { agent: agent.id, source: `herdr:${agent.id}`, kind: "id", value: "told" } });
+    const chats = new Chats(t.runtime), looks = async (): Promise<unknown[]> => [await found(chats), await found(new Chats(t.runtime))];
+    t.prove(t.a);
+    expect(await looks()).toEqual([[t.a, true], [t.a, true]]);
+    // what the program itself says cannot be read for a moment, and a long output comes
+    t.prove();
+    expect(await looks()).toEqual([[t.a, true], [t.a, true]]);
+    t.shows("a long output\nof which no record has a line yet");
+    expect(await looks()).toEqual([[t.a, true], [t.a, false]]);
+    // a program in the pane tells of itself, and the screen shows what it did before
+    hint = t.b;
+    t.shows(lines("alpha").join("\n"));
+    expect(await looks()).toEqual([[t.a, true], null]);
+    // or the pane went there
+    t.resume();
+    expect(await looks()).toEqual([[t.b, true], [t.b, true]]);
+    // nobody looked for a while, in which it may have gone on elsewhere without a word
+    setSystemTime(Date.now() + 4_000);
+    t.shows("a long output\nof which no record has a line yet");
+    expect(await found(chats)).toEqual([t.b, false]);
+  } finally { setSystemTime(); t.restore(); }
+});
+
+it("shows nothing of the conversation before while Gemini still names that over the empty screen of a new one, and has the new one with its first words", async () => {
+  const agent = AGENTS.find(({ id }) => id === "gemini")!, t = trial(agent, 2);
+  try {
+    const chats = new Chats(t.runtime);
+    t.prove(t.a);
+    expect((await chats.find("p")).chat).toMatchObject({ record: t.a, sure: true });
+    // its list of what was typed may lack the /clear, where another one wrote it at once
+    const screen = async (name: string): Promise<string> => Bun.stripANSI(await Bun.file(join(import.meta.dir, `../agents/gemini/recordings/0.74.1-${name}.ansi`)).text());
+    t.shows(await screen("first"));
+    expect(await chats.find("p")).toMatchObject({ chat: null, unsaid: true });
+    expect(await chats.read("p")).toMatchObject({ conversation: null, entries: [] });
+    expect([await chats.hasLeft("p", nameOf(t.a)), await chats.hasLeft("p", null)]).toEqual([true, false]);
+    // it asks something before it has answered a word, and its own line is gone
+    t.prove(t.b);
+    t.shows(await screen("ask-filled"));
+    expect((await chats.find("p")).chat).toMatchObject({ record: t.b, sure: true });
+    expect([await chats.hasLeft("p", nameOf(t.b)), await chats.hasLeft("p", nameOf(t.a))]).toEqual([false, true]);
+  } finally { t.restore(); }
+});
 
 it("rejects the last write if the foreground program has gone or changed, even with the same file name", async () => {
   const t = trial(agents[0]!, 2);

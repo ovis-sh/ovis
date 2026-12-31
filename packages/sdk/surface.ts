@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { HAND_OVER, KEY_HEADER } from "../protocol/browser-control.ts";
+import { type Awaited, HAND_OVER, KEY_HEADER, type OptionChoice } from "../protocol/browser-control.ts";
 import type { PromptAnswer } from "../protocol/pane-prompt.ts";
 import type { UsageProviderId } from "../protocol/usage.ts";
 import { OvisError } from "./errors.ts";
@@ -585,6 +585,7 @@ export async function invokeSurface(
       const { control, driver, lastPress } = await target.browser.control(args.panelId, args.paneId, {
         fresh: args.fresh,
         own: args.own,
+        tab: args.tab,
         signal,
       });
       // the key once, as controlKey: the DevTools Protocol's address names the header it goes in
@@ -596,10 +597,16 @@ export async function invokeSurface(
         ...(lastPress === undefined ? {} : { handOver: HAND_OVER[lastPress] }),
       };
     }
+    case "browser.tabs":
+      return { tabs: await target.browser.tabs(args.paneId, { own: args.own, signal }) };
     case "browser.state":
       return args.controlKey === undefined ? target.browser.controlState(args.panelId, { after: args.after, signal }) : target.browser.driver(args.panelId, args.controlKey).state({ after: args.after, signal });
     case "browser.navigate":
     case "browser.read":
+    case "browser.wait":
+    case "browser.collect":
+    case "browser.hover":
+    case "browser.select":
     case "browser.click":
     case "browser.type":
     case "browser.press":
@@ -607,33 +614,66 @@ export async function invokeSurface(
     case "browser.screenshot":
     case "browser.close_window":
     case "browser.answer_dialog":
+    case "browser.give_files":
     case "browser.hand_over":
     case "browser.end": {
       const driver = target.browser.driver(args.panelId, args.controlKey);
       switch (toolName) {
         case "browser.navigate": return driver.navigate(args.url, { signal });
-        case "browser.read": return driver.read({ selector: args.selector, signal });
+        case "browser.read": {
+          // one line says all that is needed of each: told twice it is most of what an agent reads
+          const { elements, ...page } = await driver.read({ selector: args.selector, accessibility: args.accessibility, visible: args.visible, signal });
+          return args.elements === true ? { ...page, elements } : page;
+        }
+        case "browser.wait": {
+          const { text, selector, url, gone, ms } = args;
+          return driver.wait({ ...text !== undefined && { text }, ...selector !== undefined && { selector }, ...url !== undefined && { url } } as Awaited, { gone, ms, signal });
+        }
+        case "browser.collect": {
+          const { items, fields, limit, scrolls } = args;
+          return driver.collect({ items, ...fields !== undefined && { fields }, ...limit !== undefined && { limit }, ...scrolls !== undefined && { scrolls } }, { signal });
+        }
+        case "browser.hover":
+        case "browser.select": {
+          const { selector, ref, snapshotId } = args;
+          if ((selector === undefined) === (ref === undefined) || (ref === undefined && snapshotId !== undefined)) {
+            throw new OvisError({ kind: "usage", code: "invalid_arguments", message: toolName + " needs a selector or a ref. Only refs take a snapshotId." });
+          }
+          const target = selector ?? { ref: ref!, snapshotId };
+          if (toolName === "browser.hover") return driver.hover(target, { signal });
+          const { value, label, index } = args, option = { ...value !== undefined && { value }, ...label !== undefined && { label }, ...index !== undefined && { index } };
+          return driver.select(target, option as OptionChoice, { signal });
+        }
         case "browser.click": {
           const selector = args.selector;
+          const ref = args.ref;
           const x = args.x;
           const y = args.y;
+          const targets = [selector !== undefined, ref !== undefined, x !== undefined || y !== undefined].filter(Boolean).length;
+          if (targets !== 1 || x !== undefined && y === undefined || x === undefined && y !== undefined) {
+            throw new OvisError({ kind: "usage", code: "invalid_arguments", message: `${toolName} takes exactly one of selector, ref or both x and y.` });
+          }
+          if (ref === undefined && args.snapshotId !== undefined) {
+            throw new OvisError({ kind: "usage", code: "invalid_arguments", message: `${toolName} takes snapshotId only with ref.` });
+          }
           if (selector !== undefined) {
-            if (x !== undefined && y !== undefined) {
-              throw new OvisError({ kind: "usage", code: "invalid_arguments", message: `${toolName} takes either selector or both x and y.` });
-            }
             return driver.click(selector, { signal });
           }
-          if (x === undefined || y === undefined) {
-            throw new OvisError({ kind: "usage", code: "invalid_arguments", message: `${toolName} takes either selector or both x and y.` });
+          if (ref !== undefined) {
+            return driver.click({ ref, ...(args.snapshotId === undefined ? {} : { snapshotId: args.snapshotId }) }, { signal });
           }
-          return driver.click({ x, y }, { signal });
+          return driver.click({ x: x!, y: y! }, { signal });
         }
-        case "browser.type": return driver.type(args.text, { selector: args.selector, submit: args.submit, signal });
+        case "browser.type": {
+          if (args.ref === undefined && args.snapshotId !== undefined) throw new OvisError({ kind: "usage", code: "invalid_arguments", message: `${toolName} takes snapshotId only with ref.` });
+          return driver.type(args.text, { selector: args.selector, ref: args.ref, snapshotId: args.snapshotId, clear: args.clear, submit: args.submit, signal });
+        }
         case "browser.press": return driver.press(args.key, { signal });
         case "browser.scroll": return driver.scroll(args.dy, { dx: args.dx, signal });
         case "browser.screenshot": return driver.screenshot({ signal });
         case "browser.close_window": return driver.closeWindow({ signal });
         case "browser.answer_dialog": return driver.answerDialog(args.dialog, args.accept, { text: args.text, signal });
+        case "browser.give_files": return driver.giveFiles(args.file, args.paths, { signal });
         case "browser.hand_over": return { control: await driver.handOver(args.reason, { signal }), wait: `ovis sdk follow ${args.panelId}` };
         case "browser.end":
           await driver.end({ signal });

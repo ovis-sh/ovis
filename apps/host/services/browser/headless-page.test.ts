@@ -11,9 +11,28 @@ import { type ControlledPage, IsFile, NotStarted, type PageWindow } from "./cont
 import { AgentBrowser } from "./headless-page.ts";
 import { DialogOpen } from "./page-dialogs.ts";
 import { clicked, type InputCall, wheeled } from "./page-input.ts";
+import { bytesOf, dotsOf, frameOf, mimeOf } from "./page-pictures.ts";
 
 // of a test that fell while the clock stood still
 afterEach(() => { jest.useRealTimers(); });
+
+const webpChunk = (chunk: string, body: readonly number[]): Uint8Array => {
+  const bytes = new Uint8Array(20 + body.length + (body.length & 1));
+  bytes.set(Buffer.from("RIFF"), 0);
+  bytes.set(Buffer.from("WEBP"), 8);
+  bytes.set(Buffer.from(chunk), 12);
+  new DataView(bytes.buffer).setUint32(16, body.length, true);
+  bytes.set(body, 20);
+  return bytes;
+};
+
+it("reads WebP dimensions and keeps frame bytes binary until its data URL is read", () => {
+  expect(dotsOf(webpChunk("VP8X", [0, 0, 0, 0, 2, 0, 0, 3, 0, 0]))).toEqual({ width: 3, height: 4 });
+  expect(dotsOf(webpChunk("VP8L", [0x2f, 4, 0x40, 1, 0]))).toEqual({ width: 5, height: 6 });
+  expect(dotsOf(webpChunk("VP8 ", [0, 0, 0, 0x9d, 0x01, 0x2a, 7, 0, 8, 0]))).toEqual({ width: 7, height: 8 });
+  const frame = frameOf(Uint8Array.from([1, 2, 3]), "image/webp", 10, 20);
+  expect([frame.width, frame.height, mimeOf(frame), [...bytesOf(frame)], frame.data]).toEqual([10, 20, "image/webp", [1, 2, 3], "data:image/webp;base64,AQID"]);
+});
 
 it("refuses at once a browser that cannot be started, rather than waiting on it, and tries again for the next page", () => withTempDir("ovis-headless-", async (dir) => {
   const chrome = join(dir, "chrome");
@@ -78,6 +97,7 @@ it("refuses at once a browser that cannot be started, rather than waiting on it,
  * never answered where another page comes first, unless that one's address says `overlaps`. The first one of a page whose address says
  * `unable` fails.
  * The script `moves` and an address gives the page that one, as the same document. The script `acknowledged` is over once no frame waits for its acknowledgement.
+ * The script `drags` has what the last move of the mouse began to drag told, as it is where that is asked for.
  * The script `cookie` and a list as JSON has a site give those. Several come in together or not at all, and none that is `odd`.
  * By what the file `how` beside its profile says, `no-sandbox` and `leaves` end it as it starts, whatever lock is there; `hangs` keeps it running when
  * it is asked to close or sent a SIGTERM; `plain` draws no page sharper than one dot to a pixel, as an older one; `loses` has
@@ -94,6 +114,7 @@ const how = readFileSync(join(dirname(profile), "how"), "utf8");
 const note = (line) => appendFileSync(log, line + "\n");
 const links = ["SingletonLock", "SingletonSocket", "SingletonCookie"];
 note("args " + JSON.stringify(process.argv.slice(2)));
+note("display " + process.env.DISPLAY + " " + process.env.WAYLAND_DISPLAY + " " + process.env.DBUS_SESSION_BUS_ADDRESS);
 note("locale " + ["LC_ALL", "LC_CTYPE", "LANG"].flatMap((name) => process.env[name] ? [name + "=" + process.env[name]] : []).join(" "));
 note("found " + JSON.stringify({ profile: readdirSync(profile).filter((name) => links.includes(name)), temp: readdirSync(temp) }));
 if (how === "no-sandbox") { process.stderr.write("[1:1:FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox!\n" + "#0 0x5623a43b76f2 base::debug::CollectStackTrace()\n".repeat(200)); process.exit(1); }
@@ -217,7 +238,7 @@ input.on("data", (chunk) => {
     // a call on a session names it, and a detach the session it ends
     note(method + (sessionId ? " @" + sessionId : "") + (method === "Target.detachFromTarget" ? " " + params.sessionId : ""));
     if (method === "Browser.setDownloadBehavior") folderOf = params.downloadPath;
-    if (sessionId || /^(Emulation|Target|Storage|Browser.setD)/.test(method)) appendFileSync(calls, JSON.stringify([Date.now(), sessionId ?? "browser", method, params]) + "\n");
+    if (sessionId || /^(Emulation|Target|Storage|Browser.set)/.test(method)) appendFileSync(calls, JSON.stringify([Date.now(), sessionId ?? "browser", method, params]) + "\n");
     if (method === how && !method.endsWith("Screen")) process.kill(process.pid, "SIGKILL");
     if (method === how || (how === "Emulation.addScreen" && method === "Emulation.updateScreen")) { send({ id, error: { code: -32601, message: "'" + method + "' wasn't found" } }); continue; }
     if (method === "Emulation.addScreen") { send({ id, result: { screenInfo: { id: "screen at " + params.left } } }); continue; }
@@ -314,6 +335,7 @@ input.on("data", (chunk) => {
       say(page, "Page.navigatedWithinDocument", { frameId: page.targetId, url, navigationType: "historyApi" });
       send({ method: "Target.targetInfoChanged", params: info(page) });
     }
+    if (method === "Runtime.evaluate" && params.expression === "drags") send({ method: "Input.dragIntercepted", params: { data: { items: [], dragOperationsMask: 1 } }, sessionId });
     if (method === "Runtime.evaluate" && params.expression.startsWith("cookie")) cookies = JSON.parse(params.expression.slice("cookie".length));
     if (method === "DOM.resolveNode") { const objectId = "node " + params.backendNodeId + " in " + params.executionContextId; fields.set(objectId, page.document); send({ id, result: { object: { objectId } } }); continue; }
     if (method === "DOM.setFileInputFiles" && params.files.includes("/a/404")) continue;
@@ -401,6 +423,8 @@ interface Leftovers { profile: string[]; temp: string[] }
 
 interface FakeBrowser {
   browser: AgentBrowser;
+  /** how many of the screens that it had windows on are closed */
+  screens: { readonly closed: number };
   /** the folder that its pages save into */
   saves: string;
   /** what the profile and the temp folder hold of a browser now */
@@ -436,13 +460,14 @@ function withFakeBrowser(how: string, run: (fake: FakeBrowser) => Promise<void>)
     mkdirSync(temp);
     const log = join(dir, "heard.log"), lock = join(profile, "SingletonLock"), saves = join(dir, "Downloads");
     mkdirSync(saves);
-    const browser = new AgentBrowser(profile, how === "mac", saves, () => chrome);
+    const shown = { env: { DISPLAY: ":2999", XAUTHORITY: join(profile, "cookie") }, close: () => { screens.closed += 1; } }, screens = { closed: 0 };
+    const browser = new AgentBrowser(profile, how === "mac", saves, () => chrome, null, how.startsWith("window") ? () => Promise.resolve(how === "windowless" ? null : shown) : null);
     // what stands behind the last end of a line is one that is being written
     const lines = (path: string): string[] => existsSync(path) ? readFileSync(path, "utf8").split("\n").slice(0, -1) : [];
     const heard = (): string[] => lines(log);
     // nothing of it is in the environment, which the other tests share: one that runs over its time is still there as the next ones run
     return run({
-      browser, saves, heard, does,
+      browser, saves, heard, does, screens,
       at: (path) => { chrome = path; },
       asked: (kind, on = "session-1") => lines(join(dir, "asked.log")).map((line) => JSON.parse(line) as [number, string, string, Record<string, unknown>])
         .filter(([, session, method]) => session === on && method.startsWith(kind)).map(([at, , method, params]) => ({ at, method, params })),
@@ -488,6 +513,92 @@ it.skipIf(process.platform === "win32")("gives the next browser the cookies that
   does("");
   (await browser.openPage(EVENTS)).close();
   expect(given()).toHaveLength(5);
+}));
+
+it.skipIf(process.platform === "win32")("has windows on the screen that it is given, one to a page, and does there as a headless one: it says no to what would ask on that screen, and prints nothing", () => withFakeBrowser("windows", async ({ browser, asked, started, heard, screens, saves, gone }) => {
+  const preferences = join(dirname(saves), "agent-browser", "Default", "Preferences");
+  mkdirSync(dirname(preferences), { recursive: true });
+  writeFileSync(preferences, JSON.stringify({ printing: { print_header_footer: false }, profile: { name: "Agent" } }));
+  const page = await browser.openPage(EVENTS);
+  expect(started()[0]!.filter((arg) => /^--(?:headless|ozone|force)/.test(arg))).toEqual(["--ozone-platform=x11", "--force-device-scale-factor=2"]);
+  expect(heard()).toContain("display :2999 undefined disabled:");
+  expect(JSON.parse(readFileSync(preferences, "utf8"))).toEqual({ printing: { print_header_footer: false, enabled: false }, profile: { name: "Agent" } });
+  expect(asked("Target.createTarget", "browser").map(({ params }) => params)).toEqual([{ url: "about:blank", newWindow: true, width: 1280, height: 800 }]);
+  expect(asked("Emulation.addScreen", "browser")).toEqual([]);
+  const denied = asked("Browser.setPermission", "browser").map(({ params }) => params as { permission: { name: string }; setting: string });
+  expect(new Set(denied.map(({ setting }) => setting))).toEqual(new Set(["denied"]));
+  const names = denied.map(({ permission }) => permission.name);
+  expect(names).toContain("notifications");
+  // a page may copy, and an embedded one be signed in, without anybody being asked
+  for (const given of ["clipboard-write", "storage-access"]) expect(names).not.toContain(given);
+  expect(screens.closed).toBe(0);
+  page.close();
+  await gone();
+  expect(screens.closed).toBe(2);
+}));
+
+it.skipIf(process.platform === "win32")("is headless where there is no screen for its windows", () => withFakeBrowser("windowless", async ({ browser, asked, started }) => {
+  (await browser.openPage(EVENTS)).close();
+  expect(started()[0]).toContain("--headless=new");
+  expect([asked("Emulation.addScreen", "browser").length, asked("Browser.setPermission", "browser").length, asked("Input.setInterceptDrags").length]).toEqual([1, 0, 0]);
+}));
+
+it.skipIf(process.platform === "win32")("carries what is dragged in a window to where the mouse is let go, and the next press is one again", () => withFakeBrowser("windows", async ({ browser, asked }) => {
+  const page = await browser.openPage(EVENTS), mouse = (type: string, x: number): InputCall => ["Input.dispatchMouseEvent", { type, x, y: 10, button: "left", buttons: type === "mouseReleased" ? 0 : 1 }];
+  const heard = (): unknown[] => asked("Input.dispatch").map(({ params }) => [params["type"], params["x"]]);
+  expect(asked("Input.setInterceptDrags").map(({ params }) => params)).toEqual([{ enabled: true }]);
+  await page.input([mouse("mousePressed", 10)]);
+  await page.input([mouse("mouseMoved", 20)]);
+  await page.evaluate("drags");
+  await page.input([mouse("mouseMoved", 30)]);
+  await page.input([mouse("mouseMoved", 40)]);
+  await page.input([mouse("mouseReleased", 40)]);
+  await page.input([mouse("mousePressed", 50)]);
+  await page.input([mouse("mouseMoved", 60)]);
+  await page.input([mouse("mouseReleased", 60)]);
+  expect(heard()).toEqual([["mousePressed", 10], ["mouseMoved", 20], ["dragEnter", 30], ["dragOver", 30], ["dragOver", 40], ["dragOver", 40], ["drop", 40], ["mouseReleased", 40], ["mousePressed", 50], ["mouseMoved", 60], ["mouseReleased", 60]]);
+  page.close();
+}));
+
+it.skipIf(process.platform === "win32")("starts no screen where another browser has the profile, does where one left its lock, and closes the one of a browser that cannot start", () => withFakeBrowser("windows", async ({ browser, hold, started, screens, saves }) => {
+  const profile = join(dirname(saves), "agent-browser"), prints = (): boolean => existsSync(join(profile, "Default", "Preferences")), how = () => started().at(-1)!.includes("--headless=new");
+  for (const theirs of [`${hostname()}-${process.pid}`, "another-pc-1"]) {
+    hold(theirs);
+    await browser.openPage(EVENTS).catch(() => undefined);
+    expect([how(), prints(), screens.closed]).toEqual([true, false, 0]);
+  }
+  // more than any PC has
+  hold(`${hostname()}-99999999`);
+  (await browser.openPage(EVENTS)).close();
+  expect([how(), prints()]).toEqual([false, true]);
+  await until(() => screens.closed === 1);
+  writeFileSync(join(profile, "Default", "Preferences"), "{}");
+  mkdirSync(join(profile, "Default", "Preferences.ovis"));
+  expect(await browser.openPage(EVENTS).then(() => null, (error: unknown) => error)).toBeInstanceOf(NotStarted);
+  expect(screens.closed).toBe(2);
+}));
+
+it.skipIf(process.platform === "win32")("draws a page in a window as large as it is, and has its pictures come in the size of what shows it, once no load is under way", () => withFakeBrowser("windows", async ({ browser, asked }) => {
+  const page = await browser.openPage(EVENTS), sizes = () => asked("Page.startScreencast").map(({ params }) => [params["maxWidth"], params["maxHeight"]]), last = () => asked("Emulation.setDeviceMetricsOverride").at(-1)!.params;
+  expect(sizes()).toEqual([[1280, 800]]);
+  await page.view({ width: 701, height: 501, sharpness: 1.25 });
+  await until(() => sizes().length === 2);
+  // always by the dots of its screen: by others Chrome loses presses on some frames
+  expect([last(), sizes().at(-1), asked("Emulation.setVisibleSize")]).toEqual([{ width: 701, height: 501, deviceScaleFactor: 2, mobile: false }, [876, 626], []]);
+  expect(asked("Page.st").map(({ method }) => method).slice(-2)).toEqual(["Page.stopScreencast", "Page.startScreencast"]);
+  // no sharper than their screen
+  await page.view({ width: 390, height: 700, sharpness: 3 });
+  await until(() => sizes().length === 3);
+  expect([last()["deviceScaleFactor"], sizes().at(-1)]).toEqual([2, [780, 1400]]);
+  await page.go({ url: "https://example.com/slow" });
+  await until(() => page.way().loading);
+  await page.view({ width: 500, height: 400, sharpness: 1 });
+  await page.evaluate("1 same");
+  expect(sizes()).toHaveLength(3);
+  page.wire.stopLoading();
+  await until(() => sizes().length === 4);
+  expect(sizes().at(-1)).toEqual([500, 400]);
+  page.close();
 }));
 
 it.skipIf(process.platform === "win32")("closes the pages of before that a browser brings back as it starts, but for an empty one", () => withFakeBrowser("brings back", async ({ browser, asked, gone }) => {
@@ -566,7 +677,7 @@ it.skipIf(process.platform === "win32")("tells an agent's tool of no window that
 
 it.skipIf(process.platform === "win32")("shows a page that rests as it is, though Chrome dropped its last changes, and asks for it only after frames that came close together", () => withFakeBrowser("", async ({ browser, heard, gone }) => {
   const frames: string[] = [];
-  const page = await browser.openPage({ onFrame: (frame) => frames.push(Buffer.from(frame!.data.slice("data:image/jpeg;base64,".length), "base64").toString()), onExit: () => undefined });
+  const page = await browser.openPage({ onFrame: (frame) => frames.push(Buffer.from(frame!.data.slice(frame!.data.indexOf(",") + 1), "base64").toString()), onExit: () => undefined });
   const calls = (method: string): number => heard().filter((line) => line === `${method} @session-1`).length;
   /** waits until the browser heard `count` acknowledgements, and what the server sent with the last of them */
   const acknowledged = async (count: number): Promise<void> => {
@@ -593,7 +704,7 @@ it.skipIf(process.platform === "win32")("shows a page that rests as it is, thoug
 }));
 
 /** what a frame of the stand-in browser shows, without the header that a size of its own gave it */
-const drawn = ({ data }: ControlFrame): string => Buffer.from(data.slice("data:image/jpeg;base64,".length), "base64").toString("latin1").replace(/^\xff\xd8.{9}/s, "");
+const drawn = ({ data }: ControlFrame): string => Buffer.from(data.slice(data.indexOf(",") + 1), "base64").toString("latin1").replace(/^\xff\xd8.{9}/s, "");
 const metrics = (width: number, height: number, sharpness = 1, scale = 1) => ({
   method: "Emulation.setDeviceMetricsOverride", params: { width, height, deviceScaleFactor: sharpness, mobile: false, ...(scale === 1 ? {} : { scale, dontSetVisibleSize: true }) },
 });
@@ -885,6 +996,39 @@ it.skipIf(process.platform === "win32")("takes a picture for an agent in a windo
   await gone();
 }));
 
+it.skipIf(process.platform === "win32")("has the page or a window of it stand in front as somebody chooses, and lasts for as long as one of them is not closed", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
+  const frames: ControlFrame[] = [];
+  let ended = 0, told = 0;
+  const page = await browser.openPage({ ...EVENTS, onFrame: (frame) => frames.push(frame!), onChange: () => { told = page?.tabs().length ?? 0; }, onExit: () => { ended += 1; } });
+  const opens = async (): Promise<PageWindow> => { const before = page.windows().length; await page.evaluate("window"); await until(() => page.windows().length > before); return page.windows().at(-1)!; };
+  const first = await opens();
+  page.shows(page.targetId);
+  expect([page.front() === page, page.tabs()]).toEqual([true, [page, first]]);
+  await until(() => drawn(frames.at(-1)!).startsWith("session-1"));
+  // one more comes in front, whatever was chosen before
+  const second = await opens();
+  expect(page.front()).toBe(second);
+  page.shows(first.targetId);
+  expect(page.front()).toBe(first);
+  // whoever shows them hears of one that closes behind it, too
+  const third = await opens();
+  page.shows(first.targetId);
+  page.drops(third.targetId);
+  await until(() => told === 3);
+  expect(page.front()).toBe(first);
+  // the page itself goes from their sight alone: its windows may still speak to it
+  expect(page.drops(page.targetId)).toBe(true);
+  expect([page.tabs(), page.front()]).toEqual([[first, second], first]);
+  expect(asked("Target.closeTarget").map(({ params }) => params["targetId"])).not.toContain(page.targetId);
+  expect(page.drops(first.targetId)).toBe(true);
+  await until(() => page.tabs().length === 1);
+  expect([page.front(), page.drops(second.targetId), ended]).toEqual([second, false, 0]);
+  // that one closes by itself
+  await second.evaluate("end").catch(() => undefined);
+  await until(() => ended === 1);
+  page.close();
+  await gone();
+}));
 it.skipIf(process.platform === "win32")("shows a window that the page opens in front of it, in the page's size from before it runs, until it closes: then the page is shown as it is by then", () => withFakeBrowser("", async ({ browser, asked, heard, gone }) => {
   const frames: ControlFrame[] = [], opened: PageWindow[] = [];
   const page = await browser.openPage({ ...EVENTS, onFrame: (frame) => frames.push(frame!), onWindow: (window) => { opened.push(window); } });
@@ -1931,4 +2075,24 @@ it.skipIf(process.platform === "win32")("does not blame a lock that lies on the 
   const failure = await browser.openPage(EVENTS).then(() => null, (error: unknown) => error as Error);
   expect(failure?.message).toBe("Chrome did not start: the browser ended as it started. It said: Failed to create a lock: Permission denied (13)");
   expect(lock()).toBe("another-pc-4242");
+}));
+
+it.skipIf(process.platform === "win32")("adjusts only moving JPEGs and restarts the encoder once per quality change", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
+  const page = await browser.openPage(EVENTS);
+  try {
+    let now = 0;
+    using _clock = spyOn(performance, "now").mockImplementation(() => now);
+    const quality = () => asked("Page.startScreencast").map(({ params }) => params["quality"]);
+    page.setCongested!(true);
+    await page.look();
+    expect(quality()).toEqual([65, 40]);
+    page.setCongested!(false);
+    await page.look();
+    expect(quality()).toEqual([65, 40]);
+    now = 2_100;
+    page.setCongested!(false);
+    await page.look();
+    expect(quality()).toEqual([65, 40, 65]);
+    expect(asked("Page.stopScreencast")).toHaveLength(2);
+  } finally { page.close(); await gone(); }
 }));

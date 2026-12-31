@@ -1,6 +1,6 @@
 import { BROWSER_REFUSALS, browserPanelUrl, isLocalhostPage, type BrowserPanel, type BrowserPanelDisplay, type BrowserRefusal } from "../protocol/browser-panel.ts";
 import { machinePath } from "../protocol/machines.ts";
-import { KEY_HEADER, NO_REASON, handOverReason, type ActionResult, type AgentAction, type BrowserControl, type ControlHolder, type ControlState, type PageRead } from "../protocol/browser-control.ts";
+import { agentAction, KEY_HEADER, keysOf, NO_REASON, handOverReason, isOwnBrowser, optionChoice, type OptionChoice, type OwnBrowserId, type ActionResult, type AgentAction, type Awaited, type BrowserControl, type Collected, type ControlHolder, type ControlState, type OpenTab, type PageRead } from "../protocol/browser-control.ts";
 import { browserRequests } from "./browser-requests.ts";
 import { OvisError, assertKnownKeys } from "./errors.ts";
 import { type OvisTransport, assertValidMachineId, readSnapshot, requestJson, sendJson } from "./transport.ts";
@@ -34,12 +34,15 @@ export interface ControlOptions extends BrowserPanelOptions {
   /** An empty profile for a new page alone, gone with it, instead of the agent profile and its sign-ins. */
   readonly fresh?: boolean | undefined;
   /**
-   * In the person's own Chrome, with what they are signed in to there, instead of in Ovis's browser. They connect that in Ovis's settings, and
+   * In the person's own browser, with what they are signed in to there, instead of in Ovis's: `true` for the one that they have connected,
+   * or `"chrome"` or `"aside"` for the one that they named. They connect that in Ovis's settings, and
    * are asked once for each conversation whether its agent may work there: this waits for their answer for about 25 seconds and then
    * fails with `browser_own_asked`; call it again to go on waiting. Where Ovis cannot tell the agent's conversations apart they are asked once
    * for each turn, and any call of the driver may wait and fail so. Such a page has no DevTools Protocol (`driver.cdp` is null).
    */
-  readonly own?: boolean | undefined;
+  readonly own?: boolean | OwnBrowserId | undefined;
+  /** With `own`: a copy of that tab of theirs, by its `id` from `tabs`, with what they have typed in it and their sign-in. Their own tab stays as it is. */
+  readonly tab?: string | undefined;
 }
 
 export interface ControlStateOptions extends BrowserPanelOptions {
@@ -68,11 +71,13 @@ export interface BrowserCdp {
  * While a window that the page opened is open, every call is of the newest one, and says `window`. While a dialog of the page
  * is open it stands still: the call that it opened on answers with it, and any other than `answerDialog`, `closeWindow`,
  * `handOver`, `state` and `end` is refused with `browser_dialog_open`. Where a field of the page asks for a file, the call that
- * it asked on answers with `file`: the person alone gives one, once they have the page.
+ * it asked on answers with `file`: `giveFiles` gives it one, or the person does once they have the page.
  * While the person holds the page every call but `state` is refused with `browser_control_paused`, `read`, `screenshot`
  * and one that was under way included. Once the control has ended (by `end`, with its pane or the panel, or as nobody used the
  * page for three hours) every call is refused with `browser_control_ended`, one that was under way too.
  */
+type ElementTarget = string | { readonly ref: string; readonly snapshotId?: string | undefined };
+
 export interface BrowserDriver {
   readonly panelId: string;
   /** Needed for every call; keep it to this task, never in a file or a log. */
@@ -81,12 +86,27 @@ export interface BrowserDriver {
   readonly cdp: BrowserCdp | null;
   /** Opens another web page, any http(s) address; any other scheme is `browser_not_web`. */
   navigate(url: string, options?: BrowserPanelOptions): Promise<ActionResult>;
-  /** The page's text and its clickable or typable elements, each with a selector for `click` and `type`. */
-  read(options?: BrowserPanelOptions & { readonly selector?: string | undefined }): Promise<PageRead>;
-  /** Clicks the element a selector names, or the point `{ x, y }` of the page as the latest `screenshot` shows it. */
-  click(target: string | { readonly x: number; readonly y: number }, options?: BrowserPanelOptions): Promise<ActionResult>;
-  /** Types into the focused element, or into the one `selector` names after clicking it; `submit` presses Enter after. */
-  type(text: string, options?: BrowserPanelOptions & { readonly selector?: string | undefined; readonly submit?: boolean | undefined }): Promise<ActionResult>;
+  /**
+   * The page's text and its clickable or typable elements, those in its frames and shadow roots too, each with a short ref for `click`, `type`
+   * and `select`, what it has by now, and the options of a `<select>`. `visible`: only what is in view.
+   */
+  read(options?: BrowserPanelOptions & { readonly selector?: string | undefined; readonly accessibility?: boolean | undefined; readonly visible?: boolean | undefined }): Promise<PageRead>;
+  /** Waits until that is there and can be seen, or with `gone` until it is not, for `ms` at most: 10 seconds, or up to 25. It fails after that. */
+  wait(sought: Awaited, options?: BrowserPanelOptions & { readonly gone?: boolean | undefined; readonly ms?: number | undefined }): Promise<ActionResult>;
+  /** Gathers what a list of the page repeats, each item once, and scrolls on for more: 50 of them, or up to `limit`. */
+  collect(what: Collected, options?: BrowserPanelOptions): Promise<Extract<ActionResult, { kind: "collected" }>>;
+  /** Move the pointer over a control without pressing it. */
+  hover(target: ElementTarget, options?: BrowserPanelOptions): Promise<ActionResult>;
+  /** Clicks the element a selector or ref names, once it is there, can be seen and is free, for which it has some seconds, or the point `{ x, y }` of the page as the latest `screenshot` shows it. */
+  click(target: string | { readonly x: number; readonly y: number } | { readonly ref: string; readonly snapshotId?: string | undefined }, options?: BrowserPanelOptions): Promise<ActionResult>;
+  /** Types into the focused element, or into the one a selector or ref names after clicking it; `clear` has the text replace all that the field has, `submit` presses Enter after. */
+  type(text: string, options?: BrowserPanelOptions & { readonly selector?: string | undefined; readonly ref?: string | undefined; readonly snapshotId?: string | undefined; readonly clear?: boolean | undefined; readonly submit?: boolean | undefined }): Promise<ActionResult>;
+  /**
+   * Chooses one option of the `<select>` that a selector or ref names, by its `value` (which a string is, too), its visible `label` or its `index`, as `read`
+   * tells them, and the page hears `input` and `change`. Where several can be chosen it is the only one afterwards. Use it instead of
+   * `click` and `press`: a click opens a menu that hears no key on a Mac.
+   */
+  select(target: ElementTarget, option: string | OptionChoice, options?: BrowserPanelOptions): Promise<ActionResult>;
   press(key: string, options?: BrowserPanelOptions): Promise<ActionResult>;
   scroll(dy: number, options?: BrowserPanelOptions & { readonly dx?: number | undefined }): Promise<ActionResult>;
   /** The page's view as a PNG, base64. */
@@ -95,10 +115,12 @@ export interface BrowserDriver {
   closeWindow(options?: BrowserPanelOptions): Promise<ActionResult>;
   /** Answers the dialog that is open, by the ID in the `dialog` of an answer or of `state`: `accept` is its OK, or that the page may be left; `text` is for a prompt. */
   answerDialog(dialog: string, accept: boolean, options?: BrowserPanelOptions & { readonly text?: string | undefined }): Promise<ActionResult>;
+  /** Gives the field that asks for a file, by the ID in the `file` of an answer or of `state`, these files of this PC, by their whole paths: several only where it takes `many`. None that Ovis keeps to itself, as keys and `.env`. */
+  giveFiles(file: string, paths: readonly string[], options?: BrowserPanelOptions): Promise<ActionResult>;
   /** Who holds the page and what was last done; no image (`screenshot` takes one), and no address or title while the person holds it, nor while their yes for their own Chrome does not hold. */
   state(options?: ControlStateOptions): Promise<ControlState>;
   /**
-   * Gives the page to the person, for what is theirs to do there: a sign-in, a code, a file, the last press. `reason` tells them
+   * Gives the page to the person, for what is theirs to do there: a sign-in, a code, a file, the last press where they keep that. `reason` tells them
    * what, on their devices' alerts too: a line of plain text, without an address. The page is theirs until they give it back or
    * close it, which `state` with `after` waits for.
    */
@@ -140,6 +162,11 @@ export interface BrowserApi {
    * sends an application, posts or deletes, as the person has set it for this PC; an Ovis that takes no hand-over yet names nobody.
    */
   control(panelId: string, paneId: string, options?: ControlOptions): Promise<{ control: BrowserControl; driver: BrowserDriver; lastPress?: ControlHolder }>;
+  /**
+   * The tabs that the person has open in their own browser themselves, those first that they looked at last. Only a browser that Ovis's own
+   * extension connects says which (`browser_own_tabs`). They are asked first, as by `control` with `own`.
+   */
+  tabs(paneId: string, options?: BrowserPanelOptions & { readonly own?: true | OwnBrowserId | undefined }): Promise<OpenTab[]>;
   /** The driver of a control started earlier, from its key. */
   driver(panelId: string, key: string): BrowserDriver;
   /** Who holds the panel's page and what was last done, without the image. Of a page in the person's own Chrome it says who holds it, and the rest to its driver alone (`BrowserDriver.state`), while their yes holds. */
@@ -148,11 +175,12 @@ export interface BrowserApi {
 
 const SIGNAL_KEYS = ["signal"] as const;
 const OPEN_KEYS = ["profile", "place", "signal"] as const;
-const CONTROL_KEYS = ["fresh", "own", "signal"] as const;
+const CONTROL_KEYS = ["fresh", "own", "tab", "signal"] as const, TABS_KEYS = ["own", "signal"] as const;
 const STATE_KEYS = ["after", "signal"] as const;
 const CLOSE_KEYS = ["tabId", "signal"] as const;
-const READ_KEYS = ["selector", "signal"] as const;
-const TYPE_KEYS = ["selector", "submit", "signal"] as const;
+const READ_KEYS = ["selector", "accessibility", "visible", "signal"] as const;
+const WAIT_KEYS = ["gone", "ms", "signal"] as const;
+const TYPE_KEYS = ["selector", "ref", "snapshotId", "clear", "submit", "signal"] as const;
 const SCROLL_KEYS = ["dx", "signal"] as const;
 const ANSWER_KEYS = ["text", "signal"] as const;
 
@@ -215,21 +243,70 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
     requireText(panelId, "panelId", "browser.driver");
     requireText(key, "key", "browser.driver");
     const act = (action: AgentAction, signal?: AbortSignal): Promise<ActionResult> => requests.act(panelId, key, action, signal);
+    let latestSnapshotId: string | undefined;
+    const element = (target: ElementTarget) => {
+      if (typeof target === "string") return { selector: target };
+      const snapshot = target.snapshotId ?? latestSnapshotId;
+      return { ref: target.ref, ...snapshot !== undefined && { snapshot_id: snapshot } };
+    };
     return {
       panelId, key, cdp: cdpUrl === null ? null : { url: cdpUrl, headers: { [KEY_HEADER]: key } },
       navigate: (url, options) => act({ kind: "navigate", url: requireText(url, "url", "browser.navigate") }, checked(options, SIGNAL_KEYS, "browser.navigate")?.signal),
       async read(options) {
-        const { selector, signal } = checked(options, READ_KEYS, "browser.read") ?? {};
-        const result = await act(selector === undefined ? { kind: "read" } : { kind: "read", selector }, signal);
+        const { selector, accessibility, visible, signal } = checked(options, READ_KEYS, "browser.read") ?? {};
+        if (accessibility && (selector !== undefined || visible)) throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "An accessibility tree covers the whole page. Omit selector and visible." });
+        const result = await act({ kind: "read", ...selector !== undefined && { selector }, ...accessibility && { accessibility }, ...visible && { visible } }, signal);
         if (result.kind !== "read") throw new OvisError({ kind: "protocol", code: "unexpected_response", message: "browser.read got no page back." });
+        latestSnapshotId = result.page.snapshot_id;
         return result.page;
       },
-      click: (target, options) => act(typeof target === "string" ? { kind: "click", selector: target } : { kind: "click", x: target.x, y: target.y }, checked(options, SIGNAL_KEYS, "browser.click")?.signal),
-      type(text, options) {
-        const { selector, submit, signal } = checked(options, TYPE_KEYS, "browser.type") ?? {};
-        return act({ kind: "type", text, ...(selector === undefined ? {} : { selector }), ...(submit === undefined ? {} : { submit }) }, signal);
+      async wait(sought, options) {
+        const { gone, ms, signal } = checked(options, WAIT_KEYS, "browser.wait") ?? {}, action = agentAction({ kind: "wait", for: sought, ...gone !== undefined && { gone }, ...ms !== undefined && { ms } });
+        if (action === null) throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "browser.wait takes exactly one of text, selector or url, and up to 25000 ms." });
+        return act(action, signal);
       },
-      press: (pressed, options) => act({ kind: "press", key: pressed }, checked(options, SIGNAL_KEYS, "browser.press")?.signal),
+      async collect(what, options) {
+        const { signal } = checked(options, SIGNAL_KEYS, "browser.collect") ?? {}, action = agentAction({ kind: "collect", ...what });
+        if (action === null) throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "browser.collect takes items as a selector, fields as names with a selector, selector@attribute or @attribute each, a limit from 1 to 1000 and scrolls from 0 to 100." });
+        const result = await act(action, signal);
+        if (result.kind !== "collected") throw new OvisError({ kind: "protocol", code: "unexpected_response", message: "browser.collect got no items back." });
+        return result;
+      },
+      hover: (target, options) => act({ kind: "hover", ...element(target) }, checked(options, SIGNAL_KEYS, "browser.hover")?.signal),
+      click: (target, options) => {
+        let action: AgentAction;
+        if (typeof target === "string") action = { kind: "click", selector: target };
+        else if ("ref" in target) {
+          const snapshot = target.snapshotId ?? latestSnapshotId;
+          action = snapshot === undefined ? { kind: "click", ref: target.ref } : { kind: "click", ref: target.ref, snapshot_id: snapshot };
+        }
+        else action = { kind: "click", x: target.x, y: target.y };
+        return act(action, checked(options, SIGNAL_KEYS, "browser.click")?.signal);
+      },
+      type(text, options) {
+        const { selector, ref, snapshotId: givenSnapshotId, clear, submit, signal } = checked(options, TYPE_KEYS, "browser.type") ?? {};
+        if (selector !== undefined && ref !== undefined) throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "browser.type takes either selector or ref." });
+        const how = { ...(clear === undefined ? {} : { clear }), ...(submit === undefined ? {} : { submit }) };
+        const action: AgentAction = ref === undefined
+          ? { kind: "type", text, ...(selector === undefined ? {} : { selector }), ...how }
+          : (() => {
+            const snapshot = givenSnapshotId ?? latestSnapshotId;
+            return snapshot === undefined
+              ? { kind: "type" as const, text, ref, ...how }
+              : { kind: "type" as const, text, ref, snapshot_id: snapshot, ...how };
+          })();
+        return act(action, signal);
+      },
+      select(target, given, options) {
+        const { signal } = checked(options, SIGNAL_KEYS, "browser.select") ?? {}, option = optionChoice(typeof given === "string" ? { value: given } : given);
+        if (option === null) throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "browser.select takes exactly one of value, label or index, from 0 on." });
+        return act({ kind: "select", ...element(target), ...option }, signal);
+      },
+      async press(pressed, options) {
+        const { signal } = checked(options, SIGNAL_KEYS, "browser.press") ?? {};
+        if (!keysOf(pressed)) throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "browser.press takes a key such as Enter or a, or one with others held, such as Shift+Tab or ControlOrMeta+a." });
+        return act({ kind: "press", key: pressed }, signal);
+      },
       scroll(dy, options) {
         const { dx, signal } = checked(options, SCROLL_KEYS, "browser.scroll") ?? {};
         return act({ kind: "scroll", dy, ...(dx === undefined ? {} : { dx }) }, signal);
@@ -243,6 +320,11 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
       answerDialog(dialog, accept, options) {
         const { text, signal } = checked(options, ANSWER_KEYS, "browser.answerDialog") ?? {};
         return act({ kind: "answer-dialog", dialog: requireText(dialog, "dialog", "browser.answerDialog"), accept, ...(text === undefined ? {} : { text }) }, signal);
+      },
+      giveFiles(file, paths, options) {
+        const { signal } = checked(options, SIGNAL_KEYS, "browser.giveFiles") ?? {};
+        if (!Array.isArray(paths) || paths.length === 0) throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "browser.giveFiles requires at least one path." });
+        return act({ kind: "give-files", file: requireText(file, "file", "browser.giveFiles"), paths: paths.map((path: string) => requireText(path, "path", "browser.giveFiles")) }, signal);
       },
       state: (options) => state(panelId, options, "browser.state", key),
       async handOver(given, options) {
@@ -293,10 +375,17 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
     async control(panelId, paneId, options) {
       requireText(panelId, "panelId", "browser.control");
       requireText(paneId, "paneId", "browser.control");
-      const { fresh, own, signal } = checked(options, CONTROL_KEYS, "browser.control") ?? {};
-      if ([fresh, own].some((given) => given !== undefined && typeof given !== "boolean") || (fresh && own)) throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "browser.control takes either fresh or own as true." });
-      const { control, key, cdp, last_press: lastPress } = await requests.startControl(panelId, paneId, signal, { fresh: fresh === true, own: own === true });
+      const { fresh, own, tab, signal } = checked(options, CONTROL_KEYS, "browser.control") ?? {};
+      if ([fresh, own].some((given) => given !== undefined && typeof given !== "boolean" && !(given === own && isOwnBrowser(given))) || (fresh && own)) throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "browser.control takes either fresh as true, or own as true, chrome or aside." });
+      if (tab !== undefined && (typeof tab !== "string" || tab === "" || !own)) throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "browser.control takes the id of a tab from browser.tabs, with own." });
+      const { control, key, cdp, last_press: lastPress } = await requests.startControl(panelId, paneId, signal, { fresh: fresh === true, own: own ?? false, tab });
       return { control, driver: driver(panelId, key, cdp?.url ?? null), ...(lastPress === undefined ? {} : { lastPress }) };
+    },
+    async tabs(paneId, options) {
+      requireText(paneId, "paneId", "browser.tabs");
+      const { own, signal } = checked(options, TABS_KEYS, "browser.tabs") ?? {};
+      if (own !== undefined && own !== true && !isOwnBrowser(own)) throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "browser.tabs takes own as true, chrome or aside." });
+      return requests.tabs(paneId, own, signal);
     },
     driver: (panelId, key) => driver(panelId, key),
     async controlState(panelId, options) {

@@ -51,6 +51,8 @@ describe("shared preferences", () => {
     const conflict = await put(store, JSON.stringify({ ...stale, expected_revision: second.revision }));
     expect(conflict.status).toBe(409);
     expect(await conflict.json()).toEqual({ error: { code: "revision_conflict", message: expect.any(String) }, current });
+    // also of a page that says whose save it is: that is for its settings alone
+    expect((await put(store, JSON.stringify({ ...stale, settings: { theme: "dark" }, by: { page: "a", nr: 1 }, expected_revision: second.revision }))).status).toBe(409);
     expect(await get()).toEqual(current);
     expect(new PreferenceStore(dir).get()).toMatchObject({ revision: 2, pins: ["pane-a"] });
 
@@ -212,6 +214,7 @@ describe("shared preferences", () => {
     expect((await put(store, "{")).status).toBe(400);
     expect((await put(store, JSON.stringify({ settings: [], pins: [] }))).status).toBe(400);
     expect((await put(store, JSON.stringify({ settings: {}, pins: [1] }))).status).toBe(400);
+    for (const by of ["a page", { page: "a" }, { page: 1, nr: 1 }, { page: "a", nr: .5 }, { page: "x".repeat(65), nr: 1 }]) expect((await put(store, JSON.stringify({ settings: { theme: "dark" }, by }))).status).toBe(400);
     expect((await put(store, JSON.stringify({ settings: {}, pins: Array.from({ length: MAX_PINS + 1 }, (_, i) => `pc:${i}`) }))).status).toBe(400);
     expect((await put(store, JSON.stringify({ settings: { quickReplies: ["x".repeat(70_000)] }, pins: [] }))).status).toBe(413);
     // a body that says it is too large is refused unread
@@ -238,7 +241,7 @@ describe("shared preferences", () => {
     store.subscribe((preferences) => heard.push(preferences.revision));
     const failed = await put(store, JSON.stringify({ settings: { theme: "light" } }));
     expect(failed.status).toBe(500);
-    expect(await (await handlePreferencesRequest(new Request("http://x/api/preferences"), store)).json()).toEqual({ revision: 0, settings: {}, muted_panes: [] });
+    expect(await (await handlePreferencesRequest(new Request("http://x/api/preferences"), store)).json()).toEqual({ revision: 0, settings: { pressLastMyself: true }, muted_panes: [] });
     expect(heard).toEqual([]);
   });
 
@@ -549,6 +552,8 @@ describe("shared preferences", () => {
 });
 
 describe("a damaged preferences file", () => {
+  /** nobody can tell whether the person had kept the last press on a page for themselves: they have, until they say otherwise */
+  const KEPT = { pressLastMyself: true };
   const file = (dir: string) => join(dir, "preferences.json");
   const bad = (dir: string) => `${file(dir)}.bad`;
   const files = (dir: string) => readdirSync(dir).sort();
@@ -562,7 +567,7 @@ describe("a damaged preferences file", () => {
     const first = Buffer.from('{"revision": 7, "settings": {"theme": "dark"');
     writeFileSync(file(dir), first);
     const store = new PreferenceStore(dir);
-    expect(await get(store)).toEqual({ revision: 0, settings: {}, muted_panes: [] });
+    expect(await get(store)).toEqual({ revision: 0, settings: KEPT, muted_panes: [] });
     expect(readFileSync(file(dir))).toEqual(first);
     expect(files(dir)).toEqual(["preferences.json"]);
     expect(logged.mock.calls.flat().join("\n")).toContain("not JSON");
@@ -572,7 +577,7 @@ describe("a damaged preferences file", () => {
     expect((await put(store, JSON.stringify({ settings: { theme: "light" } }))).status).toBe(200);
     expect(readFileSync(bad(dir))).toEqual(current);
     expectPrivate(bad(dir));
-    expect(new PreferenceStore(dir).get()).toEqual(named({ revision: 1, settings: { theme: "light" }, muted_panes: [] }));
+    expect(new PreferenceStore(dir).get()).toEqual(named({ revision: 1, settings: { ...KEPT, theme: "light" }, muted_panes: [] }));
     store.set({ settings: { agentOrder: "activity" } });
     expect(readFileSync(bad(dir))).toEqual(current);
     expect(files(dir)).toEqual(["preferences-id.json", "preferences.json", "preferences.json.bad"]);
@@ -595,7 +600,7 @@ describe("a damaged preferences file", () => {
     const bytes = Buffer.from(text);
     writeFileSync(file(dir), bytes, { mode: 0o644 });
     const store = new PreferenceStore(dir);
-    expect(store.get()).toEqual({ revision: 0, settings: {}, muted_panes: [] });
+    expect(store.get()).toEqual({ revision: 0, settings: KEPT, muted_panes: [] });
     expect(readFileSync(file(dir))).toEqual(bytes);
     expect(files(dir)).toEqual(["preferences.json"]);
     expect(logged.mock.calls.flat().join("\n")).toContain("not a preferences document");
@@ -603,7 +608,7 @@ describe("a damaged preferences file", () => {
     expect(readFileSync(bad(dir))).toEqual(bytes);
     expectPrivate(bad(dir));
     expect(files(dir)).toEqual(["preferences-id.json", "preferences.json", "preferences.json.bad"]);
-    expect(new PreferenceStore(dir).get()).toEqual(named({ revision: 1, settings: { theme: "light" }, muted_panes: [] }));
+    expect(new PreferenceStore(dir).get()).toEqual(named({ revision: 1, settings: { ...KEPT, theme: "light" }, muted_panes: [] }));
   });
 
   it("keeps a manual repair rather than quarantining it", () => {
@@ -627,6 +632,7 @@ describe("a damaged preferences file", () => {
     mkdirSync(file(dir));
     writeFileSync(join(file(dir), "keep"), "kept");
     const store = new PreferenceStore(dir);
+    expect(store.get().settings).toEqual(KEPT);
     const heard: number[] = [];
     store.subscribe((preferences) => heard.push(preferences.revision));
     const failed = await put(store, JSON.stringify({ settings: { theme: "light" } }));
@@ -655,7 +661,7 @@ describe("a damaged preferences file", () => {
     expect(readFileSync(file(dir))).toEqual(bytes);
     expect(readFileSync(join(bad(dir), "older"), "utf8")).toBe("older");
     expect(files(dir)).toEqual(["preferences-id.json", "preferences.json", "preferences.json.bad"]);
-    expect(store.get()).toEqual({ revision: 0, settings: {}, muted_panes: [] });
+    expect(store.get()).toEqual({ revision: 0, settings: KEPT, muted_panes: [] });
     expect(heard).toEqual([]);
     rmSync(bad(dir), { recursive: true });
     expect((await put(store, JSON.stringify({ settings: { theme: "light" } }))).status).toBe(200);
@@ -681,13 +687,15 @@ describe("a damaged preferences file", () => {
     spy.mockRestore();
     expect(readFileSync(bad(dir))).toEqual(bytes);
     expect(files(dir).filter((name) => name.endsWith(".bad"))).toEqual(["preferences.json.bad"]);
-    expect(store.get()).toEqual({ revision: 0, settings: {}, muted_panes: [] });
+    expect(store.get()).toEqual({ revision: 0, settings: KEPT, muted_panes: [] });
+    // it is not there at all now, which a new one starts from
+    expect([files(dir).includes("preferences.json"), new PreferenceStore(dir).get().settings]).toEqual([false, KEPT]);
     expect(heard).toEqual([]);
     expect((await put(store, JSON.stringify({ settings: { theme: "light" } }))).status).toBe(200);
     expect(readFileSync(bad(dir))).toEqual(bytes);
     expect(files(dir)).toEqual(["preferences-id.json", "preferences.json", "preferences.json.bad"]);
     expect(heard).toEqual([1]);
-    expect(new PreferenceStore(dir).get()).toEqual(named({ revision: 1, settings: { theme: "light" }, muted_panes: [] }));
+    expect(new PreferenceStore(dir).get()).toEqual(named({ revision: 1, settings: { ...KEPT, theme: "light" }, muted_panes: [] }));
   });
 
   it("preserves a file damaged after a valid start on the first write", () => {

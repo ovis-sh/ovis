@@ -2,6 +2,8 @@ import { createConnection, type Socket } from "node:net";
 
 /** The kinds of frame on herdr-core's connections (its schema/README.md): `[channel u32][kind u8][length u32][payload]`. */
 export const DATA = 0, CREDIT = 1, CLOSE = 2, RESIZE = 3, FOCUS = 4, FACTS = 5;
+/** What a terminal's CLOSE says where its program is over. The other reasons are herdr-core's own (`holder_lost`, `server_stop`): it may be back. */
+export const EXITED = /"reason":"(?:exited|killed)"/;
 const HEAD = 9;
 
 /** One terminal looked at, or typed into, through a connection. */
@@ -25,6 +27,8 @@ export class Frames {
   #calledLast = 0;
   #rest: Buffer = Buffer.alloc(0);
   #framed = false;
+  /** Why nothing is answered any more. */
+  #over: Error | undefined;
 
   constructor(socket: string, private readonly ms = 10_000) {
     const ready = Promise.withResolvers<void>(), ended = Promise.withResolvers<void>();
@@ -38,6 +42,7 @@ export class Frames {
     let why = new Error("herdr-core closed the connection");
     connection.once("error", (error) => { why = error; });
     connection.once("close", () => {
+      this.#over = why;
       ready.reject(why);
       for (const { failed } of this.#calls.values()) failed(why);
       this.#calls.clear();
@@ -68,10 +73,14 @@ export class Frames {
   }
 
   async call(method: string, params: object, answered?: (result: unknown) => void): Promise<unknown> {
+    if (this.#over) throw this.#over;
     const { promise, resolve, reject } = Promise.withResolvers<unknown>();
     const timer = setTimeout(() => reject(new Error(`${method}: no answer in ${this.ms} ms`)), this.ms);
     const id = ++this.#calledLast;
+    let isOver = false;
     this.#ready.then(() => {
+      // nobody waits for it any more
+      if (isOver) return;
       this.#calls.set(id, { failed: reject, answered: ({ error, result }) => {
         if (error) return reject(new Error(`${method}: ${error.message}`));
         answered?.(result);
@@ -82,6 +91,7 @@ export class Frames {
     try {
       return await promise;
     } finally {
+      isOver = true;
       clearTimeout(timer);
       this.#calls.delete(id);
     }

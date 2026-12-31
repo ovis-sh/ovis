@@ -1,10 +1,10 @@
 import type { Words } from "./words.ts";
 
 export const ja: Words = {
-  typeNumber: (range) => `${range} を入力して選択…`, typeNumberOrWords: (range) => `${range} または返答を入力…`, typeNumbers: "選ぶ番号を入力（例: 1 3）", typeAnswer: "返答を入力…",
+  typeNumber: (range) => `${range} を入力して選択…`, typeNumberOrWords: (range) => `${range} または返答を入力…`, typeNumbersOrWords: "番号（例: 1 3）または返答を入力…", typeNumbers: "選ぶ番号を入力（例: 1 3）", typeAnswer: "返答を入力…",
   answerAbove: "上のカードで回答してください", allowsNothing: "送信していません。ここに入力しても何も許可されません。上のカードで回答してください。", asMessage: "メッセージとして送信", skipped: "スキップしました",
   chooseFirst: (range) => `上の選択肢から選び、${range} を入力してください。`, seeTerminal: "ターミナルを見る", findInChat: "会話を検索", empty: "まだ会話はありません。", begins: (agent, folder) => `${folder} で ${agent} に何を頼みますか？`, older: "以前のメッセージを表示", between: "間のメッセージを省略しています。続きを表示",
-  chatFailed: "会話を読み込めませんでした。", fromScreen: "この会話の記録が見つからないため、ターミナルの文字を表示しています。", newBelow: "新しいメッセージ", toMine: "上の自分のメッセージへ", toMyLast: "自分の最後のメッセージへ", isLate: "チャットの表示が遅れています", workingNow: "作業中…", compactsNow: "会話を圧縮中…", noPc: "PC に接続できません。再接続中…",
+  chatFailed: "会話を読み込めませんでした。", fromScreen: (agent, why) => `${{ elsewhere: `${agent} は別のマシンで動いていて、記録はこの PC にありません。`, agent: `${agent} の会話の記録はまだ読み込めません。`, unsure: "どの会話なのか、今は確かではありません。", unreadable: "この会話の記録を読み込めませんでした。", none: "この会話の記録が見つかりません。" }[why ?? "none"]}ターミナルの文字を表示しています。`, newBelow: "新しいメッセージ", toMine: "上の自分のメッセージへ", toMyLast: "自分の最後のメッセージへ", isLate: "チャットの表示が遅れています", workingNow: "作業中…", awaitsReply: "返信を待っています…", compactsNow: "会話を圧縮中…", noPc: "PC に接続できません。再接続中…",
   did: { edit: "編集", write: "書き込み", read: "読み取り", search: "検索", command: "実行", plan: "計画を更新", ask: "質問しました", helper: "ヘルパーに依頼" }, does: { edit: "編集中", write: "書き込み中", read: "読み取り中", search: "検索中", command: "実行中", plan: "計画を更新中", ask: "質問中", helper: "ヘルパーが作業中" }, waits: { edit: "編集", write: "書き込み", read: "読み取り", search: "検索", command: "コマンド", plan: "計画", ask: "質問", helper: "ヘルパー" },
   files: (edited, read) => edited ? `${edited} ファイルを編集${read ? `、${read} ファイルを読み取り` : ""}` : `${read} ファイルを読み取り`, searches: (n) => `検索 ${n} 回`, lookups: (n) => `ウェブ参照 ${n} 回`,
   commands: (n) => `コマンド ${n} 件`, helpers: (n) => `ヘルパー ${n} 件`, times: (name, n) => `${name} ×${n}`, tools: (n, beside) => `${beside ? "ほかの" : ""}ツール ${n} 件`, inAll: (time, alone) => alone ? `合計 ${time}` : `（合計 ${time}）`, worked: "作業完了", workedFor: (time) => `${time} 作業`, thought: "思考", filesChanged: (n) => `${n} ファイルを変更`, failedTool: "失敗",
@@ -22,6 +22,8 @@ export const ja: Words = {
     linked: "送信していません。ovis-collie フォルダーの MEMORY.md など、コリーが最初に読むファイルが、リンクかほかのユーザーのものです。通常のファイルに置き換えてから、もう一度送信してください。",
     too_old: "送信していません。このコリーのエージェントは、この PC では古すぎます。更新してから、もう一度送信してください。", other_rules: "送信していません。このコリーのエージェントが Ovis の決めた規則に従わないため、起動しませんでした。", other_tools: "送信していません。このコリーのエージェントには Ovis の知らないツールがあり、確認できないため、起動しませんでした。Ovis を更新すると使えることがあります。",
   },
+  unkept: { no_room: "送信していません。PC のディスクがいっぱいです。空き容量を増やしてから、もう一度送信してください。", not_allowed: "送信していません。PC の添付ファイル用フォルダーに Ovis が書き込めません。", failed: "送信していません。PC が添付ファイルを保存できませんでした。" },
+  unkeptBy: (reason) => `送信していません。PC が添付ファイルを受け取りませんでした（${reason}）。`,
   asksCollie: "コリーに何を頼みますか？", allowsWhat: "コリーが確認せずに行うこと", allowsAbout: "選ぶと、いま確認中のものにもすぐ適用されます。鍵のある場所の名前が出てくるときは必ず確認します。実行したプログラムが自分で開くものまでは止められません。記憶は「先に確認」以外では自分で書きます。", allowsFailed: "変更できませんでした", allowsUnsure: "変更を確認できません", allows: { ask: { name: "先に確認", label: "読むこと以外はすべて先に確認" }, small: { name: "重要なときだけ", label: "変更とネット利用だけ確認" }, all: { name: "確認しない", label: "確認せずにすべて実行" } }, collieMay: "どこまで確認するかは、下の盾のボタンで選べます。覚えておくよう頼んだことは、新しい会話（/clear）でも覚えています。", stopUnheard: "コリーはまだ作業中かもしれません。停止の指示はまだ届いていません。",
   modelAndEffort: "モデルと推論", changeModel: "モデルを変更", chooseModel: "モデルを選択", effort: (level) => `推論レベル: ${level}`,
   changing: { model: "モデルを変更中…", effort: "推論レベルを変更中…" }, model: "モデル", reasoning: "推論", searchModels: "モデルを検索", clearSearch: "モデル検索をクリア", allModels: "すべてのモデル",

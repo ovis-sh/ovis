@@ -2,13 +2,21 @@ import { expect, test } from "bun:test";
 import type { Open } from "./open.ts";
 
 // what the settings read of a browser while they load
-Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
+Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })), window: globalThis.window ?? globalThis, document: globalThis.document ?? Object.assign(new EventTarget(), { activeElement: null, querySelector: () => null }) });
 Object.defineProperty(navigator, "language", { value: "en", configurable: true });
 const { withBack, withNext } = await import("./back.ts");
-const { placeOf } = await import("./open.ts"), { change } = await import("./change.ts"), { frontOf, tabsIn, withOpen } = await import("./with-open.ts"), { canReopen, close, reopen } = await import("./closed.ts");
+const { placeOf } = await import("./open.ts"), { change } = await import("./change.ts"), { frontOf, tabsIn, visibleFolder, withOpen } = await import("./with-open.ts"), { canReopen, close, reopen } = await import("./closed.ts");
 
 const at = (name: string) => ({ pane: "p", at: `file/${name}` });
 const shown = (all: readonly Open[]) => all.map((box) => box.at);
+
+test("the folder toggle finds the visible copy even after going up a folder", () => {
+  const folder = at("%2Fshop"), tabs = withOpen(withOpen([], folder), at("a.md"));
+  const pinned = { ...at("%2Fshop%2F"), id: 3, was: [], pinned: true };
+  expect(visibleFolder(tabs, folder)).toBeUndefined();
+  expect(visibleFolder([...tabs, pinned], folder)).toBe(pinned);
+  expect(visibleFolder([pinned], { ...folder, pane: "other" })).toBeUndefined();
+});
 
 test("each file has a tab of its own, and the one looked at last is in sight", () => {
   const front = (all: readonly Open[]) => frontOf(all)?.at;
@@ -47,11 +55,11 @@ test("the ninth tab takes the place of the one looked at longest ago, and never 
   expect(shown(withOpen(looked, at("i"), { busy: [2] }))).toEqual("abdefghi".split("").map((name) => `file/${name}`));
 });
 
-test("a page takes the place of the page before it, and one that is pinned keeps its own", () => {
+test("a page takes the place of the page before it, also of one that was pinned when that could be", () => {
   const page = (name: string) => ({ pane: "p", at: `web/${name}` }), one = withOpen(withOpen([], at("a")), page("x"));
   expect(shown(withOpen(one, page("y")))).toEqual(["file/a", "web/y"]);
   expect(shown(withBack(withOpen(one, page("y")), 2))).toEqual(["file/a", "web/x"]);
-  expect(shown(withOpen(one.map((box) => ({ ...box, pinned: true })), page("y")))).toEqual(["file/a", "web/x", "web/y"]);
+  expect(shown(withOpen(one.map((box) => ({ ...box, pinned: true })), page("y")))).toEqual(["file/a", "web/y"]);
 });
 
 test("a box that was opened by a short name goes on to the file, and one that was there already stays the only one", () => {

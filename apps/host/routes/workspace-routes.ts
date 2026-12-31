@@ -27,7 +27,6 @@ import { PullRequestError, githubCliStatus, isValidPullRequestRepo, mergeInputOf
 import { GITHUB_SIGN_IN_COMMAND, type GitHubSignInStarted } from "../../../packages/protocol/pull-request.ts";
 import { inputController, ovisWriter } from "../terminal/input-ledger.ts";
 import { repoDiffResponse } from "../services/files/repo-diff.ts";
-import { repoLogResponse } from "../services/files/repo-log.ts";
 import { leavesNobody } from "../../../packages/api/worktrees.ts";
 
 /**
@@ -118,8 +117,8 @@ async function readOpenWorkspaces(readConversation?: SessionConversationReader):
 export async function handleWorkspaceRequest(request: Request, url: URL, pathname: string, bunServer: Pick<ServerContext, "timeout">,
   { sessions, agents, broadcastAll, queueFirstMessage, askFirstMessage }: Pick<ServerContext["services"]["core"], "sessions" | "agents" | "broadcastAll" | "queueFirstMessage" | "askFirstMessage">,
   workspaceMoved: () => MoveReceipt,
-  /** false: the folders are another machine's, which hc checks as it starts the shell there */
-  localFolders = true,
+  /** the folders are another machine's: the one a create request names, as hc is to be given it, or the refusal */
+  otherMachineFolder: ((path: string) => Promise<{ path: string } | Response>) | null = null,
   scope: FileSafetyScope = {}): Promise<Response | null> {
   const asAsked = (agent: AgentLaunch | undefined) => agent && fromSdkCaller(request.headers) ? agents.asSaved(agent) : agent;
   if (pathname === "/api/workspace/directories" && request.method === "POST") {
@@ -169,16 +168,6 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     const cwd = await routeFolder(url.searchParams.get("pane_id"), (url.searchParams.get("directory") ?? "").trim());
     if (cwd instanceof Response) return cwd;
     return repoDiffResponse(pathname.endsWith("/files") ? "files" : pathname.endsWith("/refs") ? "refs" : "file", cwd, url.searchParams);
-  }
-
-  if (pathname === "/api/workspace/git/log" || pathname === "/api/workspace/git/branches" || pathname === "/api/workspace/git/show") {
-    setRequestRoute(pathname);
-    if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
-    // commit messages and branch names are the repository's contents, read like its changes
-    if (request.headers.get("sec-fetch-site") === "cross-site") return jsonResponse({ error: { code: "cross_site", message: "A repository's history is read from this app" } }, 403);
-    const cwd = await routeFolder(url.searchParams.get("pane_id"), (url.searchParams.get("directory") ?? "").trim());
-    if (cwd instanceof Response) return cwd;
-    return repoLogResponse(pathname.endsWith("/log") ? "log" : pathname.endsWith("/branches") ? "branches" : "show", cwd, url.searchParams);
   }
 
   // Git / Issue / PR target resolution, repository cloning, and open PR overview across workspaces (#585)
@@ -375,7 +364,8 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     if (envProblem !== null) return badRequest("invalid_env", envProblem);
     if (payload.cwd !== undefined && typeof payload.cwd !== "string") return badRequest("invalid_cwd", "cwd must be an existing directory");
     // the folder of a create request is one the user picked and sees: a share too
-    const folder = payload.cwd === undefined ? undefined : localFolders ? chosenDirectory(payload.cwd) : { path: payload.cwd };
+    const folder = payload.cwd === undefined ? undefined : otherMachineFolder ? await otherMachineFolder(payload.cwd) : chosenDirectory(payload.cwd);
+    if (folder instanceof Response) return folder;
     if (folder !== undefined && "error" in folder) {
       return folder.error === "invalid_cwd" ? badRequest("invalid_cwd", "cwd must be an existing directory")
         : badRequest("permission_denied", `cwd cannot be opened (${folder.reason})`);

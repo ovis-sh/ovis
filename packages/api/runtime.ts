@@ -54,9 +54,21 @@ export interface Running {
   /** As in `Running` of agents/agent.ts, from the host. */
   held?(agent?: string, fresh?: boolean): Claim | Promise<Claim>;
   crowded?(): boolean;
+  /** Whether this agent runs there in a command of the person's own, as a sandbox, and keeps its conversations where one without that finds them. From the host too. */
+  wrapped?(agent: string): Promise<boolean>;
 }
 
+/** Which agent has a pane though no command there says so, as only the host can find out: by what a program notes of itself, or by what runs below the `shell`, where the runtime names that alone. */
+export type Owner = (pane: { folder: string; shell: number | null; processes: Running["processes"] }) => Promise<string | undefined>;
+
 /** The program that owns the terminals: herdr 1 (herdr.ts) or herdr-core (core.ts). Nothing else in next/ knows which. */
+export interface AgyDisplay {
+  path: string;
+  identity: string;
+  owner: string;
+  closed: boolean;
+}
+
 export interface Runtime {
   readonly kind: Pc["runtime"];
   /** It hands on what a program says of its work in the background. For one that says nothing its record tells that, and where this does not its screen too. */
@@ -67,6 +79,8 @@ export interface Runtime {
   readonly elsewhere?: string;
   /** Runs a program on that machine, as its person, and answers how it ended and what it said, `cut` where that was too much. */
   readonly exec?: (argv: readonly string[]) => Promise<{ code: number | null; out: Buffer; cut: boolean }>;
+  /** Puts a file beside a pane on that machine, and answers its path there. */
+  readonly put?: (pane: string, name: string, file: Uint8Array, access?: AbortSignal) => Promise<string>;
   read(): Promise<Reading>;
   /** null for a pane without an agent. */
   state(pane: string): Promise<State | null>;
@@ -76,19 +90,28 @@ export interface Runtime {
   history(pane: string, lines: number): Promise<string>;
   /** Types at once. When it fails, nobody knows whether the input arrived. `access`: as for a change, nothing is typed once it has ended. `still` throws where nothing is to be typed any more: it is called with the connection there, right before the input goes out. */
   type(pane: string, input: Input, access?: AbortSignal, still?: () => void): Promise<void>;
+  /** Whether it can press a key that a person has chosen for something, in the program that is there now: for any other one `type` fails. Without this it can press all. */
+  knows?(pane: string, key: string): Promise<boolean>;
   running(pane: string): Promise<Running>;
+  /** Read-only identity, checked again after reading. Where nothing proves the conversation
+   * that is named there, `names` tells whether it is that of a record: another one it vetoes.
+   * Null says only that it cannot be read now, as below a draft or behind a dialog.
+   * Undefined means this program has no display identity provider. */
+  displayed?(pane: string, agent: string, pid: number): Promise<({ record: string } | { names(record: string): boolean }) & { check(): Promise<boolean> } | null | undefined>;
+  /** A display-only AGY record whose old job is suspended. Never a target for input or an approval. */
+  agyDisplay?(pane: string): Promise<AgyDisplay | null>;
   /** Opens its terminal, in the size wanted or the one it has. `take`: from whoever has it open, where the runtime gives it to one only. */
   open(pane: string, wanted: Grid | null, take: boolean): Promise<Terminal>;
   /** Changes the tabs, and answers the pane it made. When it fails, the error says why, for a person. `access` ends when whoever wants it may not any more. */
   change(change: Change, access?: AbortSignal, /** Throws where another one has begun since somebody saw it: asked right before each word of a move. */ still?: () => void): Promise<string | null>;
-  /** The checkouts of the repository a workspace is in. */
-  worktrees?(workspace: string): Promise<Worktree[]>;
+  /** The checkouts of the repository a workspace is in, or of one inside its folder. */
+  worktrees?(workspace: string, repository?: string): Promise<Worktree[]>;
   /** The id it has for a pane itself, where that is not the one it tells. */
   own?(pane: string): string;
   /** The id by which the one is told that the runtime itself has as `own`; none where that is told of another one. */
   told?(own: string): string | undefined;
-  /** Whether somebody looks at it who is not here, as far as the runtime tells. */
-  watched(pane: string): Promise<boolean>;
+  /** Whether somebody looks at it who is not here, as far as the runtime tells. Where nobody does it may have the size `wanted` by then. */
+  watched(pane: string, wanted: Grid): Promise<boolean>;
   /** Finds a text in all lines of a pane and brings it into view, where a viewer does not have them itself. */
   find?(pane: string, asked: Find, access?: AbortSignal): Promise<Place>;
   /** What a mark in those lines needs that is longer than the screen. */
@@ -97,18 +120,54 @@ export interface Runtime {
   seen(pane: string, since: number | null): Promise<boolean>;
 }
 
-/** Text as a terminal hands on a paste: in its marks, a CR for each line break, and no control character that could end the paste or be a key. */
-export const pasted = (text: string): string =>
-  `\x1b[200~${text.replace(/\r\n?|\n/g, "\r").replace(/[^\P{Cc}\t\r]/gu, "")}\x1b[201~`;
+/** What of a text can be pasted: no control character that could end the paste or be a key. */
+export const typable = (text: string): string => text.replace(/\r\n?/g, "\n").replace(/[^\P{Cc}\t\n]/gu, "");
+/** Text as a terminal hands on a paste: in its marks, and a CR for each line break. */
+export const pasted = (text: string): string => `\x1b[200~${typable(text).replaceAll("\n", "\r")}\x1b[201~`;
+
+/** Which terminal is in a pane. herdr-core counts its terminals anew once it was started anew, so that when it was made tells which one is meant. */
+export const termOf = ({ id, term, made }: Pick<Found, "id" | "term" | "made">): string => `${term ?? id}${made === undefined ? "" : ` ${made}`}`;
+
+/** What is kept of each workspace, for as long as it is that one: a runtime that was started anew gives its id to another, which has none of its terminals. Where none is named nobody can tell, and it stays. */
+export class OfWorkspaces<Kept> {
+  #all = new Map<string, { terms: readonly string[]; kept: Kept }>();
+  /** `first`: what is kept of one that was not there before. */
+  of(id: string, terms: readonly string[], first: () => Kept): Kept {
+    const known = this.#all.get(id), isIt = known && (terms.length === 0 || known.terms.length === 0 || terms.some((term) => known.terms.includes(term)));
+    const { kept } = isIt ? known : { kept: first() };
+    this.#all.set(id, { terms: isIt && terms.length === 0 ? known.terms : terms, kept });
+    return kept;
+  }
+  /** The same of all that are there, by the panes of the runtime. */
+  all(workspaces: readonly Pick<Workspace, "id" | "panes">[], panes: readonly Pick<Found, "id" | "term" | "made">[], first: () => Kept): Kept[] {
+    const terms = new Map(panes.map((pane) => [pane.id, termOf(pane)])), ids = new Set(workspaces.map(({ id }) => id));
+    for (const id of this.#all.keys()) if (!ids.has(id)) this.#all.delete(id);
+    return workspaces.map(({ id, panes }) => this.of(id, panes.flatMap((pane) => terms.get(pane) ?? []), first));
+  }
+}
 
 /** The folder each workspace works in: that of its first terminal, for as long as one of them has it. A tab that is put before the others is no move to another folder. */
 export class Homes {
-  #kept = new Map<string, string>();
-  of(workspace: string, folders: readonly string[]): string {
-    const kept = this.#kept.get(workspace), folder = kept !== undefined && folders.includes(kept) ? kept : folders[0] ?? "";
-    this.#kept.set(workspace, folder);
-    return folder;
+  #kept = new OfWorkspaces<{ folder?: string }>();
+  of(workspace: string, terminals: readonly { term: string; folder: string }[]): string {
+    const kept = this.#kept.of(workspace, terminals.map(({ term }) => term), () => ({}));
+    if (!terminals.some(({ folder }) => folder === kept.folder)) kept.folder = terminals[0]?.folder ?? "";
+    return kept.folder!;
   }
+}
+
+const SHELL = /^-?(?:(?:ba|z|fi|da|a|k|mk|c|tc|pw|xon|elvi)?sh|powershell|nu|cmd)(?:\.exe)?$/i;
+/** The shell a program is, by its name, which has a hyphen before it where somebody logged in to it, as on a Mac; one of them is written in Python. */
+export function shellOf(argv: readonly string[]): string | undefined {
+  const [first = "", second = ""] = argv.map((word) => word.split(/[\\/]/).at(-1)!);
+  return [/^python/.test(first) ? second : first].find((name) => SHELL.test(name))?.replace(/^-/, "");
+}
+/** What a shell does before it takes the first command, or a setting, stands behind these as a word of its own. To any but fish `-C` is a setting by itself, and what follows it a script. */
+const BEFORE = /^(?:--(?:rcfile|init-file)|[-+][oO])$/, BEFORE_FISH = /^(?:--init-command|-C)$/;
+/** Whether it is a shell that takes what somebody types, and none that runs a script or a command. */
+export function takesCommands(argv: readonly string[]): boolean {
+  const words = argv.slice(/python[^\\/]*$/.test(argv[0] ?? "") ? 2 : 1), shell = shellOf(argv), before = shell === "fish" ? BEFORE_FISH : BEFORE;
+  return shell !== undefined && words.every((word, at) => /^[-+]/.test(word) && !/^-(?:[a-z]*c$|-command)/.test(word) || before.test(words[at - 1] ?? ""));
 }
 
 /** A path's last part, a Windows path's too. */

@@ -4,7 +4,7 @@ export const agentsWords: AgentsSettingsWords = {
   loading: "正在加载…", tryAgain: "重试", cancel: "取消", apply: "应用", copy: "复制", copied: "已复制",
   default: "默认", reset: "重置", off: "关闭", custom: "自定义", offline: "离线",
   pcOffline: (pc) => `无法连接 ${pc}。此电脑离线期间无法保存更改。`,
-  scopeNewSessions: (pc) => `保存在 ${pc} 上，对所有设备生效。从 Ovis 新启动的会话开始应用，正在运行的 Agent 不会改变。`,
+  scopeNewSessions: "对所有设备生效，从 Ovis 新启动的会话开始应用；正在运行的 Agent 不会改变。",
   scopeAllDevices: (pc) => `保存在 ${pc} 上，对所有设备生效。`,
   agents: {
     onThisPc: "此电脑", pcPicker: "电脑", checkAgain: "重新检查", checking: "正在检查…",
@@ -40,13 +40,14 @@ export const agentsWords: AgentsSettingsWords = {
   },
   browser: {
     pages: "网页", pressLast: "最后一个按钮由我来按", pressLastNote: "这是告诉 Agent 的规则，并不会强制阻止。",
-    pressLastDesc: "在付款、提交申请、发布或删除的最后一步之前，Agent 会把页面交给你。关闭后，从它打开的下一个页面起，它可以自己按。登录和验证码仍由你来完成，除非你另有指示。",
+    pressLastDesc: "开启后，在付款、提交申请、发布或删除的最后一步之前，Agent 会把页面交给你。关闭时，如果你交代的正是这件事，它会自己按下最后一个按钮。更改从 Agent 下次接手页面时起生效。登录和验证码仍由你来完成，除非你另有指示。",
   },
   models: {
     agent: "Agent", model: "模型", effort: "推理强度", unavailable: "不可用",
     invalidModel: "请填写一个不含空格的模型名称。", notInstalled: "未安装", signedOut: (agent) => `登录 ${agent} 后可查看其模型`,
   },
   usage: {
+    goOn: "用量限额重置后继续", goOnNote: "若某一轮因限额而结束，会在重置 2 分钟后告诉 Agent 继续，仅一次。", goOnDesc: "期间有人发过消息，或限额持续超过一天时，不会这样做。聊天中会显示何时继续，也可以在那里取消。",
     planLimits: "显示套餐用量", planLimitsDesc: "用用量表显示套餐的限额，对所有设备生效。“已用”显示已用掉的比例，“剩余”显示还剩的比例，“关闭”则隐藏用量表。",
     used: "已用", remaining: "剩余", readFrom: "用量来源电脑", readFromDesc: "把已连接电脑的用量合并显示，或只选择一台电脑。离线的电脑显示它上次报告的用量；电脑被移除后，改用此电脑的用量。",
     allPcs: "所有电脑", thisPc: "此电脑", limitShown: "显示的限额", limitShownDesc: "用量表优先显示哪项限额：每周限额，或 5 小时的会话限额。没有该限额的账号会显示最快用完的那一项。",

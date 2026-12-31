@@ -19,7 +19,7 @@ interface StatusRead { status: CodexStatus; pane: HerdrPane; hint: string | unde
 
 const LABEL_BATCH_SIZE = 32;
 
-function statusId(item: string, ids: string[], now: number): string | null {
+export function statusId(item: string, ids: string[], now: number): string | null {
   if (UUID.test(item)) return item;
   const cut = cutThreadId(item);
   let match: string | null = null;
@@ -59,7 +59,15 @@ function labelsMatch(db: ReturnType<typeof openCodexStore>["db"], columns: Set<s
     const rows = db.query(`SELECT id, ${labels.join(", ")} FROM threads WHERE id IN (${batch.map(() => "?").join(", ")})`).all(...batch);
     for (const row of rows) {
       const label = record(row);
-      if (labels.some(key => mentions(label[key]))) return false;
+      if (mentions(label.cwd) || mentions(label.name)) return false;
+      // A named fork keeps its opening prompt as title. A complete ID quoted inside
+      // that prose cannot supply the standalone status item parsed by statusItem.
+      // Keep the conservative check for partial IDs, markers and split views.
+      if (mentions(label.title)) {
+        if (label.id === main || status.focus !== "single" || !UUID.test(status.main) || !string(label.name).trim()) return false;
+        if (string(label.title).toLowerCase().split(/[·\r\n]/).some(part =>
+          part.trimStart().startsWith(main) || part.trimEnd().endsWith(main))) return false;
+      }
       if (!requireName || label.cwd !== pane.foreground_cwd) continue;
       if (label.id === main) {
         if (matched || !inTitle(label.name)) return false;

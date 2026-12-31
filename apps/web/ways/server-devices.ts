@@ -19,11 +19,14 @@ export interface PcDevicesState {
   authVia: "local" | "tailscale" | "device" | "token" | "open" | "relay";
   authBearer: boolean;
   ownWindow: boolean;
+  healthFailed: boolean;
   /** A device that was removed here and asks to come back over Tailscale, and what was answered. */
   returning: { id: string; hostname: string; login: string | null; asked_at: string } | null;
   returningAnswers: string[];
   /** The other PCs that were added by an address, and that. */
   addresses: Readonly<Record<string, string>>;
+  /** The lists of other PCs that it could not read as it started, by the names of the files it keeps them in. */
+  setAside: string[];
   tokenConfigured: boolean;
   /** The access token that lets a browser in. */
   readonly token: string;
@@ -83,7 +86,14 @@ export interface PcDevicesState {
   auditError: { code: string } | null;
   machineFail: string | null;
   addressPcRefusal: string | null;
+  /** the PCs added by address let this one in by its Tailscale login, and need no code */
+  addressPcOwnTailnet: boolean;
   addressPcAdds: { address: string; code: string }[];
+  /** What it says to who adds a PC over SSH, each once and not before it `comes`, and what was asked for. One with no `body` lets the PC in. */
+  sshAnswers: { status?: number; body?: object; comes?: Promise<void> }[];
+  sshAdds: { destination: string; install?: boolean }[];
+  /** The PCs it knows of, as apps/host/services/machines/ssh-candidates.ts tells them; null for one that tells nobody. */
+  sshCandidates: { name: string; destination: string; detail: string | null; source: "ssh_config" | "tailscale"; tailnet?: string }[] | null;
   githubStatus: MockGitHubStatus;
   githubStatusFail: boolean;
   githubSignInFail: boolean;
@@ -92,14 +102,14 @@ export interface PcDevicesState {
 
 export function createDevicesState(): PcDevicesState {
   return {
-    authVia: "local", authBearer: false, ownWindow: true, addresses: {}, returning: null, returningAnswers: [], tokenConfigured: false, token: "a token/of the PC", signedOut: false, signOutFail: false, gateClosed: false, machineProfile: false,
+    authVia: "local", authBearer: false, ownWindow: true, healthFailed: false, addresses: {}, setAside: [], returning: null, returningAnswers: [], tokenConfigured: false, token: "a token/of the PC", signedOut: false, signOutFail: false, gateClosed: false, machineProfile: false,
     accountId: null, accountProvider: null, accountAddRequired: false, accountGone: false, accountWaiting: false, accountStrict: null, accountFail: false,
     devices: [], devicesFail: false, deviceMutateFail: false, revokeFail: false, revokeAllLocalOnly: false, deviceChecks: 0, deviceLists: 0, checkTakes: Promise.resolve(), checkComes: Promise.resolve(), listTakes: Promise.resolve(),
     pendingCode: null, pairCancels: [], usesAtOnce: null, pairTtlMs: 600_000, pairFail: false, pairRefused: false, pairInVain: false, pairRateLimited: false, pairCounter: 0, relayApprover: true,
     relayStatus: { phase: "off", blocked: null, error: null, sessions: 0, direct: { on: false } }, relayFail: false, relayKeepsName: false, relayNames: 0, relayStartError: null, relayWaits: false,
     relayUsage: { session: { sent: 0, received: 0, seconds: 0 }, today: { sent: 0, received: 0 }, last_7_days: { sent: 0, received: 0 } },
     auditPath: "/home/me/.ovis/audit.jsonl", auditError: null,
-    machineFail: null, addressPcRefusal: null, addressPcAdds: [],
+    machineFail: null, addressPcRefusal: null, addressPcOwnTailnet: false, addressPcAdds: [], sshCandidates: null, sshAnswers: [], sshAdds: [],
     githubStatus: { gh: "found", accounts: [] }, githubStatusFail: false, githubSignInFail: false, githubSignIns: 0,
   };
 }
@@ -214,6 +224,22 @@ export async function handleDevicesApi(request: Request, pathname: string, query
   }
 
   if (pathname === "/api/machines" && request.method === "GET") return Response.json({ machines: Object.entries(d.addresses).map(([id, address]) => ({ id, kind: "address", address })) });
+  if (pathname === "/api/machines/settings" && request.method === "GET") return Response.json(d.setAside.length > 0 ? { set_aside: d.setAside } : {});
+  if (pathname === "/api/machines/ssh-candidates" && request.method === "GET") return own.watch ? fail(403, "read_only", "this device can only watch") : d.authVia === "open" || d.authVia === "relay" ? fail(403, "owner_only", "See the PCs this PC knows on this PC itself, or from a device paired with it directly.") : d.sshCandidates ? Response.json({ pcs: d.sshCandidates }, { headers: NO_STORE }) : fail(404, "not_found", "Unknown PC endpoint");
+  if (pathname === "/api/machines/ssh" && request.method === "POST") {
+    if (!hasMachine) return fail(403, "invalid_machine_request", "Use PC controls from this app");
+    if (!hasUpdate) return fail(403, "forbidden", "Only the owner's own signed-in or paired devices can change this PC's PCs, from this app's own page.");
+    if (own.watch) return fail(403, "read_only", "this device can only watch");
+    if (d.authVia === "open" || d.authVia === "relay") return fail(403, "owner_only", "Add a PC over SSH on this PC itself, or from a device paired with it directly.");
+    const asked = await request.json() as { destination: string; install?: boolean };
+    d.sshAdds.push(asked);
+    const said = d.sshAnswers.shift();
+    await said?.comes;
+    if (said?.body) return Response.json(said.body, { status: said.status ?? 200 });
+    const id = `ssh-${d.sshAdds.length}`, name = asked.destination.replace(/^.*@|:\d+$/g, ""), pcEntity = own.entities.get("pc") as Pc | undefined;
+    if (pcEntity) own.put({ ...pcEntity, others: [...(pcEntity.others ?? []), { id, name, way: "ssh" }] });
+    return Response.json({ machine: { id, name, kind: "ssh", state: "connected" } }, { status: 201 });
+  }
   if (pathname === "/api/machines/address" && request.method === "POST") {
     if (!hasMachine) return fail(403, "invalid_machine_request", "Use PC controls from this app");
     if (!hasUpdate) return fail(403, "forbidden", "Only the owner's own signed-in or paired devices can change this PC's PCs, from this app's own page.");
@@ -222,7 +248,7 @@ export async function handleDevicesApi(request: Request, pathname: string, query
     const body = await request.json().catch(() => null) as { address?: unknown; code?: unknown } | null;
     if (!body || typeof body.address !== "string") return fail(400, "invalid_body", "Expected an address and a code");
     if (d.addressPcRefusal) { const [msg, st] = ADDR_ERR[d.addressPcRefusal] ?? ["Failed", 400]; return fail(st, `address_pc_${d.addressPcRefusal}`, msg); }
-    const addr = body.address.trim(), code = typeof body.code === "string" ? body.code.trim() : "", no = addressRefusal(addr, code);
+    const addr = body.address.trim(), code = typeof body.code === "string" ? body.code.trim() : "", no = addressRefusal(addr, code) ?? (code === "" && !d.addressPcOwnTailnet ? "code" : null);
     if (no) { const [msg, st] = ADDR_ERR[no]!; return fail(st, `address_pc_${no}`, msg); }
     d.addressPcAdds.push({ address: addr, code });
     const host = new URL(addr).hostname.split(".")[0] || "remote-pc";
@@ -271,7 +297,7 @@ export async function handleDevicesApi(request: Request, pathname: string, query
       if (d.machineProfile && !request.headers.has("x-ovis-expect-account")) return fail(409, "machine_profile", "This machine takes new devices through its account: add one with `ovis add`.");
       if (d.relayStatus.phase === "off" || d.relayStatus.blocked) return fail(409, "relay_off", "Start the relay before pairing.");
       const { code, id, expiresAt } = d.pendingCode && d.pendingCode.expiresAt > Date.now() && request.headers.get("x-ovis-pairing") !== "new" ? d.pendingCode : begin(d);
-      return Response.json({ url: `https://app.ovis.sh/s/srv123/#pair=${code}`, expires_at: new Date(expiresAt).toISOString(), pairing: { id } }, { headers: NO_STORE });
+      return Response.json({ url: `https://app.ovis.sh/s/srv123/#offer=${Buffer.from(JSON.stringify({ v: 1, code })).toString("base64url")}`, expires_at: new Date(expiresAt).toISOString(), pairing: { id } }, { headers: NO_STORE });
     }
     return fail(405, "method_not_allowed", "Unknown relay action.");
   }

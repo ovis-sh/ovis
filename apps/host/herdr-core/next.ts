@@ -3,7 +3,7 @@ import { Collies } from "../../../packages/api/collie.ts";
 import { core } from "../../../packages/api/core.ts";
 import { herdr } from "../../../packages/api/herdr.ts";
 import { createNext, type Host, type Next } from "../../../packages/api/index.ts";
-import type { Runtime } from "../../../packages/api/runtime.ts";
+import type { Owner, Runtime } from "../../../packages/api/runtime.ts";
 import { herdrSocketPath } from "../herdr/client.ts";
 import { leaveOut } from "../herdr/left-out.ts";
 import { dialAddress } from "../herdr/runtime-select.ts";
@@ -13,13 +13,13 @@ import { stateSubfolder } from "../platform/state-folder.ts";
 import { stateDirNames } from "../platform/update-state.ts";
 import { coreSocketPath, hcMachine, openingEnv, runtime } from "./runtime.ts";
 
-/** The new Ovis (next/) on the runtime this server runs on, or on the machine of this PC's core that it stands for (machine-entry.ts). `lost`: when this server heard last that the programs of the core's terminals ended all at once. `proving`: the same runtime, which can also tell what the program in a pane is proven to hold (panes/next-held.ts). */
-export function nextOvis(stateDir: string, { lost, proving = (own) => own, ...given }: Omit<Host, "kept"> & { lost?: () => number; proving?: (own: Runtime) => Runtime }): Next {
+/** The new Ovis (next/) on the runtime this server runs on, or on the machine of this PC's core that it stands for (machine-entry.ts). `lost`: when this server heard last that the programs of the core's terminals ended all at once. `proving`: the same runtime, which can also tell what the program in a pane is proven to hold (panes/next-held.ts), and `owner` who has a pane where herdr cannot see that. `shows`: which of the values that herdr's plugins attached to a pane its own list has. */
+export function nextOvis(stateDir: string, { lost, proving = (own) => own, owner, shows, ...given }: Omit<Host, "kept"> & { lost?: () => number; proving?: (own: Runtime) => Runtime; owner?: Owner; shows?: Parameters<typeof herdr>[6] }): Next {
   // an install may have a second folder, under the name before this one
   const machine = hcMachine(), host: Host = { ...given, kept: Object.values(stateDirNames(process.env)) };
   // the accounts signed in to here are not that machine's
   if (machine) return createNext(core(coreSocketPath(), undefined, machine), stateDir, { ...host, usage: () => false });
-  const own = proving(runtime() === "herdr-core" ? core(coreSocketPath(), openingEnv, null, lost) : herdr(dialAddress(herdrSocketPath()), undefined, undefined, join(stateDir, "next-moved.json"), join(stateDir, "next-ended.json")));
+  const own = proving(runtime() === "herdr-core" ? core(coreSocketPath(), openingEnv, null, lost, join(stateDir, "next-widths.json")) : herdr(dialAddress(herdrSocketPath()), undefined, undefined, join(stateDir, "next-moved.json"), join(stateDir, "next-ended.json"), owner, shows));
   // today's Ovis knows a pane that went to another workspace by the id herdr gave it there
   const now = (pane: string): string => own.own?.(pane) ?? pane, { counts, stopped } = host;
   const collie = collieOn(own, stateDir, host.kept);
@@ -58,9 +58,10 @@ export const pagesAs = (pages: NonNullable<Host["pages"]>, runtime: Pick<Runtime
 export const chromesAs = (chromes: NonNullable<Host["chromes"]>, runtime: Pick<Runtime, "own" | "told">): NonNullable<Host["chromes"]> => {
   const own = (pane: string): string => runtime.own?.(pane) ?? pane, told = (pane: string): string => runtime.told?.(pane) ?? pane;
   return {
+    browsers: chromes.browsers,
     shown: () => chromes.shown().map((one) => ({ ...one, panes: one.panes.map(told) })), forbids: (id, pane) => chromes.forbids(id, own(pane)),
     asked(pane) { const asked = chromes.asked(own(pane)); return asked && { ...asked, pane }; },
-    answers: (question, yes) => chromes.answers(question, yes), computers: () => chromes.computers(), begins: (at, access) => chromes.begins(at, access), extension: chromes.extension, offers: () => chromes.offers(), withdraws: (id) => chromes.withdraws(id), again: (id) => chromes.again(id), leaves: (id) => chromes.leaves(id),
+    answers: (question, said) => chromes.answers(question, said), computers: () => chromes.computers(), begins: (...what) => chromes.begins(...what), extension: chromes.extension, offers: () => chromes.offers(), withdraws: (id) => chromes.withdraws(id), again: (id) => chromes.again(id), pauses: (id, on) => chromes.pauses(id, on), opens: (id, on) => chromes.opens(id, on), leaves: (id) => chromes.leaves(id),
   };
 };
 

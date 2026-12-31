@@ -13,7 +13,7 @@ export const zh: Words = {
   pages: "Artifact", pagesOf: (n) => `${n} 个 Artifact`,
   sides: "旁支对话", sidesOf: (n) => `${n} 个旁支对话`, followUps: (n) => `${n} 个追问`, sideIs: { running: "回答中", cancelled: "已取消", interrupted: "已中断", error: "失败" }, sidesLeft: "部分旁支对话未显示。终端中可查看全部。",
   plan: "计划", behind: "后台任务", planAndBehind: "计划和后台任务", doneOf: (done, all) => `已完成 ${done}/${all}`, run: (n) => `${n} 个后台任务`,
-  noneRuns: "当前没有正在运行的任务", ended: (n) => `最近结束 ${n} 个`, states: { runs: "运行中", now: "进行中", open: "等待中", done: "完成", failed: "失败", cancelled: "已取消", lost: "已丢失", unknown: "状态未知" },
+  noneRuns: "当前没有正在运行的任务", ended: (n) => `最近结束 ${n} 个`, states: { runs: "运行中", now: "进行中", open: "等待中", done: "完成", failed: "失败", cancelled: "已取消", lost: "已丢失", unknown: "状态未知", over: "已结束" },
   goal: "目标", goalIs: { active: "进行中", paused: "已暂停", blocked: "受阻", limited: "已达上限", done: "已达成", unknown: "状态未知" }, kinds: { helper: "助手", command: "命令", monitor: "监视", workflow: "工作流" }, tokens: (n) => `${n} Token`,
   worked: (time, whole) => whole ? `已工作 ${time}` : `至少工作 ${time}`, transcript: (size) => `记录 ${size}`,
   handed: "委派的任务", handedMany: (open, over) => [open > 0 && `委派 ${open} 个`, over > 0 && `已结束 ${over} 个`].filter(Boolean).join("，"), handedTo: (agent) => `委派给 ${agent}`, handedBy: (agent) => `来自 ${agent} 的任务`, anAgent: "Agent",
@@ -23,5 +23,5 @@ export const zh: Words = {
   findInChat: "搜索对话", findPlaceholder: "搜索消息和回答…", findsWhat: "在你写的消息和回答中查找词语，包括更早的消息。", atLeast: (n) => `请至少输入 ${n} 个字符。`, searching: "正在搜索更早的消息…", you: "你", tryAgain: "重试",
   searchedAll: "已搜索整个对话。", newestFinds: (n) => `显示最新的 ${n} 条匹配。`, noFinds: "没有包含此内容的消息或回答。", searchFailed: "无法搜索对话。", conversationGone: "搜索期间对话已被替换。", noRecord: "此对话没有保存在 Ovis 能读取的位置，因此无法搜索。",
   olderFind: "上一个匹配", newerFind: "下一个匹配", allFinds: "所有匹配", loadsEarlier: "正在加载更早的消息…", notThere: "此消息已不在对话中。", earlierFailed: "无法加载更早的消息。",
-  openedPage: "已打开网页", usesBrowser: "正在使用浏览器", usesOwn: (pc) => `正在使用 ${pc} 上你的 Chrome`, showInOld: "在旧版 Ovis 中显示", copyPicture: "复制图片", pictureCopied: "图片已复制。", pictureNotCopied: "无法复制图片。", previousPicture: "上一张图片", nextPicture: "下一张图片", putAway: "关闭",
+  openedPage: "已打开网页", usesBrowser: "正在使用浏览器", usesOwn: (pc) => `正在使用 ${pc} 上你的 Chrome`, showInOld: "在旧版 Ovis 中显示", copyPicture: "复制图片", previousPicture: "上一张图片", nextPicture: "下一张图片", putAway: "关闭",
 };

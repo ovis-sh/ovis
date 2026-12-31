@@ -1,9 +1,11 @@
-import { readFileSync } from "node:fs";
+import * as z from "zod/mini";
+import { legible, seenOf } from "../agents/legible.ts";
 import type { Alert, AlertWishes, Entity, Event, OtherPc, Pane, Question } from "../wire/v1.ts";
 import { entitiesIn, keyOf, OWN_CHROME } from "../wire/v1.ts";
-import { asksToAllow, onlyForPage, plain } from "../wire/plain.ts";
+import { askedIn, asksToAllow, onlyForPage, plain } from "../wire/plain.ts";
+import { concealed } from "../wire/secrets.ts";
 import type { Counts } from "./counts.ts";
-import { writePrivate } from "./private.ts";
+import { Document } from "./private.ts";
 import type { Listener, Push } from "./push.ts";
 
 /** So long a question waits before it calls: who sits at the PC has answered it by then. */
@@ -34,8 +36,8 @@ class Caller {
   readonly #questions = new Map<string, Question>();
   /** By pane, what it calls for now. */
   readonly calls = new Map<string, Call>();
-  /** By pane, since when it works, and which end of work nobody needs to hear of: it was there before. */
-  readonly #working = new Map<string, number>();
+  /** By pane, since when it works, and which end of work nobody needs to hear of: it was there before. `sure`: it told that itself, and nothing else since. */
+  readonly #working = new Map<string, { since: number; sure: boolean }>();
   /** Endpoints that actually received a finish for this request. A short turn may reach only some. */
   readonly #delivered = new Map<string, string[]>();
   /** Endpoints whose previous send is still in flight for this pane. */
@@ -93,7 +95,9 @@ class Caller {
 
   #look(pane: Pane, question: Question | undefined, now: number): void {
     const { id, status, handed } = pane, before = this.calls.get(id), began = this.#working.get(id);
-    if (status === "working") { if (began === undefined) this.#working.set(id, pane.since ?? now); }
+    if (status === "working") { if (!began?.sure) this.#working.set(id, { since: pane.since ?? began?.since ?? now, sure: pane.since !== undefined }); }
+    // nobody knows whether it still works: the end that is told next is that of the same turn
+    else if (status === "unknown") { if (began) began.sure = false; }
     else this.#working.delete(id);
     // while the screen is read the question may be missing for a moment: the pane says that it still waits, and not for a page alone
     if (status === "blocked" && !question && before?.question && !onlyForPage(pane)) return;
@@ -110,7 +114,7 @@ class Caller {
     if (before) this.#end(before);
     if (!kind || !mark) return;
     // a finish that stood there already when Ovis was started is old news; a question is not
-    const worked = kind === "finished" && began !== undefined ? now - began : 0, old = kind !== "question" && now < this.begun;
+    const worked = kind === "finished" && began ? now - began.since : 0, old = kind !== "question" && now < this.begun;
     // nothing was told of what somebody asked for since: its own end may come only out of a watch
     if (kind === "failed" && !pane.continued) for (const all of [this.#delivered, this.#pending]) all.delete(id);
     const has = kind === "finished" && pane.continued ? this.#delivered.get(id) ?? [] : [];
@@ -121,7 +125,11 @@ class Caller {
 }
 
 /** A question that was told, and to whom. */
-interface Told { pc?: string; pane: string; mark: string; to: string[] }
+const Told = z.object({ pc: z.exactOptional(z.string()), pane: z.string(), mark: z.string(), to: z.array(z.string()) });
+type Told = z.infer<typeof Told>;
+const Kept = z.array(Told);
+/** Of what nobody waits for: it is said, and Ovis goes on. */
+const failed = (error: unknown): void => console.warn("alerts:", error);
 
 /**
  * Tells the devices that asked for it what waits for a person on this PC and on the others of its list, and takes it back
@@ -132,6 +140,7 @@ export class Alerts {
   #callers = new Map<string, { of: Source; caller: Caller; leave: () => void }>();
   /** What was told before Ovis was started anew, of the PCs that have not said yet whether it still waits. */
   #before: Told[] | undefined;
+  readonly #kept: Document<typeof Kept>;
   #timer: ReturnType<typeof setInterval> | undefined;
   #again: ReturnType<typeof setTimeout> | undefined;
   #ended = false;
@@ -140,7 +149,9 @@ export class Alerts {
    * `file` keeps which device was told of which question. `busy`: somebody uses Ovis now. `counts` hears of each call that a device was sent. `before`: whether the
    * earlier screens told the device of the question that the pane asks now, and that it was told here.
    */
-  constructor(private readonly push: Push, private readonly file: string, private readonly sources: () => Source[], private readonly busy: () => boolean, private readonly counts?: Pick<Counts, "alert" | "now">, private readonly before?: { told(endpoint: string, pane: string, pc: string | null): boolean; tell(endpoint: string, pane: string, pc: string | null): void }) {}
+  constructor(private readonly push: Push, file: string, private readonly sources: () => Source[], private readonly busy: () => boolean, private readonly counts?: Pick<Counts, "alert" | "now">, private readonly before?: { told(endpoint: string, pane: string, pc: string | null): boolean; tell(endpoint: string, pane: string, pc: string | null): void }) {
+    this.#kept = new Document(file, Kept, "A question that waits may be told once more.");
+  }
 
   /** Whether the device subscribed here last. */
   has(endpoint: string): boolean { return this.push.has(endpoint); }
@@ -156,7 +167,7 @@ export class Alerts {
     if (this.#ended) return;
     const wanted = this.push.devices().length > 0;
     if (wanted && this.#before === undefined) {
-      try { this.#before = JSON.parse(readFileSync(this.file, "utf8")) as Told[]; } catch { this.#before = []; /* the first start, or what waits is told once more */ }
+      this.#before = this.#kept.read() ?? [];
       this.#timer = setInterval(() => this.#tell(), 1_000);
     } else if (!wanted) this.#stop();
     if (wanted) this.#listen(this.sources());
@@ -195,7 +206,7 @@ export class Alerts {
       const caller = new Caller((call) => this.#over(of, call));
       let gone = false, leave = (): void => { gone = true; };
       this.#callers.set(id, { of, caller, leave: () => leave() });
-      void Promise.resolve(of.listen(caller.hear)).then((end) => { if (gone) end(); else leave = end; }).catch((error: unknown) => console.warn("alerts:", error));
+      void Promise.resolve(of.listen(caller.hear)).then((end) => { if (gone) end(); else leave = end; }).catch(failed);
     }
   }
 
@@ -233,7 +244,7 @@ export class Alerts {
           if (taken && asks && caller.calls.get(call.pane.id) === call && this.#callers.get(of.id ?? "")?.caller === caller) this.#keep();
           if (taken && asks) this.before?.tell(endpoint, todays(call.pane), of.id);
           if (taken && since !== undefined) this.counts!.alert("delivered", since);
-        });
+        }).catch(failed);
       }
     }
   }
@@ -246,7 +257,7 @@ export class Alerts {
   }
 
   #takeBack(tag: string, mark: string, to: readonly string[]): void {
-    for (const { endpoint, over, language } of this.push.devices()) if (over && to.includes(endpoint)) void this.push.send(endpoint, () => ({ kind: "over", language, tag, mark }), true);
+    for (const { endpoint, over, language } of this.push.devices()) if (over && to.includes(endpoint)) void this.push.send(endpoint, () => ({ kind: "over", language, tag, mark }), true).catch(failed);
   }
 
   /** What was told before Ovis was started anew: what still waits is not told again, what does not is taken back. */
@@ -262,32 +273,34 @@ export class Alerts {
 
   #keep(): void {
     const now = [...this.#callers.values()].flatMap(({ of, caller }) => [...caller.calls.values()].filter(({ kind, has }) => kind === "question" && has.length > 0).map(({ pane, mark, has }): Told => ({ ...of.id !== null && { pc: of.id }, pane: pane.id, mark, to: has })));
-    writePrivate(this.file, JSON.stringify([...now, ...this.#before!]));
+    this.#kept.keep([...now, ...this.#before!]);
   }
 }
 
 const tagOf = ({ id }: Pick<Source, "id">, pane: { id: string }): string => id === null ? pane.id : `${id} ${pane.id}`;
 
-/** By what it asks, for its id is another one after each start of Ovis. One that Ovis asks itself does not outlast that, and another one of the same page is of another conversation. */
-const markOf = ({ id, tool, text, about, options }: Question): string => new Bun.CryptoHasher("sha256").update(JSON.stringify([text, about, options.map(({ label }) => label), ...tool === OWN_CHROME ? [id] : []])).digest("base64url").slice(0, 16);
+const markOf = (question: Question): string => new Bun.CryptoHasher("sha256").update(askedIn(question)).digest("base64url").slice(0, 16);
 
 const WORDS = {
-  en: { chrome: (pc: string) => `Work in your own Chrome on ${pc}?`, finished: "Finished.", failed: "Stopped on an error", question: "Waits for an answer", yes: "Yes", no: "No", computer: "You can do this at a computer." },
-  ja: { chrome: (pc: string) => `${pc} の自分の Chrome で作業してもよいですか？`, finished: "完了しました。", failed: "エラーで停止しました", question: "回答を待っています", yes: "はい", no: "いいえ", computer: "コンピューターで操作できます。" },
-  zh: { chrome: (pc: string) => `允许在 ${pc} 上你自己的 Chrome 中工作吗？`, finished: "已完成。", failed: "因错误停止", question: "正在等待回答", yes: "是", no: "否", computer: "可以在电脑上完成此操作。" },
-  ko: { chrome: (pc: string) => `${pc}의 내 Chrome에서 작업해도 될까요?`, finished: "다 끝났어요.", failed: "오류로 멈췄어요", question: "답을 기다려요", yes: "예", no: "아니요", computer: "컴퓨터에서 할 수 있어요." },
+  en: { chrome: (pc: string, browser = "Chrome") => `Work in your own ${browser} on ${pc}?`, finished: "Finished.", failed: "Stopped on an error", question: "Waits for an answer", yes: "Yes", no: "No", computer: "You can do this at a computer." },
+  ja: { chrome: (pc: string, browser = "Chrome") => `${pc} の自分の ${browser} で作業してもよいですか？`, finished: "完了しました。", failed: "エラーで停止しました", question: "回答を待っています", yes: "はい", no: "いいえ", computer: "コンピューターで操作できます。" },
+  zh: { chrome: (pc: string, browser = "Chrome") => `允许在 ${pc} 上你自己的 ${browser} 中工作吗？`, finished: "已完成。", failed: "因错误停止", question: "正在等待回答", yes: "是", no: "否", computer: "可以在电脑上完成此操作。" },
+  ko: { chrome: (pc: string, browser = "Chrome") => `${pc}의 내 ${browser}에서 작업해도 될까요?`, finished: "다 끝났어요.", failed: "오류로 멈췄어요", question: "답을 기다려요", yes: "예", no: "아니요", computer: "컴퓨터에서 할 수 있어요." },
 };
 
 function alertOf(of: Source, { kind, mark, pane, question }: Call, { language, answers, pages }: { language: string; answers: boolean; pages: boolean }, since: number | undefined): Alert {
-  const words = language === "ko" ? WORDS.ko : language === "ja" ? WORDS.ja : language === "zh" ? WORDS.zh : WORDS.en, title = [...of.id === null ? [] : [of.name], pane.title || pane.agent?.name || "Ovis"].join(" · ");
+  // what another PC tells may come from an older Ovis, which leaves in the signs that nobody sees
+  const words = language === "ko" ? WORDS.ko : language === "ja" ? WORDS.ja : language === "zh" ? WORDS.zh : WORDS.en, named = [...of.id === null ? [] : [of.name], pane.title || pane.agent?.name || "Ovis"].join(" · "), title = safe(seenOf(named));
   const base = { language, tag: tagOf(of, pane), mark, ...of.id !== null && { pc: of.id }, pane: pane.id, title: short(title, 200), since };
-  if (!question && pane.handed) return { kind: "call", ...base, text: `“${pane.handed.reason}”${answers && !pages ? `\n${words.computer}` : ""}`, ...answers && pages && { page: true } };
-  if (!question) return { kind: "call", ...base, text: short(pane.said ?? (words[kind]), MOST_TEXT) };
-  const whole = [question.tool === OWN_CHROME ? words.chrome(question.topic ?? "") : question.text, question.about ?? ""].map((text) => text.trim()).filter(Boolean).join("\n");
-  const fits = whole.length <= MOST_TEXT && whole.split("\n").length <= MOST_LINES && !/[\p{Cc}\p{Cf}]/u.test(whole.replaceAll("\n", ""));
+  if (!question && pane.handed) return { kind: "call", ...base, text: `“${safe(pane.handed.reason)}”${answers && !pages ? `\n${words.computer}` : ""}`, ...answers && pages && { page: true } };
+  if (!question) return { kind: "call", ...base, text: short(safe(seenOf(pane.said ?? words[kind])), MOST_TEXT) };
+  const whole = question.away ? "" : [question.tool === OWN_CHROME ? words.chrome(question.topic ?? "", question.browser) : question.text, question.about ?? ""].map((text) => legible(text).trim()).filter(Boolean).join("\n");
+  const told = safe(whole), fits = told === whole && title === named && whole.length <= MOST_TEXT && whole.split("\n").length <= MOST_LINES && !/[\p{Cc}\p{Cf}]|⟨U\+[\dA-F]+⟩/u.test(whole.replaceAll("\n", ""));
   // to be answered here it must have a plain yes and a plain no, and what it is about must be read whole
   const answer = fits && answers ? plain(question) : null, buttons = answer ? [{ option: answer.yes, label: words.yes }, { option: answer.no, label: words.no }] : [];
-  return { kind: "call", ...base, text: short(whole || words.question, MOST_TEXT), question: question.id, buttons };
+  return { kind: "call", ...base, text: short(told || words.question, MOST_TEXT), question: question.id, buttons };
 }
 
+/** An alert lies on a locked phone, where others may read it. */
+const safe = (text: string): string => concealed(text, MOST_TEXT);
 const short = (text: string, most: number): string => { const signs = Array.from(text); return signs.length > most ? `${signs.slice(0, most - 1).join("")}…` : text; };

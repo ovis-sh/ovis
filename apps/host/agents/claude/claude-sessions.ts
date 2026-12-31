@@ -18,7 +18,7 @@ import { processAlive, processStartIdentity, processStartUpperBoundAsync } from 
 import { psEnvironmentLine } from "../../platform/process-env.ts";
 import { type ProcessRow, windowsProcessStarted } from "../../platform/windows-processes.ts";
 import { userHome } from "../../../../packages/protocol/user-home.ts";
-import { claudeAttachArgs, isClaudeCliScript, isNodeExecutable, JOB_ID, type ClaudeAttach } from "./claude-argv.ts";
+import { claudeAttachArgs, claudeFedByProgram, claudePrints, isClaudeCliScript, isNodeExecutable, JOB_ID, type ClaudeAttach } from "./claude-argv.ts";
 import { type AttachedTerminals, type ClaudeMoved, type JobWorker, movedConversation, WallClock } from "./claude-shown-job.ts";
 
 export const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -35,6 +35,15 @@ export function isClaudeProcess(entry: { name?: string | undefined; argv0?: stri
   // the native build runs under its version as the name and titles itself "Claude": both its
   // argv0 and its argv[0] say so, which one field alone does not prove
   return /^\d+\.\d+\.\d+$/.test(entry.name ?? "") && entry.argv0 === "Claude" && entry.argv?.[0] === "Claude";
+}
+
+/**
+ * Of several Claudes in the job of one terminal, those that can have it: one that a hook or a script runs for its answer
+ * alone (`claude -p`, the SDK) is in that job too, draws nothing there and reads no key (#3260). All, where each is one of these.
+ */
+export function claudesAtTerminal<Entry extends { argv?: readonly string[] | null | undefined }>(claudes: Entry[]): Entry[] {
+  const own = claudes.length > 1 ? claudes.filter(({ argv }) => !claudePrints(argv) && !claudeFedByProgram(argv)) : [];
+  return own.length > 0 ? own : claudes;
 }
 
 const PROJECT_DIR_NAME = /^[A-Za-z0-9_-]{1,64}$/;
@@ -297,6 +306,16 @@ async function ownedClaudeStore(path: string): Promise<boolean> {
   return root.isDirectory() && (root.uid === 0 || ownUid(root.uid));
 }
 
+/**
+ * `projects` right beneath the store's root may be the user's own link too: transcripts kept on another disk. Unlike
+ * the root's, its directory must be the user's own, and no link further down is taken.
+ */
+async function ownedClaudeProjects(path: string): Promise<boolean> {
+  const info = await lstat(path);
+  if (!info.isSymbolicLink()) return info.isDirectory() && ownUid(info.uid);
+  return ownUid(info.uid) && await ownedClaudeDirectory(await realpath(path));
+}
+
 async function trustedClaudeHomeAncestors(home: string): Promise<boolean> {
   const ancestors: string[] = [];
   for (let dir = dirname(home); ; dir = dirname(dir)) {
@@ -311,12 +330,15 @@ async function trustedClaudeHomeAncestors(home: string): Promise<boolean> {
 }
 
 export async function ownedClaudeFile(path: string): Promise<boolean> {
-  // Inspect the implicit store and each directory beneath it without following links below the root.
+  // Inspect the implicit store and each directory beneath it without following links below the root's `projects`.
   const parents: string[] = [];
   for (let parent = dirname(path); dirname(parent) !== parent; parent = dirname(parent)) {
     parents.push(parent);
     if (basename(parent) !== ".claude") continue;
-    for (const dir of parents.reverse()) if (!await (dir === parent ? ownedClaudeStore : ownedClaudeDirectory)(dir)) return false;
+    const projects = join(parent, "projects");
+    for (const dir of parents.reverse()) {
+      if (!await (dir === parent ? ownedClaudeStore : dir === projects ? ownedClaudeProjects : ownedClaudeDirectory)(dir)) return false;
+    }
     break;
   }
   const info = await lstat(path);
@@ -339,13 +361,28 @@ async function heldInStore(path: string, identity: string): Promise<boolean> {
   const held: Held[] = [];
   try {
     // walked as the open by path walked it, a folder it may search but not list (a volume's 0711 root) passed. Only
-    // the user's link is resolved, as ownedClaudeStore resolves it: Bun's realpath asks more than the walk (Linux's
-    // /proc/self/fd, and on macOS a folder it may read)
-    const named = (await lstat(root)).isSymbolicLink() ? await realpath(root) : root;
+    // the user's links are resolved, as ownedClaudeStore and ownedClaudeProjects resolve them: Bun's realpath asks more
+    // than the walk (Linux's /proc/self/fd, and on macOS a folder it may read)
+    let named = (await lstat(root)).isSymbolicLink() ? await realpath(root) : root;
+    // a linked `projects` is where the walk begins, and its directory must be the user's own
+    const link = join(named, "projects");
+    const projects = folders[0] === "projects" ? await lstat(link, { bigint: true }) : null;
+    const linked = projects?.isSymbolicLink() === true;
+    if (linked) {
+      if (!ownUid(projects.uid)) return false;
+      // Resolve the observed target independently of the link. A rename and restore can
+      // happen within a single filesystem timestamp tick.
+      const target = await readlink(link);
+      named = await realpath(nodePath.resolve(dirname(link), target));
+      if (await realpath(link) !== named || await readlink(link) !== target) return false;
+      const now = await lstat(link, { bigint: true });
+      if (now.dev !== projects.dev || now.ino !== projects.ino || now.ctimeNs !== projects.ctimeNs) return false;
+      folders.shift();
+    }
     let at = openHeldDirectory(named, true);
     held.push(at);
     const owner = at.stat().uid!;
-    if (owner !== 0n && !ownUid(owner)) return false;
+    if (!ownUid(owner) && (linked || owner !== 0n)) return false;
     // where nothing can be walked (Linux with no procfs) the file stands as its checks by path found it, as before
     // the walk, rather than no lookup ever ending
     if (!heldWalkable(at)) return true;
@@ -437,6 +474,8 @@ async function sameStart(pid: number, procStart: string, platform: string, table
 
 interface ProcessRecord {
   sessionId: string;
+  /** the folder Claude keeps this session under */
+  cwd: string | null;
   waitingFor: string | null;
   jobId: string | null;
   /** the background job this Claude's conversation moved to, which it says until it takes up another session (claudeMovedSession) */
@@ -453,6 +492,7 @@ function processRecord(text: string, pid: number, kind: "interactive" | "bg"): P
     !("procStart" in record) || typeof record.procStart !== "string") return null;
   return {
     sessionId: record.sessionId,
+    cwd: "cwd" in record && typeof record.cwd === "string" ? record.cwd : null,
     waitingFor: "status" in record && record.status === "waiting" && "waitingFor" in record && typeof record.waitingFor === "string" ? record.waitingFor : null,
     jobId: "jobId" in record && typeof record.jobId === "string" ? record.jobId : null,
     parkedJobId: "parkedJobId" in record && typeof record.parkedJobId === "string" ? record.parkedJobId : null,
@@ -491,8 +531,8 @@ export async function claudeProcessRecord(
     if (text === null) return null;
     const record = processRecord(text, pid, kind);
     if (record === null || !await sameStart(pid, record.procStart, platform, table)) return null;
-    const { sessionId, waitingFor, jobId, parkedJobId } = record;
-    return { sessionId, waitingFor, jobId, parkedJobId };
+    const { sessionId, cwd, waitingFor, jobId, parkedJobId } = record;
+    return { sessionId, cwd, waitingFor, jobId, parkedJobId };
   } catch (error) {
     if (error instanceof UnreadableClaudeRecord) throw error;
     // A closed process, absent/older native store or a torn write gives no identity.
@@ -938,6 +978,17 @@ export async function claudeMovedSession(configDir: string, pid: number, record:
     workers: () => jobWorkers(configDir, job).catch(() => null),
     state: () => claudeJobSession(configDir, job),
   });
+}
+
+/**
+ * The jobs of which the terminal of this Claude shows one now, once its conversation moved to `job`: all that are watched,
+ * as nothing says which of several terminals shows which. Null where it shows none, but its list of agents; undefined
+ * where no file tells, as of a Claude Code that keeps none of who looks at a job.
+ */
+export async function claudeShownJobs(configDir: string, pid: number, job: string): Promise<readonly JobWorker[] | null | undefined> {
+  const terminals = await attachedTerminals(configDir, pid).catch(() => undefined);
+  if (!terminals?.own) return terminals && null;
+  return (await jobWorkers(configDir, job).catch(() => undefined))?.filter(({ unwatched }) => !unwatched);
 }
 
 /**

@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { asProse, type Cell, cells, joined, linesOf, showsText } from "../screen.ts";
+import { asProse, type Cell, cells, joined, linesOf, paragraphs, showsText } from "../screen.ts";
 
 const RULE = /^─{8,}$/, STATUS = " ☤ ";
 /** The line to write on: a sign goes before its `❯`, and stands for it in a narrow pane. */
@@ -7,18 +7,25 @@ const LINE = /^(?:([☤⚠?✎]) (?:❯ |❯$)?|[☤⚠?✎]$|(?:[\w-]+ )?❯(?:
 
 interface Foot { above: string[]; status: boolean; sign: string; own: Cell[][] }
 
-/** Hermes's last lines: its status, over the line to write on or since 0.23 under it, between rules where there is room. */
+/**
+ * Hermes's last lines: its status, over the line to write on or since 0.23 under it, between rules where there is room. A
+ * long text shows its last rows only, without the sign before the first.
+ */
 function footOf(screen: Screen): Foot | null {
   const lines = linesOf(screen), raw = screen.split(/\r?\n/);
   let end = lines.findLastIndex(Boolean);
   const under = lines[end]?.startsWith(STATUS) ?? false;
   if (under) end--;
+  // its own rules and signs have a colour, and what somebody writes has none
+  const hasColor = (at: number): boolean => Boolean(cells(raw[at] ?? "")[0]?.color), isOwn = (at: number): boolean => lines[at]?.startsWith("──") === true && hasColor(at), isColored = isOwn(end);
   if (RULE.test(lines[end] ?? "")) end--;
-  const first = lines.findLastIndex((line, at) => at <= end && LINE.test(line) && lines[at - 1]?.startsWith("──"));
-  if (first < 0) return null;
-  const [mark, sign] = LINE.exec(lines[first]!)!, over = lines[first - 2]?.startsWith(STATUS) ?? false;
-  const own = raw.slice(first, end + 1).map(cells);
-  own[0]!.splice(0, mark.length);
+  const first = isColored ? lines.findLastIndex((_, at) => at < end && isOwn(at)) + 1 : lines.findLastIndex((line, at) => at <= end && LINE.test(line) && lines[at - 1]?.startsWith("──"));
+  const [mark, sign] = (!isColored || hasColor(first) ? LINE.exec(lines[first] ?? "") : null) ?? [""], over = lines[first - 2]?.startsWith(STATUS) ?? false;
+  if (first < 0 || (!mark && (!isColored || first === 0 || end < first + 2))) return null;
+  const rows = raw.slice(first, end + 1).map(cells), isDrawn = (row: readonly Cell[]): boolean => row.every(({ char, color, back }) => char === " " || color !== "" || back !== "");
+  rows[0]!.splice(0, mark.length);
+  // commands may be listed under the name of one. They have a look, as the rules have, and of what somebody typed only a tab has one
+  const own = /^\/\S*$/.test(lines[first]!.slice(mark.length)) && rows.slice(1).every(isDrawn) ? rows.slice(0, 1) : rows;
   return { above: lines.slice(0, first - (over ? 2 : 1)), status: under || over, sign: sign ?? (/^[☤⚠?✎]$/.test(mark) ? mark : ""), own };
 }
 
@@ -33,6 +40,9 @@ export function input(screen: Screen): "empty" | "draft" | null {
   return !wordsOf(foot.own).some(Boolean) ? null : proposed(foot.own) ? "empty" : "draft";
 }
 
+/** A tab reads `^I` there. */
+export const typed = (screen: Screen): string | null => { const foot = footOf(screen); return !foot ? null : proposed(foot.own) ? "" : wordsOf(foot.own).join("\n"); };
+
 /**
  * Ctrl+C, which quits a Hermes at rest: only while its empty line says that it works, in the words of 0.21 or of 0.23.
  * With a draft there it would clear the draft.
@@ -40,6 +50,14 @@ export function input(screen: Screen): "empty" | "draft" | null {
 export function stop(screen: Screen): string | null {
   const words = wordsOf(footOf(screen)?.own ?? []).join("").replaceAll(" ", "");
   return /^(?:msg=\w+·.*Ctrl\+Ccancel|typeto(?:steer|redirect|queueamessageforafter)thisturn(?:·Tabqueuesitforafter)?)$/.test(words) ? "ctrl+c" : null;
+}
+
+/** What it says before anybody has said anything there: who it is, or that it has begun anew, a tip, and that there is a newer one. */
+const OWN = /^(?:Welcome to Hermes Agent!|  ✨ .*Fresh start!|✦ Tip: |⚠ update available\b)/, HEAD = /^(?:Welcome to Hermes Agent!|  ✨ .*Fresh start!)/;
+/** Whatever else stands between that and its line may be a message, or what came of one. */
+export function unsaid(terminal: string): string | null {
+  const above = footOf(terminal)?.above ?? [], at = above.findLastIndex((line) => HEAD.test(line));
+  return at >= 0 && input(terminal) !== null && paragraphs(above.slice(at)).every(([line]) => OWN.test(line!)) ? linesOf(terminal).slice(at).join("\n") : null;
 }
 
 /** A box over the line, in which Hermes asks: the numbers of its rows answer. `last` says that the pointer is on the last. */
@@ -58,17 +76,17 @@ function dialogOn(screen: Screen): Dialog | null {
   return wordsOf(own).some(Boolean) && !proposed(own) && !showsText(wordsOf(own), "type 1/2/3, or use ↑/↓ then Enter") ? null : warns(rows, columns);
 }
 
-/** Rows with a number before them: the first is `1`, and what had no room goes on under it. */
-function answersIn(rows: readonly string[], row: RegExp, more: RegExp): { first: number; end: number; labels: string[][] } | null {
-  const first = rows.findIndex((line) => row.test(line)), labels: string[][] = [];
+/** Rows with a number before them: the first is `1`, and what had no room goes on under it. `lines`: the line of each with its number. */
+function answersIn(rows: readonly string[], row: RegExp, more: RegExp): { first: number; end: number; labels: string[][]; lines: string[] } | null {
+  const first = rows.findIndex((line) => row.test(line)), labels: string[][] = [], lines: string[] = [];
   let end = first;
   for (; first >= 0 && end < rows.length; end++) {
     const [, number, label] = row.exec(rows[end]!) ?? [];
-    if (label !== undefined && Number(number) === labels.length + 1) labels.push([label]);
+    if (label !== undefined && Number(number) === labels.length + 1) { labels.push([label]); lines.push(rows[end]!); }
     else if (more.test(rows[end]!)) labels.at(-1)?.push(rows[end]!);
     else break;
   }
-  return labels.length < 2 || labels.length > 9 || rows.slice(end).some((line) => row.test(line)) ? null : { first, end, labels };
+  return labels.length < 2 || labels.length > 9 || rows.slice(end).some((line) => row.test(line)) ? null : { first, end, labels, lines };
 }
 
 /** A command that may do harm, or one of the person's own that asks back. */
@@ -102,12 +120,12 @@ function asks(rows: readonly string[], columns: number, own: string[] | null): D
   const asked = { text, about: null, prose: true as const, options: [] };
   if (!answers) return own && !block.some((line) => ROW.test(line)) ? { asked: { ...asked, many: false, write: true }, ticks: [], write: -1, own, at: state } : null;
   if (answers.end !== block.length || !block.slice(0, head).every((line) => /^(?:▸| ) \S/.test(line))) return null;
-  const ticks = block.filter((line) => ROW.test(line)).map((line) => /^ {2}[❯ ] \[x\]/.test(line)), many = /^ {2}[❯ ] \[/.test(block[head]!), labels = answers.labels.slice(0, -1);
+  const ticks = answers.lines.map((line) => /^ {2}[❯ ] \[x\]/.test(line)), many = /^ {2}[❯ ] \[/.test(block[head]!), labels = answers.labels.slice(0, -1);
   // own words among the ticks, asked for in the terminal
   if (many && (own || ticks.at(-1))) return null;
   return {
     asked: { ...asked, many, write: !many, options: labels.map((label, row) => ({ id: String(row + 1), label: joined(label, columns - 7), detail: null })) },
-    ticks: ticks.slice(0, -1), last: block.findLast((line) => ROW.test(line))!.startsWith("  ❯"), write: labels.length, own, at: state,
+    ticks: ticks.slice(0, -1), last: answers.lines.at(-1)!.startsWith("  ❯"), write: labels.length, own, at: state,
   };
 }
 

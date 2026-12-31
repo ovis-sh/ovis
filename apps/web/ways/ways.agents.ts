@@ -64,13 +64,18 @@ function crowd(pc: ScriptedPc): void {
 const SIGNS = { classic: "Classic", earlier: "Earlier Ovis", herdr: "Herdr app", dots: "Dots", symbols: "Symbols" } as const;
 /** Until the Latin letters of the screens are here, which come behind them: what is measured before is as wide as the device's own. WebKit does not ask again for those that a reload cut off. */
 const latin = (page: Page): Promise<void> => until(() => page.evaluate<boolean>(`[...document.fonts].some(({ family, status, unicodeRange }) => family.includes("Ovis Sans") && status === "loaded" && /^U\\+(?:0+-|0*20)/i.test(unicodeRange))`));
-/** Chooses how the signs are drawn, in the settings, and what is there of them afterwards behind those. */
+const signList = (page: Page): Locator => sheet(page).getByRole("combobox", { name: "Status indicators" });
+/** Chooses how the signs are drawn, in the settings that are open. */
+async function chooses(page: Page, name: string): Promise<void> {
+  await signList(page).click();
+  await page.getByRole("option", { name, exact: true }).click();
+  await until(async () => (await signList(page).textContent())!.startsWith(name));
+}
+/** The same from wherever the page is, and what is there of them afterwards behind the settings. */
 async function signed(page: Page, name: string): Promise<void> {
   await page.goto(`${new URL(page.url()).origin}/settings/appearance`);
   await unfolded(page);
-  const all = sheet(page).getByRole("radiogroup", { name: "Status indicators" });
-  await all.getByRole("radio", { name, exact: true }).click();
-  await until(async () => await all.getByRole("radio", { name, exact: true }).getAttribute("aria-checked") === "true");
+  await chooses(page, name);
 }
 /** Each sign in `within`: what is heard of it, and what is seen: its letters, or its colour and whether it is full. */
 const drawn = (within: Locator): Promise<string[]> => within.locator("i, svg[role=img]").evaluateAll((all) => all.flatMap((one) => {
@@ -83,6 +88,22 @@ const drawn = (within: Locator): Promise<string[]> => within.locator("i, svg[rol
   return [`${says ?? "-"}: ${look}`];
 }));
 const draws = async (within: Locator, wanted: string[], why = ""): Promise<void> => { let now: string[] = []; await until(async () => { now = await drawn(within); return now.join("\n") === wanted.join("\n"); }).catch(() => deepEqual(now, wanted, why)); };
+
+/** Who needs somebody, of whom one has stopped; what is done; who works, one of them with only a command left. */
+const LOOKS = {
+  herdr: { blocked: "!", failed: "icon", done: "point behind", working: "turns", background: "ring behind" }, classic: { blocked: "?", failed: "icon", done: "icon", working: "turns", background: "ring behind" }, earlier: { blocked: "?", failed: "icon", done: "icon", working: "breathes", background: "ring behind" },
+  dots: { blocked: "●", failed: "!", done: "●", working: "●", background: "●" }, symbols: { blocked: "×", failed: "!", done: "✓", working: "◐", background: "◐" },
+} as const;
+/** An agent in each of these ways, with a plain terminal beside one of them, and where their signs stand. */
+function eachWay(page: Page, pc: ScriptedPc): Record<"agents" | "tabs" | "head", Locator> {
+  pc.gone("question:q1");
+  pc.change("retry", { background: true });
+  pc.change("count", { failed: true });
+  pc.put({ kind: "pane", id: "sh", title: "sh", folder: "/home/me/shop", agent: null, status: "idle", since: 1, failed: false },
+    { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "sh", "export", "retry"], tabs: ["pay-tab", "export-tab", "retry-tab"] },
+    { kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "sh" } }, alone: null });
+  return { agents: page.locator(".agents section").first().locator("xpath=.."), tabs: page.getByRole("navigation", { name: "checkout-api" }), head: page.locator("[data-pane='pay'] header") };
+}
 
 async function omoEffort({ page, pc, open }: Way): Promise<void> {
   pc.gone("question:q1");
@@ -124,7 +145,7 @@ async function omoEffort({ page, pc, open }: Way): Promise<void> {
 export const AGENT_WAYS: Ways = {
   "OmO shows its thoughts and keeps the chosen effort at the box and in the picker on a phone": { walk: omoEffort },
   "OmO shows its thoughts and keeps the chosen effort at the box and in the picker on a PC": { ...DESK, walk: omoEffort },
-  "an agent at rest whose jobs go on in the background is shown as done, with no other sign, and has no Stop until it wakes": { ...DESK, async walk({ page, pc, open }) {
+  "an agent at rest whose jobs go on in the background has the ring of those and no count, and no Stop until it wakes; that it is done or has stopped comes first": { ...DESK, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.another("pay", [{ type: "user", id: "ask", at: Date.now(), text: "Watch the build", files: [] }]);
     pc.change("pay", { agent: { id: "omo", name: "OmO" }, status: "working", since: Date.now() });
@@ -133,19 +154,33 @@ export const AGENT_WAYS: Ways = {
     const stop = page.getByRole("button", { name: "Stop", exact: true }), line = page.getByText("Working…");
     await see(stop);
     await see(line);
-    pc.change("pay", { status: "done", since: Date.now(), backgroundCount: 2 });
+    pc.change("pay", { status: "idle", since: Date.now(), backgroundCount: 2 });
     await gone(stop);
     await gone(line);
-    await gone(row.getByRole("img", { name: "Working", exact: true }));
-    // nor how many: in its row, over the pane and in its tab stands what stands there without them
-    for (const on of [row, tabs, page.locator("main")]) equal(await on.getByRole("img", { name: "Background" }).count(), 0);
+    await draws(row, ["Background: ring behind"]);
+    await see(tabs.getByRole("img", { name: "Background" }));
+    // but not how many
     equal(await row.getByText("2", { exact: true }).count(), 0);
     equal(await tabs.getByText("2", { exact: true }).count(), 0);
     await gone(page.locator('.agents section[aria-label="Working"]').getByText("결제 중복 막기"));
-    pc.change("pay", { status: "working", since: Date.now(), backgroundCount: 1 });
+    // what nobody has looked at yet is done first of all, and an error is no rest
+    pc.change("export", { backgroundCount: 1 });
+    pc.change("pay", { failed: true });
+    await draws(row, ["Stopped on an error: icon"]);
+    await draws(rowOf(page, "내보내기 버튼"), ["Done: point behind"]);
+    pc.change("pay", { status: "working", failed: undefined, since: Date.now(), backgroundCount: 1 });
     await see(stop);
     await see(line);
-    await see(row.getByRole("img", { name: "Working", exact: true }));
+    await draws(row, ["Working: turns"]);
+    pc.change("pay", { status: "idle", since: Date.now() });
+    await draws(row, ["Background: ring behind"]);
+    // the last of them has ended
+    pc.change("pay", { backgroundCount: undefined });
+    await draws(row, ["-: ring faint"]);
+    // the list folded to its marks has the ring too
+    pc.change("pay", { backgroundCount: 1 });
+    await page.getByRole("button", { name: "Hide workspace list" }).click();
+    await draws(page.getByRole("navigation", { name: "Workspaces" }).getByRole("link", { name: "결제 중복 막기" }), ["Background: ring behind"]);
   } },
 
   "on a phone Antigravity reports its finish once across a watch, and still reports an error": { async walk({ page, pc, open }) {
@@ -166,41 +201,40 @@ export const AGENT_WAYS: Ways = {
     await see(news.getByText("Stopped on an error"));
   } },
 
-  "the signs of the agents are drawn as somebody chose in the list, on the tabs and in the head, at once and after a reload, and are heard as the same words": { ...DESK, async walk({ page, pc, open }) {
-    pc.gone("question:q1");
-    pc.change("retry", { background: true });
-    pc.change("count", { failed: true });
-    pc.put({ kind: "pane", id: "sh", title: "sh", folder: "/home/me/shop", agent: null, status: "idle", since: 1, failed: false },
-      { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "sh", "export", "retry"], tabs: ["pay-tab", "export-tab", "retry-tab"] },
-      { kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "sh" } }, alone: null });
-    await open("/pane/pay");
-    const agents = page.locator(".agents section").first().locator("xpath=.."), tabs = page.getByRole("navigation", { name: "checkout-api" }), head = page.locator("[data-pane='pay'] header");
-    // who needs somebody, of whom one has stopped; what is done; who works, one of them with only a command left
-    const looks = {
-      classic: { blocked: "?", failed: "icon", done: "icon", working: "turns", background: "ring behind" }, earlier: { blocked: "?", failed: "icon", done: "icon", working: "breathes", background: "ring behind" }, dots: { blocked: "●", failed: "!", done: "●", working: "●", background: "●" },
-      symbols: { blocked: "×", failed: "!", done: "✓", working: "◐", background: "◐" }, herdr: { blocked: "!", failed: "icon", done: "point behind", working: "turns", background: "ring behind" },
+  // each by itself: all of them one after the other take longer than a way may on a busy runner
+  ...Object.fromEntries((Object.keys(LOOKS) as (keyof typeof LOOKS)[]).map((signs): [string, Ways[string]] => [`the signs of the agents are drawn as somebody chose in the list, on the tabs and in the head, at once and after a reload, and are heard as the same words: ${SIGNS[signs]}`, { ...DESK, async walk({ page, pc, open }) {
+    const is = LOOKS[signs], { agents, tabs, head } = eachWay(page, pc);
+    const all = async (): Promise<void> => {
+      const wanted = [`Question: ${is.blocked}`, `Stopped on an error: ${is.failed}`, `Done: ${is.done}`, `Working: ${is.working}`, `Working: ${is.working}`, `Background: ${is.background}`].sort();
+      let now: string[] = [];
+      await until(async () => { now = (await drawn(agents)).sort(); return now.join("\n") === wanted.join("\n"); }).catch(() => deepEqual(now, wanted, signs));
+      await draws(tabs, [`Question: ${is.blocked}`, `Done: ${is.done}`, `Background: ${is.background}`], signs);
     };
+    await open("/pane/pay");
     await see(tabs);
-    for (const signs of ["herdr", "classic", "dots", "earlier", "symbols"] as const) {
-      const is = looks[signs], all = async (): Promise<void> => {
-        const wanted = [`Question: ${is.blocked}`, `Stopped on an error: ${is.failed}`, `Done: ${is.done}`, `Working: ${is.working}`, `Working: ${is.working}`, `Background: ${is.background}`].sort();
-        let now: string[] = [];
-        await until(async () => { now = (await drawn(agents)).sort(); return now.join("\n") === wanted.join("\n"); }).catch(() => deepEqual(now, wanted, signs));
-        await draws(tabs, [`Question: ${is.blocked}`, `Done: ${is.done}`, `Background: ${is.background}`], signs);
-      };
-      if (signs !== "herdr") {
-        await signed(page, SIGNS[signs]);
-        // the list behind the settings has them at once
-        await until(async () => { const now = await drawn(agents); return [`Done: ${is.done}`, `Question: ${is.blocked}`, `Working: ${is.working}`].every((one) => now.includes(one)); });
-        await open("/pane/pay");
-      }
-      await all();
-      await draws(head, [`Question: ${is.blocked}`], signs);
-      await page.reload();
-      await all();
+    if (signs !== "herdr") {
+      await signed(page, SIGNS[signs]);
+      // the list behind the settings has them at once
+      await until(async () => { const now = await drawn(agents); return [`Done: ${is.done}`, `Question: ${is.blocked}`, `Working: ${is.working}`].every((one) => now.includes(one)); });
+      await open("/pane/pay");
     }
+    await all();
+    await draws(head, [`Question: ${is.blocked}`], signs);
+    await page.reload();
+    await all();
+  } }])),
+
+  "an agent at rest whose jobs go on has the sign of those, one at rest is seen and not heard, and a terminal has no sign": { ...DESK, async walk({ page, pc, open }) {
+    const { tabs } = eachWay(page, pc);
+    await open("/pane/pay");
+    await signed(page, SIGNS.symbols);
+    await open("/pane/pay");
+    await draws(tabs, ["Question: ×", "Done: ✓", "Background: ◐"]);
+    // one at rest whose jobs go on has the sign of those
+    pc.change("retry", { status: "idle", background: undefined, backgroundCount: 1 });
+    await draws(tabs, ["Question: ×", "Done: ✓", "Background: ◐"]);
     // at rest one is seen and not heard, and a terminal has none
-    pc.change("retry", { status: "idle", background: undefined });
+    pc.change("retry", { backgroundCount: undefined });
     pc.put({ ...pc.entities.get("pane:export") as Pane, agent: null, status: "unknown" });
     await draws(tabs, ["Question: ×", "-: ○"]);
     await signed(page, SIGNS.herdr);
@@ -245,7 +279,7 @@ export const AGENT_WAYS: Ways = {
     ok(rings.every((one) => Math.abs(one) < .3), `the ring is full: ${rings.join()}`);
   } }])),
 
-  "the signs of earlier Ovis are one of five choices that nothing cuts off on a phone 360 px wide, in two lines at most, and hold as those of the Herdr app do": { size: { width: 360, height: 780 }, async walk({ page, pc, open }) {
+  "the signs of earlier Ovis are one of five choices that nothing cuts off on a phone 360 px wide, each with what it does, and hold as those of the Herdr app do": { size: { width: 360, height: 780 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     for (const [language, label, wanted] of [["en", "Status indicators", [SIGNS.herdr, SIGNS.classic, SIGNS.earlier, SIGNS.dots, SIGNS.symbols]], ["ko", "상태 표시", ["Herdr 앱", "클래식", "이전 Ovis", "점", "기호"]]] as const) {
       await open("/settings/appearance");
@@ -253,30 +287,22 @@ export const AGENT_WAYS: Ways = {
       await page.evaluate((language) => localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"), language })), language);
       await page.reload();
       await latin(page);
-      const all = page.getByRole("radiogroup", { name: label });
+      const list = page.getByRole("combobox", { name: label }), all = page.getByRole("option");
       await see(page.locator("details").first());
       await page.locator("details").evaluateAll((all) => { for (const one of all) one.setAttribute("open", ""); });
-      await all.scrollIntoViewIfNeeded();
-      // as it opens all five are still taken for one line, and only then it is measured how many have room side by side
-      await until(() => all.evaluate((all) => !(all as HTMLElement).style.getPropertyValue("--part").includes("/ 5")));
-      deepEqual(await all.getByRole("radio").allTextContents(), [...wanted]);
-      const { lines, cut } = await all.evaluate((all) => {
-        const faces = [...all.querySelectorAll<HTMLElement>("[role=radio]")], within = all.getBoundingClientRect();
-        return { lines: new Set(faces.map((one) => Math.round(one.getBoundingClientRect().top))).size, cut: faces.filter((one) => {
-          const words = document.createRange(), box = one.getBoundingClientRect();
-          words.selectNodeContents(one.firstElementChild!.firstChild!);
-          const { left, right } = words.getBoundingClientRect();
-          return left < box.left || right > box.right || box.left < within.left || box.right > within.right;
-        }).map((one) => one.textContent) };
-      });
-      ok(lines <= 2, `${lines} lines`);
+      await list.scrollIntoViewIfNeeded();
+      await list.tap();
+      await see(all.first());
+      deepEqual(await Promise.all(wanted.map((name) => page.getByRole("option", { name, exact: true }).count())), wanted.map(() => 1));
+      const cut = await all.evaluateAll((all) => all.filter((one) => one.scrollWidth > one.clientWidth + 1 || one.getBoundingClientRect().left < 0 || one.getBoundingClientRect().right > innerWidth || !one.getAttribute("aria-describedby")).map((one) => one.textContent));
       deepEqual(cut, []);
+      if (language === "ko") await page.getByRole("option", { name: "이전 Ovis", exact: true }).tap(); else await page.keyboard.press("Escape");
+      await gone(all.first());
     }
-    await page.getByRole("radio", { name: "이전 Ovis" }).tap();
     deepEqual(await page.evaluate(() => [localStorage.getItem("ovis:herdr-signs"), JSON.parse(localStorage.getItem("ovis:settings")!).statusIndicators ?? "classic"]), ['"earlier:classic"', "classic"]);
     await page.reload();
     // its row lies in a fold again
-    await until(async () => await page.getByRole("radio", { name: "이전 Ovis", includeHidden: true }).getAttribute("aria-checked") === "true");
+    await until(async () => (await page.getByRole("combobox", { name: "상태 표시", includeHidden: true }).textContent())!.startsWith("이전 Ovis"));
   } },
 
   "with the signs of the Herdr app a workspace leaves it to the list of the agents to say how they stand, and says it itself where there is none; a row says that it needs somebody where no heading does": { ...DESK, async walk({ page, pc, open }) {
@@ -345,16 +371,16 @@ export const AGENT_WAYS: Ways = {
     await draws(pay, ["Question: !"]);
     await signed(page, SIGNS.classic);
     await draws(pay, ["Question: ?"]);
-    await sheet(page).getByRole("radio", { name: SIGNS.herdr, exact: true }).click();
+    await chooses(page, SIGNS.herdr);
     await draws(pay, ["Question: !"]);
-    await sheet(page).getByRole("radio", { name: SIGNS.symbols, exact: true }).click();
+    await chooses(page, SIGNS.symbols);
     await draws(pay, ["Question: ×"]);
     // and the page tells itself that texts have left their panes, as the terminals of the PC are started anew
     await page.evaluate("for (const type of ['storage', 'ovis:texts-moved']) addEventListener(type, ({ storageArea }) => { if (!storageArea) globalThis.moved = true; })");
     pc.put({ ...pc.entities.get("pc") as Pc, run: "second" });
     await until(() => page.evaluate<boolean>("globalThis.moved === true"));
     await draws(pay, ["Question: ×"]);
-    equal(await sheet(page).getByRole("radio", { name: SIGNS.symbols, exact: true }).getAttribute("aria-checked"), "true");
+    ok((await signList(page).textContent())!.startsWith(SIGNS.symbols));
   } },
 
   "the signs of the Herdr app stay when today's Ovis writes its settings down, and go once somebody chooses others there": { ...DESK, async walk({ page, pc, open }) {
@@ -819,20 +845,23 @@ export const AGENT_WAYS: Ways = {
     await entry(page, "Move to Replies").click();
     await until(() => (pc.preferences["agentGroupOf"] as Record<string, string>)["local:retry"] === "Replies");
     // a worktree and its only agent have one row, and one menu
-    const both = await menuOf(page, within(tree, "workspace:|refund"));
+    const refund = within(tree, "workspace:|refund"), both = await menuOf(page, refund);
     ok(["Pin agent", "Remove from Tasks", "Mute alerts", "Rename tab", "Pin workspace", "Rename workspace", "Close workspace"].every((one) => both.includes(one)));
+    await see(refund.and(page.locator("[data-asked]")));
     // nor what its tabs have, what Alt and an arrow do, and what its mark shows
     ok(!both.some((one) => /^(?:New tab with agent…|Move up|Move down|Earlier sessions…|#\d+ .*)$/.test(one)));
     await entry(page, "Mute alerts").click();
     await until(() => (pc.entities.get("pane:refund") as Pane).quiet === true);
+    equal(await page.locator("[data-asked]").count(), 0);
     // its place among the worktrees is changed as before
-    await within(tree, "workspace:|refund").getByRole("link").first().focus();
+    await refund.getByRole("link").first().focus();
     await page.keyboard.press("Alt+ArrowUp");
     await until(() => pc.layouts.length === 1);
     deepEqual(pc.layouts, [{ do: "order_workspaces", workspaces: ["checkout", "refund", "stock"] }]);
-    // what folds the agents away is in the menu of the workspace too
-    ok((await menuOf(page, within(tree, "workspace:|landing").or(within(tree, "workspace:/pc/hatch|landing")))).includes("Collapse"));
-    await entry(page, "Collapse").click();
+    // folding stays on the row's toggle, not duplicated in the context menu
+    ok(!(await menuOf(page, within(tree, "workspace:|landing").or(within(tree, "workspace:/pc/hatch|landing")))).includes("Collapse"));
+    await page.keyboard.press("Escape");
+    await tree.getByRole("button", { name: "Agents of landing" }).click();
     await gone(tree.getByText("첫 화면 문구"));
   } },
 
@@ -888,7 +917,19 @@ export const AGENT_WAYS: Ways = {
     await grows(page, ...shop, "- 재고 세기 #471", "- - 나사 세기 Done", ...rest);
     await menuOf(page, stock);
     await see(menu("재고 세기"));
+    await see(stock.and(page.locator("[data-asked]")));
+    // if the parent agent returns to a shell while its helper stays active, the merged row switches to the helper and drops the stale menu
+    const countPane = pc.entities.get("pane:count") as Pane;
+    pc.put({ ...countPane, agent: null, status: "idle" });
+    await gone(menu("재고 세기"));
+    equal(await page.locator("[data-asked]").count(), 0);
+    await grows(page, ...shop, "- 나사 세기 #471 Done", ...rest);
+    await menuOf(page, stock);
+    await see(menu("나사 세기"));
+    await see(stock.and(page.locator("[data-asked]")));
     await page.keyboard.press("Escape");
+    pc.put(countPane);
+    await grows(page, ...shop, "- 재고 세기 #471", "- - 나사 세기 Done", ...rest);
     // where only its helper is found that one has the row, and what the menu does is done to it
     const search = page.getByRole("searchbox", { name: "Search" });
     await search.fill("나사 세기");
@@ -911,15 +952,16 @@ export const AGENT_WAYS: Ways = {
     pinned({ kind: "pane", id: "bolts" });
     await grows(page, shop[0]!, "- brave-valley #471", "- - 나사 세기 Done", "- - 재고 세기", ...shop.slice(1), ...rest);
     await see(row(page, "agent", "|bolts").getByRole("img", { name: "Pinned" }));
-    // a worktree that is pinned stands above all with a row of its own, whose menu folds away what is under it
+    // a worktree that is pinned stands above all with a row of its own, folded by its row button
     pc.ends("bolts");
     pinned({ kind: "workspace", id: "stock" });
     await grows(page, "brave-valley #471", "- 재고 세기", ...shop, ...rest);
-    ok((await menuOf(page, stock)).includes("Collapse"));
+    ok(!(await menuOf(page, stock)).includes("Collapse"));
     await see(menu("brave-valley"));
-    await entry(page, "Collapse").click();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Agents of brave-valley" }).click();
     await grows(page, "brave-valley #471", ...shop, ...rest);
-    ok((await menuOf(page, stock)).includes("Expand"));
+    ok(!(await menuOf(page, stock)).includes("Expand"));
   } },
 
   "while the pointer is over the agents under their workspaces a new workspace moves no row, and nobody who was there is lost": { ...DESK, async walk({ page, pc, pcs, open }) {

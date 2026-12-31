@@ -100,6 +100,48 @@ export const NEW_WAYS: Ways = {
     equal(pc.layouts.length, 0);
   } },
 
+  "a workspace whose folder only holds repositories has a worktree made of the one that is chosen, and says where there is none (#8933)": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const { repo: _, branch: __, ...plain } = pc.entities.get("workspace:checkout") as Workspace;
+    pc.put({ ...plain, folder: "/home/me/daily", worktrees: "inside" });
+    await open("/pane/pay");
+    const popup = page.getByRole("dialog", { name: /worktree · checkout-api/ }), create = popup.getByRole("button", { name: "Create worktree" }), one = (name: string): Locator => popup.getByRole("group", { name: "Repository" }).getByRole("button", { name });
+    const opens = async (name: string): Promise<void> => { await menuOf(page, row(page, "workspace", "|checkout")); await entry(page, name).click(); await see(popup); };
+    const leaves = async (): Promise<void> => { await popup.getByRole("button", { name: "Cancel", exact: true }).click(); await gone(popup); };
+    await opens("New worktree");
+    await see(popup.getByText("This folder is not a Git repository, and none was found inside it."));
+    equal(await create.isDisabled(), true);
+    equal(await field(page, "Branch").count(), 0);
+    await leaves();
+
+    // the only one goes without saying
+    pc.repositories = [{ path: "/home/me/daily/app", branch: "main" }];
+    await opens("New worktree");
+    await until(async () => await one("app").getAttribute("aria-pressed") === "true");
+    await until(() => create.isEnabled());
+    await leaves();
+
+    // of several nobody guesses which
+    pc.repositories = [...pc.repositories, { path: "/home/me/daily/group/site", branch: "next" }];
+    await opens("New worktree");
+    await see(popup.getByText("Choose a repository first."));
+    equal(await create.isDisabled(), true);
+    await one("group/site").click();
+    await field(page, "Branch").fill("fix/cart");
+    await create.click();
+    await until(() => pc.layouts.length === 1);
+    const { do: what, workspace, branch, repository } = pc.layouts.at(-1) as unknown as Record<string, string>;
+    deepEqual([what, workspace, branch, repository], ["new_worktree", "checkout", "fix/cart", "/home/me/daily/group/site"]);
+    await gone(popup);
+
+    pc.trees = [{ path: "/home/me/daily/app", branch: "main" }, { path: "/home/me/.herdr/worktrees/app/fix-pay", branch: "fix/pay" }];
+    await opens("Open worktree…");
+    await one("app").click();
+    await popup.getByRole("button", { name: /fix\/pay/ }).click();
+    await until(() => pc.layouts.length === 2);
+    deepEqual(pc.layouts.at(-1), { do: "open_worktree", workspace: "checkout", path: "/home/me/.herdr/worktrees/app/fix-pay", repository: "/home/me/daily/app" });
+  } },
+
   "new work lies over a terminal, which goes on, and leads to what was begun, whose Back is the pane before": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const terminal = pc.terminal("pay");
@@ -1458,5 +1500,57 @@ export const NEW_WAYS: Ways = {
     equal(path(page), "/pane/pay");
     equal(pc.layouts.length, 2);
     pc.onChange = null;
+  } },
+
+  "the plus of the tabs opens a terminal, the form, or the agent that was started last, as somebody chose": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const button = (name: string): Locator => page.getByRole("button", { name, exact: true }), choices = page.getByRole("radiogroup", { name: "Tab row + button" });
+    const chooses = async (name: string): Promise<void> => { await open("/settings/chat"); await choices.getByRole("radio", { name, exact: true }).click(); await until(async () => await choices.getByRole("radio", { name, exact: true }).getAttribute("aria-checked") === "true"); await open("/pane/pay"); };
+    // nobody chose: a terminal, at once
+    await open("/pane/pay");
+    await button("New tab").click();
+    await until(() => /^\/pane\/new\d+\/terminal$/.test(path(page)));
+    deepEqual(pc.layouts, [{ do: "new_tab", workspace: "checkout" }]);
+    // the form, which starts nothing by itself
+    await chooses("Choose agent");
+    await button("New tab with agent…").click();
+    const form = page.getByRole("dialog", { name: /^New tab/ });
+    await see(form);
+    equal(pc.layouts.length, 1);
+    await page.keyboard.press("Escape");
+    await gone(form);
+    // none was started here yet: the same form, and the button says so
+    await chooses("Last agent");
+    await button("New tab with agent…").click();
+    await see(form);
+    await agent(page).click();
+    await page.getByRole("option", { name: "Codex" }).click();
+    await form.getByRole("button", { name: "Start", exact: true }).click();
+    await until(() => pc.layouts.length === 2);
+    await gone(form);
+    await open("/pane/pay");
+    // a second press while it starts makes no second one
+    pc.delayMs = 500;
+    const plus = button("New tab with the last agent");
+    await plus.dblclick();
+    await until(async () => await plus.isDisabled());
+    await until(() => /^\/pane\/new\d+/.test(path(page)));
+    pc.delayMs = 0;
+    await until(async () => !await plus.isDisabled());
+    equal(pc.layouts.length, 3);
+    deepEqual(pc.layouts.at(-1), { do: "new_tab", workspace: "checkout", start: { agent: "codex" } });
+    // what the PC refuses is said
+    await open("/pane/pay");
+    pc.refuses = "There is no room";
+    await plus.click();
+    await see(page.getByRole("alert").getByText("Not done. There is no room"));
+    equal(path(page), "/pane/pay");
+    pc.refuses = null;
+    // and where it has that agent no more, somebody chooses another one
+    pc.agents = pc.agents.filter(({ id }) => id !== "codex");
+    const count = pc.layouts.length;
+    await plus.click();
+    await see(form);
+    equal(pc.layouts.length, count);
   } },
 };

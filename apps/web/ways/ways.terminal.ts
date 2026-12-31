@@ -462,6 +462,30 @@ export const TERMINAL_WAYS: Ways = {
     } finally { hold(); }
   } },
 
+  ...Object.fromEntries(([["a PC", "en", { width: 1200, height: 800 }, /^herdr could not be started\. .*: \/srv\/herdr is not there, .* · (\d+)s$/], ["a phone", "ko", undefined, /^herdr를 시작하지 못했어요\. .*: \/srv\/herdr · (\d+)초$/]] as const).map(([device, language, size, says]): [string, Ways[string]] => [`on ${device} why the PC cannot open a terminal is said, and since when, until it can (#1012)`, { ...size && { size }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), start = new Date("2026-12-28T00:00:00Z"), notice = page.getByText(says);
+    terminal.problem = "herdr could not be started. Set OVIS_HERDR_BIN to its full path: /srv/herdr is not there, or cannot be run";
+    terminal.print("$ here");
+    await page.addInitScript((language) => { localStorage.setItem("ovis:settings", JSON.stringify({ language })); }, language);
+    await page.clock.install({ time: start });
+    await page.clock.pauseAt(new Date(start.getTime() + 60_000));
+    await open(TERMINAL);
+    await until(async () => { await page.clock.runFor(200); return await notice.count() > 0; });
+    const { opened } = terminal, since = async (): Promise<number> => Number(says.exec(await notice.first().innerText())![1]);
+    // it stands there over every try, and counts on
+    for (let last = 0; terminal.opened < opened + 3;) {
+      await page.clock.runFor(500);
+      const now = await since();
+      ok(now >= last, `${now} s after ${last} s`);
+      last = now;
+    }
+    ok(await since() >= 10);
+    terminal.problem = null;
+    await until(async () => { await page.clock.runFor(500); return await notice.count() === 0; });
+    await page.clock.resume();
+    await shows(page, "$ here");
+  } }])),
+
   ...Object.fromEntries((["a PC", "a phone"] as const).map((device) => [`on ${device} who read further up in a terminal reads on there after a look at another one`, { ...device === "a PC" && { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 } }, async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
     // the title counts those that ask something: none does at first
@@ -1440,7 +1464,7 @@ export const TERMINAL_WAYS: Ways = {
     await into("k1");
     await press("Control+b", "2");
     await until(() => pc.terminal("k1").typed === "\x022");
-    equal(await waits.count(), 0);
+    await until(async () => await waits.count() === 0);
     await page.evaluate(() => { localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}") as object, herdrPrefixKeys: true, shortcutOverrides: { "split-down": "ctrl+alt+j" } })); });
     const asked = page.waitForResponse((answer) => new URL(answer.url()).pathname === "/api/herdr-ui");
     await open("/pane/k1/terminal");
@@ -1464,7 +1488,7 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => typing(page));
     await press("2");
     await until(() => pc.terminal("k3").typed === "2");
-    equal(await waits.count(), 0);
+    await until(async () => await waits.count() === 0);
     deepEqual(pc.layouts, [{ do: "split", pane: "k3", to: "down" }]);
     pc.layouts.length = 0;
     pc.terminal("k3").typed = "";
@@ -1513,7 +1537,7 @@ export const TERMINAL_WAYS: Ways = {
     await hold("b");
     await page.keyboard.up("Control");
     await until(() => pc.terminal("k3").typed === "\x02\x02\x02\x02");
-    equal(await waits.count(), 0);
+    await until(async () => await waits.count() === 0);
     pc.terminal("k3").typed = "";
     // what its config.toml put on another key is there, and no more where herdr had it
     await press("Control+b", "t");
@@ -1533,7 +1557,7 @@ export const TERMINAL_WAYS: Ways = {
     // Escape lets go of it, and so does a press elsewhere
     await press("Control+b", "Escape", "n");
     await until(() => pc.terminal("k3").typed === "\x02cXn");
-    equal(await waits.count(), 0);
+    await until(async () => await waits.count() === 0);
     await press("Control+b");
     await see(waits);
     await canvas(page).click();
@@ -1547,7 +1571,7 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => page.evaluate(() => document.activeElement instanceof HTMLInputElement));
     await press("Control+b", "2");
     equal(await search.inputValue(), "2");
-    equal(await waits.count(), 0);
+    await until(async () => await waits.count() === 0);
     await press("Escape");
     // new work, over whatever is there
     await into("k3");
@@ -1562,7 +1586,6 @@ export const TERMINAL_WAYS: Ways = {
     await open("/settings/shortcuts");
     // on a busy PC this page comes late
     await see(own.getByText("Next tab", { exact: true }));
-    await own.getByText("More settings").click();
     await see(use);
     equal(await use.getAttribute("aria-checked"), "false");
     equal(await own.locator("kbd", { hasText: "prefix+" }).count(), 0);
@@ -1582,7 +1605,6 @@ export const TERMINAL_WAYS: Ways = {
     await open("/settings/shortcuts");
     // on a busy PC this page comes late
     await see(own.getByText("Next tab", { exact: true }));
-    await own.getByText("More settings").click();
     await see(own.getByText("This PC does not report herdr's keys."));
     await use.click();
     await gone(own.getByText("This PC does not report herdr's keys."));
@@ -2068,7 +2090,8 @@ export const TERMINAL_WAYS: Ways = {
       await open(`/pane/${pane}/terminal`);
       await shows(page, "$");
       await page.mouse.click(...await middle(canvas(page)));
-      for (const [key, goes] of [["Control+Enter", bytes], ["Enter", "\r"], ["Shift+Enter", "\x1b\r"]] as const) {
+      // the line editor of Windows' own PowerShell (5.1) reads ^H as Ctrl and Backspace, and has no ^W
+      for (const [key, goes] of [["Control+Enter", bytes], ["Enter", "\r"], ["Shift+Enter", "\x1b\r"], ["Control+Backspace", "\b"]] as const) {
         terminal.typed = "";
         await page.keyboard.press(key);
         await page.keyboard.press("x");
@@ -2429,6 +2452,17 @@ export const TERMINAL_WAYS: Ways = {
     const columns = (): number => Number(terminal.sizes.at(-1)!.split("x")[0]), before = columns();
     await page.setViewportSize({ width: 1000, height: 800 });
     await until(() => columns() < before);
+    // another device has given it its own size: a press here gives it that of this window again, also where the program asks for no mouse
+    for (const grid of [{ columns: 46, rows: 20 }, { columns: 190, rows: 60 }]) {
+      const { length } = terminal.sizes, own = terminal.sizes.at(-1);
+      terminal.turns(grid, "$ ");
+      await see(page.getByRole("button", { name: "Make the terminal as large as this window" }));
+      equal(terminal.sizes.length, length);
+      await canvas(page).click({ position: { x: 60, y: 40 } });
+      await until(() => terminal.sizes.length > length);
+      equal(terminal.sizes.at(-1), own);
+      equal(terminal.typed, "");
+    }
     // behind another window it says so when its connection comes back, as it takes the size from nobody then, and once somebody is there
     const comes = async (here: boolean): Promise<void> => {
       await page.evaluate(`document.hasFocus = () => ${here}`);
@@ -2974,7 +3008,8 @@ export const TERMINAL_WAYS: Ways = {
     await leaves(false);
     const size = terminal.sizes.at(-1)!, last = (one: string): Promise<void> => until(() => terminal.sizes.at(-1) === one);
     const other = await page.context().newPage(), choose = async (name: string): Promise<void> => {
-      await other.getByRole("radiogroup", { name: "Terminal display mode" }).getByRole("radio", { name }).click();
+      await other.getByRole("combobox", { name: "Terminal display mode" }).click();
+      await other.getByRole("option", { name, exact: true }).click();
       // the window with the terminal has heard of it
       await page.evaluate("new Promise((done) => setTimeout(done, 200))");
     };
@@ -2985,7 +3020,7 @@ export const TERMINAL_WAYS: Ways = {
     await choose("Fit to screen");
     await last(size);
     // herdr's own window shares it from now on, and not any more
-    const shares = (name: "Separate" | "Use alongside"): Promise<void> => other.getByRole("radiogroup", { name: "herdr window" }).getByRole("radio", { name }).click();
+    const shares = async (name: "Separate" | "Use alongside"): Promise<void> => { await other.getByRole("combobox", { name: "herdr window" }).click(); await other.getByRole("option", { name, exact: true }).click(); };
     await shares("Use alongside");
     await leaves(true);
     await last("alone");
@@ -3402,6 +3437,29 @@ export const TERMINAL_WAYS: Ways = {
     pc.cut();
     for (const name of ["New tab", "Close tab", "Close pane", "Resize split"]) await gone(page.getByLabel(name, { exact: true }));
     await see(right);
+  } },
+
+  "a tab says which of its panes is shown, and does not count the one in which a plugin draws the graph of an OmO beside it (#447)": { async walk({ page, pc, open }) {
+    const graph = { kind: "pane", id: "graph", agent: null, status: "unknown", title: "DAG · 01a10998", named: true, folder: "/home/me/shop" } as const, right = { split: "right", share: 0.65 } as const;
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put(graph, { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "graph", "export", "retry"], tabs: ["pay-tab", "retry-tab"] }, { kind: "tab", id: "pay-tab", name: null, shape: { ...right, first: { pane: "pay" }, second: { pane: "graph" } }, alone: null });
+    await open(TERMINAL);
+    const tab = page.locator("[data-tab='pay-tab']"), count = tab.getByText(/^\d\/\d$/);
+    await see(tab.getByText("결제 중복 막기"));
+    equal(await count.count(), 0);
+    // a phone has it in the menu of the tab, and says where one is while that is it
+    await tab.getByRole("button").tap();
+    await tap(page.getByRole("dialog").getByText("DAG · 01a10998", { exact: true }));
+    await until(() => page.url().includes("/pane/graph"));
+    await until(async () => await count.count() === 1 && await count.innerText() === "2/2");
+    // another terminal beside them is one more
+    pc.put({ kind: "tab", id: "pay-tab", name: null, shape: { ...right, first: { split: "down", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, second: { pane: "graph" } }, alone: null });
+    await until(async () => await count.innerText() === "3/3");
+    await open(TERMINAL);
+    await until(async () => await count.count() === 1 && await count.innerText() === "1/2");
+    // and so is one that somebody only calls nearly the same
+    pc.change("graph", { title: "DAG · notes" });
+    await until(async () => await count.innerText() === "1/3");
   } },
 
   "over several panes the switch in the bar changes the one somebody is in, and is one sign where the bar is tight": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
@@ -4019,8 +4077,9 @@ export const TERMINAL_WAYS: Ways = {
 
   "two fingers that draw the page larger and its zoom are taken for no keyboard while somebody types, and a window that is shorter for a moment leaves the terminal as large as it is": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), isUp = (): Promise<boolean> => page.evaluate(() => document.documentElement.hasAttribute("data-keyboard"));
+    // two fingers narrow what is seen as much as they make it lower
     const shows = (height: number, scale: number): Promise<void> => page.evaluate(([height, scale]) => {
-      for (const [name, value] of [["height", height], ["scale", scale]] as const) Object.defineProperty(visualViewport, name, { configurable: true, get: () => value });
+      for (const [name, value] of [["height", height], ["scale", scale], ["width", innerWidth / scale]] as const) Object.defineProperty(visualViewport, name, { configurable: true, get: () => value });
       visualViewport!.dispatchEvent(new Event("resize"));
     }, [height, scale] as const);
     terminal.print("$ ");
@@ -4045,10 +4104,43 @@ export const TERMINAL_WAYS: Ways = {
     deepEqual(terminal.sizes, sizes);
     ok(await typing(page), "the keyboard went elsewhere");
     // the page drawn half as large again has as much less room both ways
-    await page.evaluate(() => { for (const name of ["height", "scale"]) delete (visualViewport as unknown as Record<string, unknown>)[name]; });
+    await page.evaluate(() => { for (const name of ["height", "scale", "width"]) delete (visualViewport as unknown as Record<string, unknown>)[name]; });
     await page.setViewportSize({ width: 260, height: 563 });
     await page.waitForTimeout(300);
     ok(!await isUp(), "a zoom is taken for it");
+  } },
+
+  "in half of the screen the terminal in the app of an Android phone is as large as that, also while its line has the focus and no keyboard is up (#6625)": { on: "chromium", device: ANDROID, size: { width: 412, height: 914 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // the only tab there, whose row goes while the window is so low
+    pc.put({ ...pc.entities.get("workspace:checkout") as Workspace, panes: ["pay"], tabs: ["pay-tab"] });
+    const said: number[] = [], terminal = pc.terminal("pay"), isUp = (): Promise<boolean> => page.evaluate(() => document.documentElement.hasAttribute("data-keyboard"));
+    page.on("websocket", (socket) => { socket.on("framesent", ({ payload }) => { const rows = typeof payload === "string" && /^\{"type":"size","columns":\d+,"rows":(\d+)\}$/.exec(payload)?.[1]; if (rows) said.push(Number(rows)); }); });
+    /** The app tells how much its keyboard takes, before and behind each change of its window (MainActivity.java). */
+    const window = async (height: number, keyboard: number): Promise<void> => {
+      const tells = (): Promise<void> => page.evaluate((keyboard) => { Object.assign(globalThis, { __ovisNativeIme: keyboard }); dispatchEvent(new CustomEvent("ovis-native-ime", { detail: keyboard })); }, keyboard);
+      await tells();
+      await page.setViewportSize({ width: 412, height });
+      await tells();
+      await page.waitForTimeout(300);
+    };
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    await window(914, 0);
+    await tap(canvas(page));
+    await until(() => typing(page));
+    said.length = 0;
+    await window(580, 334);
+    deepEqual([await isUp(), said], [true, []], "over the keyboard");
+    // Android's Back puts it away, and the line keeps the focus
+    await window(914, 0);
+    deepEqual([await isUp(), said], [false, []], "without it again");
+    ok(await typing(page));
+    await window(457, 0);
+    equal(await isUp(), false, "half of the screen is taken for a keyboard");
+    await until(() => said.length > 0);
+    ok(said.at(-1)! < 25, `${said.at(-1)} rows in half of the screen`);
   } },
 
   "a terminal of a light theme is light to its edges, and dark once the theme is": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
@@ -4192,8 +4284,8 @@ export const TERMINAL_WAYS: Ways = {
       return `\x18\x1b[!p\x1b[H\x1b[2J\x1b[H${[...all.slice(1 - rows), "$ "].join("\r\n")}`;
     };
     const turns = (columns: number, rows: number): void => terminal.turns({ columns, rows }, paint(columns, rows));
-    // on a phone each has room, or its lines are folded for it
-    const sizes = device === "a PC" ? [[90, 30], [45, 30], [30, 12], [120, 40], [60, 20]] as const : [[48, 34], [45, 30], [30, 12], [50, 35], [40, 20]] as const;
+    // on a phone the first has room, as only there the rows scroll by themselves; one that has none has its lines folded for it
+    const sizes = device === "a PC" ? [[90, 30], [45, 30], [30, 12], [120, 40], [60, 20]] as const : [[46, 34], [45, 30], [30, 12], [50, 35], [40, 20]] as const;
     terminal.grid = { columns: 40, rows: 20 };
     // as herdr-core tells who comes: each row by itself, also of a line that takes two
     terminal.print(`${Array.from({ length: 150 }, (_, i) => line(i + 1).trimEnd().match(/.{1,40}/g)!.map((row) => `${row}\r\n`).join("")).join("")}$ `);
@@ -6278,6 +6370,28 @@ export const TERMINAL_WAYS: Ways = {
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await see(menu.getByText("/home/me/two"));
     await page.mouse.up();
+  } },
+  "the words of a link that lost its address on the way open what the agent said (#8922)": { async walk({ page, pc, open }) {
+    pc.chats.set("pay", talk({ type: "text", text: "Only Chrome is left. The [Mac screen](https://mac.example/) still asks, and so does docs/guide.md." }));
+    const terminal = pc.terminal("pay");
+    terminal.grid = { columns: 40, rows: 20 };
+    // herdr-core paints a screen anew without the targets (herdrdev/herdr-core#460)
+    terminal.print("Only Chrome is left.\r\nThe \x1b[38;5;12mMac screen\x1b[0m still asks\r\n$ ");
+    await page.addInitScript("window.went = []; window.open = (...to) => { window.went.push(to[0]); return null; }");
+    await open(TERMINAL);
+    const row = face(page).locator(".ghostty-row", { hasText: "Mac screen" }).first();
+    await see(row);
+    const went = (): Promise<string[]> => page.evaluate(() => (window as unknown as { went: string[] }).went);
+    await until(async () => {
+      const at = await row.boundingBox(), screen = (await face(page).locator(".xterm-screen").boundingBox())!;
+      const x = screen.x + screen.width * 8.5 / 40, y = at!.y + at!.height / 2;
+      await page.mouse.move(x, y + at!.height * 3);
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.up();
+      return (await went()).length > 0;
+    });
+    equal((await went())[0], "https://mac.example/");
   } },
   "Claude's record and pause signs draw with text presentation while copy and find stay plain": { async walk({ page, pcs, open }) {
     const terminal = pcs.get("mini")!.terminal("flag");

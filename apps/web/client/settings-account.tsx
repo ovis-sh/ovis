@@ -1,12 +1,14 @@
-import { Laptop, Smartphone, UserRound } from "lucide-react";
+import { Laptop, Smartphone } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useAsks, wantSignIn } from "./asks.ts";
 import { useStands } from "./later.ts";
+import { ProviderIcon } from "./provider-icon.tsx";
 import { PROVIDERS, w } from "./settings-account-words.ts";
 import { AlertBox, Badge, BTN, BTN_DANGER, BTN_PRIMARY, Card, Found, Row } from "./settings-parts.tsx";
 import { Sure } from "./sure.tsx";
 import { type Account, type AccountDevice, accountPage, type AccountPc, type AccountRefusal, type SignedIn, type SignInWaysNow } from "./way.ts";
 import { since } from "./times.ts";
+import { whileSeen } from "./while-seen.ts";
 import { language, t } from "./words.ts";
 
 /** How a provider's account is taken off another Ovis account first. */
@@ -19,8 +21,8 @@ type Why = keyof typeof w.why | "relay_off";
 type Waits = Exclude<Awaited<ReturnType<NonNullable<SignedIn["addThisPc"]>>>, string>;
 type Asks = { title: string; text: string; yes: string; act: () => Promise<AccountRefusal | null>; /** What is said once it is done, and where somebody else is signed in by then. */ done?: string; other?: string };
 
-/** The buttons that sign in, and what is to be done meanwhile. `again`: somebody is signed in already, and only for too long. */
-export function SignInWays({ of, done, again = false }: { of: Account; done: () => void; again?: boolean }) {
+/** The buttons that sign in, and what is to be done meanwhile. None of them leads: what does is on the page around them. */
+export function SignInWays({ of, done }: { of: Account; done: () => void }) {
   const [step, setStep] = useState<{ page: string | null; code: string | null } | null>(null), [said, setSaid] = useState(""), under = useRef<AbortController>(null);
   useEffect(() => () => under.current?.abort(), []);
   const begin = (way: string): void => {
@@ -45,7 +47,7 @@ export function SignInWays({ of, done, again = false }: { of: Account; done: () 
     </div>
   </div>;
   return <div className="flex flex-col gap-2 px-4 py-3">
-    <div className="flex flex-wrap gap-2">{of.ways.map((way, i) => <button key={way} type="button" className={i === 0 && !again ? BTN_PRIMARY : BTN} onClick={() => begin(way)}>{PROVIDERS[way] ? w.with(PROVIDERS[way]) : w.signIn}</button>)}</div>
+    <div className="grid w-full max-w-100 grid-cols-2 gap-2 rounded-xl bg-well p-2.5 shadow-sunk">{of.ways.map((way, i) => <button key={way} type="button" className={`${BTN} min-h-11! ${i === 0 || (i === of.ways.length - 1 && i % 2 === 1) ? "col-span-2" : ""}`} aria-label={PROVIDERS[way] ? w.with(PROVIDERS[way]) : w.signIn} onClick={() => begin(way)}><ProviderIcon of={way} />{PROVIDERS[way] ?? w.signIn}</button>)}</div>
     {said && <p role="alert" className="text-xs text-blocked">{said}</p>}
   </div>;
 }
@@ -89,6 +91,11 @@ export function AccountCard({ inAccount, changed: onChange, load = accountPage, 
   }, [load]);
   useEffect(() => { void look(); const stop = looks; return () => { stop.current += 1; }; }, [look]);
   useEffect(() => of?.follow(() => void look()), [of, look]);
+  // a device or a PC may come to the account, or be removed from it, elsewhere. Where that cannot be read just now nothing is said: what stands here is none the worse
+  useEffect(() => who ? whileSeen(() => {
+    const mine = looks.current;
+    Promise.all([who.devices(), who.pcs()]).then(([devices, pcs]) => { if (mine === looks.current) { setLists({ devices, pcs }); setOlder(false); } }, () => {});
+  }) : undefined, [who]);
   // what may not be changed yet can be from then on
   useEffect(() => {
     if (ways?.settles == null) return;
@@ -144,27 +151,27 @@ export function AccountCard({ inAccount, changed: onChange, load = accountPage, 
   };
   const taken = ({ id, name, remove }: { id: string; name: string; remove?: () => Promise<AccountRefusal | null> }, text: string): ReactNode => remove && <button key={id} type="button" className={BTN_DANGER} aria-label={w.removeOne(name)} onClick={() => setAsks({ title: w.removeTitle(name), text, yes: w.remove, act: remove })}>{w.remove}</button>;
   const again = why === "old_sign_in" || why === "other_sign_in" || why === "signed_out" || why === "expired" || wanted;
-  if (of === undefined) return <Card title={w.title}><Row icon={UserRound} label={w.title} note={w.loading} /></Card>;
-  if (of === null) return <Card title={w.title}>{children}{inAccount && <Row label={w.isIn(inAccount.slice(0, 12))} />}<Row icon={UserRound} label={w.title} note={w.none} /></Card>;
+  if (of === undefined) return <Card title={w.title}><Row label={w.title} note={w.loading} /></Card>;
+  if (of === null) return <Card title={w.title}>{children}{inAccount && <Row label={w.isIn(inAccount.slice(0, 12))} />}<Row label={w.title} note={w.none} /></Card>;
   return <>
     <Card title={w.title}>
       {children}
-      {who ? <Row icon={UserRound} label={w.signedIn(PROVIDERS[who.provider] ?? who.provider)} note={w.id(who.account.slice(0, 12))}><button type="button" className={BTN} onClick={() => setAsks({ title: w.signOutTitle, text: w.signOutText, yes: w.signOut, act: async () => { await who.signOut(); return null; } })}>{w.signOut}</button></Row>
-        : <Row icon={UserRound} label={w.title} note={w.out} />}
+      {who ? <Row label={w.signedIn(PROVIDERS[who.provider] ?? who.provider)} note={w.id(who.account.slice(0, 12))}><button type="button" className={BTN} onClick={() => setAsks({ title: w.signOutTitle, text: w.signOutText, yes: w.signOut, act: async () => { await who.signOut(); return null; } })}>{w.signOut}</button></Row>
+        : <Row label={w.title} note={w.out} />}
       {inAccount && <Row label={!who ? w.isIn(inAccount.slice(0, 12)) : inAccount === who.account ? w.mine : w.other} />}
       {who?.addThisPc && inAccount === null && <Row label={w.addThis} note={adds !== null && adds !== "busy" ? w.waits : undefined}><button type="button" className={BTN_PRIMARY} disabled={adds !== null} onClick={() => void add()}>{adds === "busy" ? w.adding : w.add}</button></Row>}
       {said && (!who || who.as === said.was || said.other) && <p role="status" className="px-4 py-2 text-xs text-text">{who && who.as !== said.was ? said.other : said.done}</p>}
       {why && <p role="alert" className="px-4 py-2 text-xs text-blocked">{why === "relay_off" ? w.relayOff : w.why[why]}{why === "in_use" && <> <a className="underline" href={IN_USE} target="_blank" rel="noopener noreferrer">{w.how}</a></>}</p>}
-      {(!who || again) && <SignInWays of={of} again={again} done={() => { setWhy(null); setSaid(null); wantSignIn(false); void look(); }} />}
+      {(!who || again) && <SignInWays of={of} done={() => { setWhy(null); setSaid(null); wantSignIn(false); void look(); }} />}
     </Card>
     {who && (lists === "failed" ? <Card><AlertBox message={w.failed} retryLabel={w.again} onRetry={() => void look()} /></Card> : <>
       {isOlder && lists !== null && <Card><AlertBox message={w.failed} retryLabel={w.again} onRetry={() => void look()} /></Card>}
       {lists?.devices !== null && <Card title={w.devices}>
-        {lists === null ? <Row label={w.loading} /> : lists.devices!.length === 0 ? <Row label={w.noDevices} /> : [...lists.devices!].sort((a, b) => Number(b.current) - Number(a.current)).map((device) => { const name = device.name || w.unnamed(device.no); return <Row key={device.id} icon={/^(?:iOS|Android)$/.test(device.os ?? "") ? Smartphone : Laptop}
+        {lists === null ? <Row label={w.loading} /> : lists.devices!.length === 0 ? <Row label={w.noDevices} /> : [...lists.devices!].sort((a, b) => Number(b.current) - Number(a.current)).map((device) => { const name = device.name || w.unnamed(device.no); return <Row key={device.id} mark={/^(?:iOS|Android)$/.test(device.os ?? "") ? <Smartphone size={16} className="text-dim" /> : <Laptop size={16} className="text-dim" />}
           label={<>{name}{device.current && <> <Badge tone="accent">{w.here}</Badge></>}</>} note={[device.os, device.lastUse ? w.used(new Date(device.lastUse).toLocaleDateString(language, { timeZone: "UTC" })) : device.current ? null : w.useUnknown].filter(Boolean).join(" · ")}>{taken({ ...device, name }, w.deviceText)}</Row>; })}
       </Card>}
       <Card title={w.pcs}>
-        {lists === null ? <Row label={w.loading} /> : lists.pcs.length === 0 ? <Row label={w.noPcs} /> : lists.pcs.map((pc) => <Row key={pc.id} icon={Laptop} label={pc.name} note={pc.waits ? w.notAdded : pc.seen === null ? w.neverSeen : w.seen(since(pc.seen, Date.now()))}>{taken(pc, w.pcText)}</Row>)}
+        {lists === null ? <Row label={w.loading} /> : lists.pcs.length === 0 ? <Row label={w.noPcs} /> : lists.pcs.map((pc) => <Row key={pc.id} label={pc.name} note={pc.waits ? w.notAdded : pc.seen === null ? w.neverSeen : w.seen(since(pc.seen, Date.now()))}>{taken(pc, w.pcText)}</Row>)}
       </Card>
     </>)}
     {who && ways && <Card title={w.ways}>

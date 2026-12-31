@@ -8,7 +8,7 @@ import { aside } from "./claude/aside.ts";
 import { commands } from "./claude/commands.ts";
 import { records as claude } from "./claude/records.ts";
 import { homeOf, records as codex } from "./codex/records.ts";
-import { homesFor, inHome, locate, toldBy } from "./homes.ts";
+import { askShell, homesFor, inHome, locate, toldBy } from "./homes.ts";
 
 const root = mkdtempSync(join(tmpdir(), "homes-")), work = join(root, "a second one"), started: Bun.Subprocess[] = [], NAMES = ["HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"], before = NAMES.map((name) => process.env[name]);
 beforeAll(() => { for (const name of NAMES) delete process.env[name]; process.env["HOME"] = process.env["USERPROFILE"] = root; });
@@ -85,7 +85,8 @@ it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("goes by wha
 it("reads what a Mac tells of a process, and not what its command says", () => {
   const argv = ["claude", "why does CLAUDE_CONFIG_DIR=/a fail here"], ps = (more: string): string => `${argv.join(" ")} USER=me HOME=/Users/me${more} PATH=/bin:/usr/bin\n`;
   expect(toldBy(ps(" CLAUDE_CONFIG_DIR=/Users/me/my=2 work"), argv, "CLAUDE_CONFIG_DIR")).toBe("/Users/me/my=2 work");
-  expect(toldBy(ps(""), argv, "CLAUDE_CONFIG_DIR")).toBe("");
+  // one that is empty was given all the same
+  expect([toldBy(ps(""), argv, "CLAUDE_CONFIG_DIR"), toldBy(ps(" CLAUDE_CONFIG_DIR="), argv, "CLAUDE_CONFIG_DIR")]).toEqual([undefined, ""]);
   // it hides that, or calls itself something else by now
   expect([toldBy(argv.join(" "), argv, "CLAUDE_CONFIG_DIR"), toldBy(ps(""), ["node"], "CLAUDE_CONFIG_DIR"), toldBy(ps(""), [], "CLAUDE_CONFIG_DIR")]).toEqual([null, null, null]);
 });
@@ -110,6 +111,8 @@ posix("finds the conversations, the commands and the sign-in of a second account
   try {
     expect(await env(said, second)).toMatchObject({ CLAUDE_CONFIG_DIR: work, ANTHROPIC_API_KEY: undefined, ANTHROPIC_BASE_URL: undefined });
     expect(await env(copy)).toMatchObject({ CLAUDE_CONFIG_DIR: join(root, ".claude-copy") });
+    // a script that stays in front gave it to its Claude alone
+    expect(await env(put(join(root, "of the script", name), "{}\n"), await program({}))).toMatchObject({ CLAUDE_CONFIG_DIR: join(root, "of the script"), ANTHROPIC_API_KEY: undefined });
     // our own is left as it is
     for (const one of [await env(own), await env(own, await program({}))]) expect(Object.keys(one)).toEqual(["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]);
     process.env["CLAUDE_CONFIG_DIR"] = join(root, ".claude/");
@@ -214,6 +217,7 @@ posix("finds among many of Codex's conversations the named one, those of its fol
   for (let n = 10; n < 70; n++) add(`else-${n}`, 100 + Math.floor(n / 2), { cwd: "/else", source: n % 2 ? "cli" : "vscode" });
   for (let n = 0; n < 3; n++) add(`here-${n}`, 10 + n);
   add("here-3", 9, { cwd: "\\\\?\\/shop" });
+  add("windows", 8, { cwd: "\\\\?\\D:\\Shop" });
   // a program's, and one that was put away
   add("run", 900, { source: "exec" });
   add("away", 901, { archived: 1 });
@@ -221,8 +225,9 @@ posix("finds among many of Codex's conversations the named one, those of its fol
   try {
     expect(await codex.of({ folder: "/shop", session: named, processes: [one] })).toEqual([path(named), ...here, ...others.slice(0, 35)]);
     expect(await codex.of({ folder: "/none", session: null, processes: [one] })).toEqual(others);
+    expect(await codex.of({ folder: "d:\\shop", session: null, processes: [one] })).toEqual([path("windows"), ...others.slice(0, 39)]);
     // and no row is read but those that are told, or that one folder has
-    const steps = all.query<{ detail: string }, string[]>(`EXPLAIN QUERY PLAN ${asked.mock.calls[0]![0]}`).all(named, "", "/shop").map(({ detail }) => detail);
+    const steps = [...new Set(asked.mock.calls.map(([sql]) => sql))].flatMap((sql) => all.query<{ detail: string }, string[]>(`EXPLAIN QUERY PLAN ${sql}`).all(...sql.includes("?3") ? [named, "", "[]"] : []).map(({ detail }) => detail));
     expect(steps.filter((step) => / threads /.test(`${step} `) && !/ COVERING INDEX |\(id=\?\)|cwd=\?/.test(step))).toEqual([]);
   } finally { asked.mockRestore(); all.close(); }
 });
@@ -231,4 +236,17 @@ posix("finds a program in the places that are named beside those of the person",
   const place = join(root, "beside"), own = put(join(place, "only-there"), "#!/bin/sh\n");
   chmodSync(own, 0o755);
   expect([await locate("only-there"), (await locate("only-there", undefined, [place]))?.path]).toEqual([null, own]);
+});
+
+posix("gives a program the places that the shell of its owner knows, as a script needs its node, and finds one by the short name it has there", async () => {
+  const own = put(join(root, ".long", "local", "program"), "#!/bin/sh\n"), shell = put(join(root, "shell"), `#!/bin/sh\nPATH="$HOME/.nvm/bin:$PATH"\nalias long="~/.long/local/program"\nalias longer="~/.long/local/program --all"\nsleep 30 &\neval "$2"\n`), before = process.env["SHELL"];
+  chmodSync(own, 0o755);
+  chmodSync(shell, 0o755);
+  try {
+    process.env["SHELL"] = shell;
+    // after a slow one, as that of whoever runs this may be, nobody waits for the next
+    while (!await askShell(["long", "longer"])) await Bun.sleep(5);
+    const found = await locate("long");
+    expect([found?.path, found?.env["PATH"]?.split(":").includes(join(root, ".nvm", "bin")), (await locate("longer"))?.path]).toEqual([own, true, undefined]);
+  } finally { if (before === undefined) delete process.env["SHELL"]; else process.env["SHELL"] = before; }
 });

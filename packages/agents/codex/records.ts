@@ -1,16 +1,20 @@
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { existsSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Records, Running } from "../agent.ts";
 import { type Home, homesFor } from "../homes.ts";
+import { withoutMemories } from "./memories.ts";
 import { modelOf } from "./models.ts";
 import { goalIn, type Json, jsonlRecords, newestOf, patched, pictureOf, picturesOf, planOf, titled, type Told, unescaped } from "../jsonl.ts";
+import { readStore } from "../stores.ts";
 import { patchedIn } from "../summary.ts";
+import { literalIn } from "../work.ts";
+import { homeAt, joined } from "./segments.ts";
 
-/** Codex's own list of its conversations in this home; null where there is none yet. */
-function threads(home: string): Database | null {
+/** What Codex's own list of its conversations in this home says; undefined where there is none yet. */
+function inList<Result>(home: string, read: (list: Database) => Result): Result | undefined {
   const list = (existsSync(home) ? readdirSync(home) : []).filter((name) => /^state_\d+\.sqlite$/.test(name)).sort().at(-1);
-  return list ? new Database(join(home, list), { readonly: true }) : null;
+  return list ? readStore(join(home, list), read) : undefined;
 }
 
 /** The conversation its screen is in, by its id: today's Ovis starts Codex through a socket of its own, and notes beside that which one it shows. */
@@ -26,6 +30,16 @@ async function shownBy(processes: Running["processes"]): Promise<string | undefi
   return undefined;
 }
 
+const isWindows = (path: string): boolean => /^(?:[a-z]:)?\\/i.test(path);
+/** One name for a folder: Codex writes `\\?\` before those of Windows, where a letter is the same small and large. */
+function placed(cwd: string): string {
+  const path = cwd.replace(/^\\\\\?\\(?:UNC(?=\\))?/i, (prefix) => prefix.length > 4 ? "\\" : "");
+  return isWindows(path) ? path.toLowerCase() : path;
+}
+/** As Codex may have written this folder down: on Windows in letters that only its list tells. */
+const spelled = (list: Database, folder: string): string[] => isWindows(placed(folder))
+  ? list.query<{ cwd: string }, []>("SELECT DISTINCT cwd FROM threads WHERE archived = 0").all().flatMap(({ cwd }) => placed(cwd) === placed(folder) ? cwd : []) : [folder, `\\\\?\\${folder}`];
+
 interface Row { path: string; named: number; here: number; at: number }
 /**
  * The named ones, the newest of a folder, and the newest of all; of one second the one made later goes first. There may be tens
@@ -33,32 +47,38 @@ interface Row { path: string; named: number; here: number; at: number }
  * other row is read. The pluses keep SQLite in the one by time, which it leaves once there are enough.
  */
 const NEWEST = `WITH near AS (SELECT id FROM threads WHERE id IN (?1, ?2)
-    UNION SELECT * FROM (SELECT id FROM threads WHERE cwd IN (?3, '\\\\?\\' || ?3) AND source IN ('cli', 'vscode') AND archived = 0 ORDER BY updated_at DESC, id DESC LIMIT 40)
+    UNION SELECT * FROM (SELECT id FROM threads WHERE cwd IN (SELECT value FROM json_each(?3)) AND source IN ('cli', 'vscode') AND archived = 0 ORDER BY updated_at DESC, id DESC LIMIT 40)
     UNION SELECT * FROM (SELECT id FROM threads WHERE +rowid IN (SELECT rowid FROM threads WHERE source IN ('cli', 'vscode')) AND +rowid NOT IN (SELECT rowid FROM threads WHERE archived > 0)
       ORDER BY updated_at DESC, id DESC LIMIT 40))
-  SELECT rollout_path AS path, id = ?1 AS named, id = ?2 OR cwd IN (?3, '\\\\?\\' || ?3) AS here, updated_at AS at FROM threads WHERE id IN near
+  SELECT rollout_path AS path, id = ?1 AS named, id = ?2 OR cwd IN (SELECT value FROM json_each(?3)) AS here, updated_at AS at FROM threads WHERE id IN near
   ORDER BY id IN (?1, ?2) DESC, here DESC, at DESC, id DESC LIMIT 40`;
+const ID = /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/;
+/** What is given the word behind it, as Codex's `--help` has them. */
+const GIVEN = /^(?:-[acimpsC]|--(?:add-dir|ask-for-approval|cd|config|disable|enable|env|image|local-provider|model|profile|remote|remote-auth-token-env|sandbox))$/;
+/** The ID that a command goes on with: the first word behind `resume` that is neither an option nor given to one, for a folder may be called by such an ID too. */
+function resumedBy(argv: readonly string[]): string | undefined {
+  const words = argv.filter((word, n) => !word.startsWith("-") && !GIVEN.test(argv[n - 1] ?? "")), id = words[words.indexOf("resume") + 1];
+  return words.includes("resume") && id !== undefined && ID.exec(id)?.[0] === id ? id : undefined;
+}
 /** The conversation that is noted or that herdr names, then this folder's, the one its command names among them as `/new` leaves that, and all others by Codex's own list: one goes on in any folder. An old one is compressed. */
 async function newest({ folder, processes, session, past }: Running): Promise<string[]> {
-  const words = processes.flatMap(({ argv }) => argv);
-  const named = [await shownBy(processes) ?? session ?? "", words[words.indexOf("resume") + 1] ?? ""].map((name) => /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/.exec(name)?.[0] ?? "");
+  const resumed = processes.map(({ argv }) => resumedBy(argv)).find(Boolean);
+  const named = [await shownBy(processes) ?? session ?? "", resumed ?? ""].map((name) => ID.exec(name)?.[0] ?? "");
   const found = (await homesFor({ processes, past }, ".codex", "CODEX_HOME")).flatMap(({ at }) => {
     try {
-      using list = threads(at);
       // the rest is what programs and Codex's own helpers said to it
-      return list?.query<Row, string[]>(NEWEST).all(...named as [string, string], folder) ?? [];
+      return inList(at, (list) => list.query<Row, string[]>(NEWEST).all(...named as [string, string], JSON.stringify(spelled(list, folder)))) ?? [];
     } catch { return []; /* a copy, or an older Codex's */ }
   });
   return found.sort((a, b) => b.named - a.named || b.here - a.here || b.at - a.at).map(({ path }) => path).filter((path) => existsSync(path) || (past && existsSync(`${path}.zst`)));
 }
 
 /** What a home's list says of a conversation. */
-function listed(home: string, record: string): Json | null | undefined {
-  using list = threads(home);
+const listed = (home: string, record: string): Json | null | undefined => inList(home, (list) => {
   // most files end with their conversation's id, which the list finds at once
-  const at = (where: string, ...values: string[]): Json | null | undefined => list?.query<Json, string[]>(`SELECT * FROM threads WHERE ${where}rollout_path = ?`).get(...values, record);
+  const at = (where: string, ...values: string[]): Json | null => list.query<Json, string[]>(`SELECT * FROM threads WHERE ${where}rollout_path = ?`).get(...values, record);
   return at("id = ? AND ", basename(record, ".jsonl").slice(-36)) ?? at("");
-}
+});
 /** The home of these processes: where several may be it, the one that conversation went on in last. One that began as a copy of another lists the same. */
 export async function homeOf(processes: Running["processes"], record?: string): Promise<Home> {
   const homes = await homesFor({ processes }, ".codex", "CODEX_HOME");
@@ -67,7 +87,6 @@ export async function homeOf(processes: Running["processes"], record?: string): 
   return homes[last.indexOf(Math.max(...last))]!;
 }
 
-const homeAt = (record: string): string => /^(.*)[\\/](?:archived_)?sessions[\\/]/s.exec(record)?.[1] ?? "";
 const about: Records["about"] = (record) => {
   // an older Codex has no names
   const row = listed(homeAt(record), record), title: string | undefined = row?.["name"] || row?.["title"] || row?.["first_user_message"];
@@ -130,10 +149,6 @@ function helpingBy(at: number | null, { tool, prompt, receiver_agents: agents, a
 const planning = (mode: unknown): Told[] => typeof mode === "string" ? [{ type: "runs", runs: { plans: mode === "plan" } }] : [];
 const turnIs = (over: boolean): Told => ({ type: "runs", runs: { over } });
 
-/** Which of its memories an answer used is for itself, and its own screen leaves that out; in code it is somebody's word. */
-const MEMORIES = /(`+)[^]*?\1(?!`)|<oai-mem-citation>[^]*?(?:<\/oai-mem-citation>|$)/g;
-const withoutMemories = (text: string): string => text.includes("<oai-mem-citation>") ? text.replace(MEMORIES, (part) => part.startsWith("`") ? part : "") : text;
-
 /** "try again at 10:58 PM.", or "at Dec 29th, 2026 1:54 PM." where that is on another day, as the clock of this PC has it. */
 function opensAt(words: string, at: number | null): number | null {
   const [, day, year, clock] = /\btry again at (?:(\w+ \d+)(?:st|nd|rd|th), (\d{4}) )?(\d+:\d\d [AP]M)\b/i.exec(words) ?? [];
@@ -147,7 +162,7 @@ function tell(line: Json): Told[] {
   const note = (text: unknown): Told[] => typeof text === "string" && text ? [{ type: "note", at, text }] : [];
   const text = (type: "text" | "thinking", words: string, update = false): Told[] => words.trim() ? [type === "text" && update ? { type, at, text: words.trim(), update } : { type, at, text: words.trim() }] : [];
   if (line["type"] === "compacted") return [{ type: "note", at, text: "", of: "summary" }];
-  // going back to an earlier message goes on in a new file, which begins there
+  // going back to an earlier message goes on in a new file, which begins there (segments.ts)
   if (line["type"] === "session_meta") return payload["history_base"] ? note("Conversation reverted to this point") : [];
   if (line["type"] === "turn_context") return [{ type: "runs", runs: { model: modelOf(payload["model"]), effort: payload["effort"] ?? null } }];
   switch (payload["type"]) {
@@ -230,13 +245,12 @@ function patchesIn(script: string): { patches: string[]; around: string } {
     while (end < script.length && script[end] !== quote) end += script[end] === "\\" ? 2 : 1;
     if (end >= script.length) return { patches: [], around: script };
     const inside = script.slice(from, end);
-    patches.push(/String\.raw`$/.test(script.slice(0, from)) ? inside : unquoted(inside));
+    patches.push(/String\.raw`$/.test(script.slice(0, from)) ? inside : literalIn(inside));
     around += `${script.slice(at, from)}…`;
     at = end;
   }
   return { patches, around: around + script.slice(at) };
 }
-const unquoted = (text: string): string => text.replace(/\\(u[\da-f]{4}|[^])/gi, (_, sign: string) => sign.length > 1 ? String.fromCharCode(parseInt(sign.slice(1), 16)) : ({ n: "\n", t: "\t", r: "\r" })[sign] ?? sign);
 
 /** A command that is nothing but a patch: `apply_patch <<'PATCH'`. Codex puts it in itself. */
 const SHELL_PATCH = /^\s*(?:cd\s+([^\s'"$&;]+)\s*&&\s*)?apply_?patch\s*<<\s*(["']?)(\w+)\2\n([^]*?)\n\3\s*$/;
@@ -258,7 +272,7 @@ function inputOf(given: unknown): Json {
     const { patches, around } = patchesIn(given), patch = patches.length > 0 ? patches.join("\n") : given, files = patchedIn(patch);
     // a script is known by the first command it runs
     const [, , cmd] = /\bcmd["']?\s*:\s*(["'`])((?:\\[^]|(?!\1)[^\\])*)\1/.exec(around) ?? [];
-    const command = cmd?.replace(/\\([^])/g, (_, char: string) => ({ n: "\n", t: "\t" })[char] ?? char);
+    const command = cmd && literalIn(cmd);
     const script = { ...command ? { command } : {}, script: around };
     return files.length > 0 ? { path: files.join(", "), patch, ...patches.length > 0 && /\btools(?:\.|\[["'`])(?!apply_patch\b)/.test(around) && script } : { ...script, script: given };
   }
@@ -300,9 +314,8 @@ function startedBy(record: string): Map<string, string> {
   const at = new Map<string, string>();
   try {
     const home = homeAt(record), own = listed(home, record)?.["id"] ?? "";
-    using list = threads(home);
-    const all = list?.query<{ id: string; name: string | null; path: string }, [string]>(`SELECT id, agent_path AS name, rollout_path AS path FROM thread_spawn_edges JOIN threads ON id = child_thread_id
-      WHERE parent_thread_id = ? ORDER BY created_at`).all(own) ?? [];
+    const all = inList(home, (list) => list.query<{ id: string; name: string | null; path: string }, [string]>(`SELECT id, agent_path AS name, rollout_path AS path FROM thread_spawn_edges JOIN threads ON id = child_thread_id
+      WHERE parent_thread_id = ? ORDER BY created_at`).all(own)) ?? [];
     for (const { id, name, path } of all) for (const key of [id, name]) if (key) at.set(key, path);
   } catch { /* an older Codex's */ }
   return at;
@@ -320,8 +333,8 @@ async function helperOf(record: string, task: string): Promise<string | null> {
   return path?.endsWith(".jsonl") && existsSync(path) ? path : null;
 }
 
-/** How a helper stands by its own record, as far as that was read: when its last turn began, where that was seen, and ended, and when it wrote last. */
-interface Stands { mark: string; end: number; at: number; began?: number | undefined; ended?: "done" | "failed" | "cancelled" | undefined }
+/** How a helper, or the conversation itself, stands by its own record, as far as that was read: when its last turn began, where that was seen, and ended, when it wrote last, and whether that was anything of a turn. */
+interface Stands { mark: string; end: number; at: number; began?: number | undefined; ended?: "done" | "failed" | "cancelled" | undefined; wrote?: true }
 const stood = new Map<string, Stands>();
 const TURN = /^(?:task_started|task_complete|turn_aborted)$/, isTurn = ({ type, payload }: Json): boolean => type === "event_msg" && TURN.test(payload?.type);
 async function standsOf(helper: string): Promise<Stands | undefined> {
@@ -333,6 +346,7 @@ async function standsOf(helper: string): Promise<Stands | undefined> {
     const at = Date.parse(value["timestamp"]);
     // what it writes after the end of its turn is no more work
     if (at && (!stands.ended || isTurn(value))) stands.at = at;
+    if (value["type"] === "response_item") stands.wrote = true;
     if (!isTurn(value)) continue;
     const { type, error }: Json = value["payload"];
     if (type === "task_started") [stands.began, stands.ended] = [at, undefined]; else stands.ended = type === "turn_aborted" ? "cancelled" : error ? "failed" : "done";
@@ -344,7 +358,7 @@ async function standsOf(helper: string): Promise<Stands | undefined> {
 }
 
 export const records: Records = {
-  ...kept, about, anywhere: true, helper: helperOf,
+  ...kept, ...joined({ ...kept, known: kept.known!, picture: kept.picture! }), about, anywhere: true, helper: helperOf,
   async own(running, records) {
     const id = await shownBy(running.processes);
     if (!id) return id === "" ? null : undefined;
@@ -354,6 +368,11 @@ export const records: Records = {
     const matches = [...new Set(paths.filter((path) => basename(path).replace(/(?:_[a-f0-9-]{36})?\.jsonl$/i, "").endsWith(`-${id}`)))];
     if (matches.length > 1) return null;
     return matches[0] ?? { begun: `${(await homeOf(running.processes)).at}#${id}` };
+  },
+  /** By its last beginning or end, however far up: a command may tell what it printed long after its turn was broken off. Of one that began further up than is looked there is nothing but what it writes. */
+  async inTurn(record, since = 0) {
+    const { at = 0, began, ended, wrote } = await standsOf(record) ?? {};
+    return !ended && at >= since && (began !== undefined || wrote === true);
   },
   /** A command says by its number that it runs on, also to a script of Codex's own, which may do so in turn; only what a script prints is here. */
   async leaves(record, since) {

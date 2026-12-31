@@ -1,3 +1,4 @@
+import { guides } from "./sdk-guides.ts";
 import { DEFAULT_PORT } from "../../packages/protocol/protocol.ts";
 
 export const DEFAULT_OVIS_URL = `http://127.0.0.1:${DEFAULT_PORT}`;
@@ -18,7 +19,7 @@ export function sdkHelp(subcommand?: string): string {
         "",
       ].join("\n");
     case "guide":
-      return "Usage: ovis sdk guide <topic>\n\nTopics: sdk, agents, machines, orchestration, worktrees, browser, recovery\n";
+      return `Usage: ovis sdk guide <topic>\n\nTopics: ${[...guides.keys()].join(", ")}\n`;
     case "describe":
       return [
         "Usage: ovis sdk describe <toolName> [--json] [--url <url>]",
@@ -87,7 +88,7 @@ export function sdkHelp(subcommand?: string): string {
         "",
         "Environment:",
         `  OVIS_URL           Target Ovis host URL (default: the Ovis the ovis command belongs to, else ${DEFAULT_OVIS_URL})`,
-        "  OVIS_TOKEN         Bearer token for Ovis host authentication",
+        "  OVIS_TOKEN         Bearer token for Ovis host authentication (default: the token in that Ovis's own settings)",
         "  OVIS_DEVICE_TOKEN  Device token fallback when OVIS_TOKEN is unset",
         "",
       ].join("\n");

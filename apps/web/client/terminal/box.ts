@@ -85,6 +85,8 @@ const LEFT_MS = 1_000, UNUSED_MS = 10_000;
 const RESIZED_MS = 1_000;
 /** A copy waits no longer for what the agent said. */
 const SAID_MS = 1_000;
+/** For a link it is asked for again no sooner: most words in a colour are none. */
+const HEARD_MS = 5_000;
 /** So soon after a button is let go of nobody has copied anything else. */
 const SOON_MS = 500;
 /** A PC that has not moved the old lines by then does not do so any more. */
@@ -193,6 +195,8 @@ export class TerminalBox {
   #said: readonly string[] = [];
   /** What it says now, on its way; null once that is here. */
   #hearing: Promise<readonly string[]> | null = null;
+  /** When that was asked for last. */
+  #heard = -Infinity;
   #hasMark = false;
   /** The last that was copied: `all` of it, once that is there. */
   #copied = newest;
@@ -226,6 +230,7 @@ export class TerminalBox {
       typed: (bytes, mouse, whole) => this.#typed(bytes, mouse, whole),
       link: opened.link,
       said: () => this.#said,
+      hear: () => { if (performance.now() - this.#heard > HEARD_MS) this.#hear(); },
       longer: () => this.#long ? this.#long.text : "",
       marked: (text, as, copying) => { this.#look(); this.#marked(text, as, copying); },
       // the other way to copy takes the focus, in the middle of what somebody types: that is for a tap
@@ -267,7 +272,7 @@ export class TerminalBox {
     // a phone that is put away needs the size no more that it asked for
     const away = (): void => { if (touch && document.hidden && this.#shown.asked) this.ownSize(); };
     document.addEventListener("visibilitychange", away);
-    // turned, or in a window made narrow, it has other letters where nobody chose them
+    // turned, or in a window made narrow, it has another line height where nobody chose one
     const turned = (): void => { this.#wanted = settings.size; this.view.look({ lineHeight: settings.lineHeight }); this.#fit(); };
     smallScreen.addEventListener("change", turned);
     const again = (): void => {
@@ -280,6 +285,7 @@ export class TerminalBox {
     // another mark may stand in the place of this one before anything is drawn
     const pressed = ({ target }: MouseEvent): void => {
       if (!host.contains(target as Node)) return;
+      this.line.pressed();
       this.#hasMark = false;
       this.#forget();
     };
@@ -324,6 +330,8 @@ export class TerminalBox {
     });
     else if (shares()) this.#shares(!isHere());
     if (before) void this.#put(before.grid, before.whose, before.bytes);
+    // a finger rests on no link before it taps it
+    if (touch) this.#hear();
   }
 
   #marksItself = (): boolean => marksItself(this.opened.agent());
@@ -468,10 +476,14 @@ export class TerminalBox {
   }
   #hear(): void {
     if (!this.opened.agent() || this.#hearing) return;
+    this.#heard = performance.now();
     this.#hearing = this.opened.said(within(SAID_MS)).catch(() => this.#said).then((said) => {
       this.#hearing = null;
       this.#said = said;
-      if (!this.#closed) this.#look();
+      if (!this.#closed) {
+        this.#look();
+        this.view.heard();
+      }
       return said;
     });
   }

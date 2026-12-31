@@ -71,7 +71,7 @@ export function Toggle({ phone = false }: { phone?: boolean }): ReactNode {
 /** The same in the menu of the pane, where its head has no room for the button. */
 export const choice = (): Choice => ({ icon: ListTodo, label: WORDS.pending, hint: String(all.length || ""), act: () => show(!isOpen()) });
 
-/** Beside the page, or over it. `bare`: neither a pane nor a file is on the screen, whose head has the button. `covers` is told when it hides what is under it. */
+/** Beside the page, or over it. `bare`: no pane, box or file is on the screen, whose head has the button. `covers` is told when it hides what is under it. */
 export function Side({ pcs, bare, covers, ...told }: Given & { pcs: Pcs; bare: boolean; covers: (all: boolean) => void }): ReactNode {
   useState(() => begin(pcs, told.read));
   const open = useOpen(), narrow = useNarrow(), sheet = useSheet(narrow), drawer = open && narrow && sheet !== null;

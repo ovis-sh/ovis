@@ -2,16 +2,16 @@ import type { Cuts } from "../../../../packages/wire/v1.ts";
 
 export const words = {
   connection: { connecting: "Connecting…", live: "Connected", lost: "No connection", signed_out: "No connection", off: "No connection", update: "Update Ovis there to see it here", refused: "Does not let this PC in any more" }, tooOld: "The Ovis there is too old for it. Update it first.",
-  host: "Host", ways: { address: "Address" } as Readonly<Record<string, string>>, updateOvis: "Update Ovis", updatesOvis: "Updating Ovis there…",
+  host: "Host", ways: { address: "Address", ssh: "SSH" } as Readonly<Record<string, string>>, updateOvis: "Update Ovis", updatesOvis: "Updating Ovis there…",
   signIn: "Sign in to this PC first.", openOvis: "Open Ovis",
   workspaces: "Workspaces", worktreesOf: (name: string) => `Worktrees of ${name}`, agentsOf: (name: string) => `Agents of ${name}`, agents: "Agents", hideList: "Hide workspace list", showList: "Show workspace list", listWidth: "Width of the list. Drag it, or double-click to put it back", agentsHeight: "Height of the agents. Drag it, or double-click to put it back", nothingOpen: "Nothing is open on this PC.",
   nothingFound: "Nothing found.", search: "Search", searchOvis: "Search Ovis", clearSearch: "Clear search", settings: "Settings", back: "Back", backWaiting: (n: number) => `Back, ${n} waiting elsewhere`,
-  question: "Question", done: "Done", stopped: "Stopped on an error", terminal: "Terminal", chat: "Chat", notHandedOver: "Not delivered", unsent: "Not sent yet",
+  question: "Question", stopped: "Stopped on an error", terminal: "Terminal", chat: "Chat", notHandedOver: "Not delivered", unsent: "Not sent yet",
   onlyWatches: "This device can only watch.", collie: "Collie",
   justNow: "just now", ago: (time: string) => `${time} ago`,
   minutes: (n: number) => `${n}m`, hours: (n: number) => `${n}h`, days: (n: number) => `${n}d`,
-  working: "Working", background: "Background", pinned: "Pinned", groups: { blocked: "Needs you", done: "Done", working: "Working", unknown: "Status unknown", idle: "Ready" }, noGroup: "No group", helpersOf: (name: string) => `Helpers of ${name}`,
-  pcs: "PCs", pcsNow: (name: string) => `PCs: ${name}`, addPc: "Add a PC", managePcs: "Manage PCs", otherPcs: "Other PCs in the app", sortAgents: "Sort agents",
+  background: "Background", pinned: "Pinned", groups: { blocked: "Needs you", done: "Done", working: "Working", unknown: "Status unknown", idle: "Ready" }, noGroup: "No group", helpersOf: (name: string) => `Helpers of ${name}`,
+  pcs: "PCs", pcsNow: (name: string) => `PCs: ${name}`, addPc: "Add a PC", managePcs: "Manage PCs", yourPcs: "Your PCs", sortAgents: "Sort agents",
   muted: "Alerts muted", planOf: (done: number, total: number) => `Plan: ${done} of ${total} done`, detached: "Detached HEAD",
   orders: { state: "Priority", workspace: "Grouped by workspace", waiting: "Waiting first", activity: "Activity", name: "Name" },
   noPc: "This link's PC is not set up here.", gone: "This terminal is not open any more.", pick: "Pick an agent on the left.", toLast: "Open the last one",
@@ -23,7 +23,7 @@ export const words = {
   // the chat
   loading: "Reading the conversation…", tryAgain: "Try again",
   toEnd: "To the newest",
-  seconds: (n: number) => `${n}s`, needsYou: "Needs you", atComputer: "You can do this at a computer.", showIt: "Show it", wrap: "Wrap lines",
+  seconds: (n: number) => `${n}s`, needsYou: "Needs you", atComputer: "You can do this at a computer.", showIt: "Show it", afterThat: "It is in another tab of the page beside this.", wrap: "Wrap lines",
   copy: "Copy", copied: "Copied",
   // the composer
   attach: "Attach files", send: "Send",
@@ -36,7 +36,7 @@ export const words = {
   copyAll: "Copy all of it",
   changedFiles: (n: number) => `Changed files ${n}`,
   // new work
-  newWork: "New work", newSpace: "New workspace", newAgentTab: "New tab with agent…", startedAndGone: "It started, but its terminal is not there. It may have ended at once.",
+  newWork: "New work", newSpace: "New workspace", newAgentTab: "New tab with agent…", lastAgentTab: "New tab with the last agent", startedAndGone: "It started, but its terminal is not there. It may have ended at once.",
   closeWorkspace: "Close workspace", closeWhat: (name: string, _what: "workspace" | "tab" | "pane") => `Close ${name}?`,
   close: "Close",
   webPage: "Web page",
