@@ -1,5 +1,5 @@
 import installer from "../../../install.sh" with { type: "text" };
-import { answeredTerminalEnv, userTerminalEnv } from "../herdr-core/terminal-env.ts";
+import { answeredTerminalEnv, interactiveTerminalPath, userTerminalEnv } from "../herdr-core/terminal-env.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -25,15 +25,20 @@ export async function giveOvisCommand(env: Env = process.env, platform: NodeJS.P
       "set -eu",
       ...CONSTANTS.map((name) => cut(name, `^${name}=.*$`)),
       ...FUNCTIONS.map((name) => cut(`${name}()`, `^${name}\\(\\) \\{(?:.*\\}$|[\\s\\S]*?^\\}$)`)),
+      // Keep either PATH on which a launcher in ~/.local/bin would hide an existing command.
+      "find_other_ovis",
+      'if [ "$other_ovis_hidden" = 0 ]; then original_path="$interactive_path"; fi',
       "write_launcher",
     ].join("\n");
     // the person's own PATH says whether another `ovis` is there; a service's may hold not even the system's programs
     const login = await userTerminalEnv(env);
     if (answeredTerminalEnv(env) === null) throw new Error("the login shell did not say its PATH, where an ovis of your own may be");
+    const interactive = await interactiveTerminalPath(env);
+    if (interactive === null) throw new Error("the interactive shell did not say its PATH, where an ovis of your own may be");
     // an answer leaves out a PATH that is this process's own
     const path = login["PATH"] ?? env["PATH"] ?? "";
     const run = Bun.spawn(["/bin/sh", "-c", script], {
-      env: { HOME: env["HOME"], PATH: `${env["PATH"] ?? ""}:/usr/bin:/bin`, original_path: path },
+      env: { HOME: env["HOME"], PATH: `${env["PATH"] ?? ""}:/usr/bin:/bin`, original_path: path, interactive_path: interactive },
       cwd: "/", stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 10_000,
     });
     const [said, failed, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);

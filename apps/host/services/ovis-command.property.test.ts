@@ -91,3 +91,24 @@ it("prepares the command only for an available switch to core and never switches
     expect(answer.ok).toBe(!blocked);
   }), { examples: [["herdr-core", true, false, "free"], ["herdr-core", true, false, "busy"], ["herdr-core", true, false, "during"]] });
 });
+
+it.skipIf(process.platform === "win32")("preserves an ovis visible only on the interactive PATH and skips a switch probe that fails (#8882)", async () => {
+  for (const interactive of ['export PATH="$HOME/.local/bin:$HOME/tools:$PATH"', "exit 1"]) {
+    const { env, home, programs, command, said } = pluginPc();
+    const shell = join(programs, "sh");
+    mkdirSync(join(home, "tools"));
+    writeFileSync(join(home, "tools", "ovis"), "#!/bin/sh\n# mine\n", { mode: 0o755 });
+    // Keep the VM's profiles out of both probes, as if only .zshrc added ~/tools.
+    writeFileSync(shell, `#!/bin/sh
+[ "$1" = -l ] && shift
+if [ "$1" = -i ]; then
+  shift
+  ${interactive}
+fi
+exec /bin/sh "$@"
+`, { mode: 0o755 });
+    await giveOvisCommand({ ...env, SHELL: shell });
+    expect(existsSync(command)).toBe(false);
+    expect(said.join("\n")).toContain(interactive === "exit 1" ? "did not say its PATH" : "another ovis on your PATH");
+  }
+});
