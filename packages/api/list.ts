@@ -205,13 +205,14 @@ export class List {
       this.#take([this.#pc, ...before.map((entity) => entity.kind === "pane" ? now(entity) : entity), ...this.#own(new Map(before.flatMap(({ kind, id }) => kind === "pane" ? [[id, this.#hears(id)]] : []))), ...this.limits?.now() ?? []]);
     }
   }
-  /** Of the agents that handed a page over, those that somebody has written to since and that work now. Where that cannot be read just now, as before. */
+  /** Of the agents that handed a page over, those that somebody has written to since and that work on that now: a turn that ended after it leaves a later one to what woke the agent. Where that cannot be read just now, as before. */
   async #talking(panes: readonly Pane[], heard: ReadonlyMap<string, ReturnType<List["known"]>>): Promise<Set<string>> {
     const talks = await Promise.all(panes.map(async (pane) => {
       const { id } = pane, at = heard.get(id)?.handed?.at;
       if (at === undefined || !inTurn(pane)) return [];
-      const { entries, wrote } = await this.chats.last(id, false).catch(() => ({ entries: [], wrote: undefined })), said = entries.findLast(({ type }) => type === "user")?.at ?? wrote;
-      return (entries.length === 0 ? this.#talks.has(id) : (said ?? 0) > at) ? [id] : [];
+      const { entries, wrote } = await this.chats.last(id, false).catch(() => ({ entries: [], wrote: undefined })), last = entries.findLastIndex(({ type }) => type === "user"), said = entries[last]?.at ?? wrote;
+      const isOver = entries.slice(last + 1).some((entry) => entry.type === "text" && entry.ends);
+      return (entries.length === 0 ? this.#talks.has(id) : !isOver && (said ?? 0) > at) ? [id] : [];
     }));
     return new Set(talks.flat());
   }
