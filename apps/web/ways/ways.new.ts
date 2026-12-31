@@ -100,7 +100,7 @@ export const NEW_WAYS: Ways = {
     equal(pc.layouts.length, 0);
   } },
 
-  "a workspace whose folder only holds repositories has a worktree made of the one that is chosen, and says where there is none": { ...PC, async walk({ page, pc, open }) {
+  "a workspace whose folder only holds repositories has a worktree made of the one that is chosen, and says where there is none (#8933)": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const { repo: _, branch: __, ...plain } = pc.entities.get("workspace:checkout") as Workspace;
     pc.put({ ...plain, folder: "/home/me/daily", worktrees: "inside" });
