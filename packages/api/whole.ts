@@ -26,16 +26,17 @@ export async function wholeIn({ records, record }: { records: Records; record: s
     return one && others.every(({ text }) => text === one.text) ? { text: one.text, changed: one.text.trim() !== one.said.trim() } : null;
   }
   // a helper asks in the same terminal, and has a record of its own
-  const isQuiet = called !== undefined && areQuiet;
+  const family = called !== undefined && areQuiet ? [] : await records.family?.(record);
   let isElsewhere = false;
-  if (!isQuiet) for (const { id, state, kind } of await tasks(isCut || alone !== undefined)) {
+  for (const one of family ?? []) calls.push(...await opensIn(records, one));
+  if (!family) for (const { id, state, kind } of await tasks(isCut || alone !== undefined)) {
     if (state !== "runs" || (kind !== "helper" && kind !== "workflow")) continue;
     const own = await records.helper?.(record, id);
     if (own) calls.push(...await opensIn(records, own)); else isElsewhere = true;
   }
   const its = calls.filter(({ name }) => called?.tool === undefined || name === called.tool), programs = calls.filter(({ name, given }) => asksWithin(name, given) === "program"), oddIn = ({ given }: (typeof calls)[number], isCode = false): boolean => Object.values(given).some((value) => isOdd(typeof value === "string" ? value : JSON.stringify(value) ?? "", isCode || typeof value !== "string"));
   // a program that asks to run itself calls nothing yet
-  isElsewhere ||= programs.some(({ name }) => name !== called?.tool) || (!isQuiet && calls.some(({ name, given }) => asksWithin(name, given) === "helper"));
+  isElsewhere ||= programs.some(({ name }) => name !== called?.tool) || (!family && calls.some(({ name, given }) => asksWithin(name, given) === "helper"));
   // the only call that changes this file is the one. Where one of several changes others too, nobody knows
   const changes = alone ? calls.flatMap((call) => { const is = changeOf(call, alone, part); return is ? [{ call, ...is }] : []; }) : [], isMore = changes.some(({ isMore }) => isMore), isThere = !isElsewhere && changes.some(({ isThere }) => isThere), isAll = isThere && !isMore;
   const texts = called ? [] : its.map(({ given }) => givenOf(given)), one = isElsewhere ? undefined : isThere && changes.length === 1 ? changes[0]!.call : isMore ? undefined : called ? namedOf(its, part, isCut === true) : its[texts.indexOf(askedOf(texts, part) ?? "\0")];

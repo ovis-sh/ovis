@@ -261,6 +261,16 @@ export const records: Records = {
     const cut = record.lastIndexOf("#"), path = record.slice(0, cut);
     return Promise.resolve(readStore(path, (store) => store.query(`SELECT 1 FROM ${sessionsIn(store)} WHERE id = ? AND parent_id = ?`).get(task, record.slice(cut + 1))) ? `${path}#${task}` : null);
   },
+  family(record) {
+    const cut = record.lastIndexOf("#"), path = record.slice(0, cut), id = record.slice(cut + 1);
+    return Promise.resolve(readStore(path, (store) => {
+      const table = sessionsIn(store), child = store.query(`SELECT 1 FROM ${table} WHERE id = ? AND parent_id IS NOT NULL`).get(id);
+      // one that was begun by another shows only what it asks itself (`descendantSessionIDs`)
+      const all = child ? [] : store.query<{ id: string }, [string]>(`WITH RECURSIVE family(id) AS (VALUES (?) UNION SELECT one.id FROM ${table} AS one JOIN family ON one.parent_id = family.id) SELECT id FROM family`).all(id);
+      // each call is written down before its tool begins, in an answer that is not over before that
+      return all.filter((one) => one.id !== id && saidIn(store, one.id, (rows) => rows(0, Infinity, 3).some(({ value }) => value["type"] === "assistant" && !value["time"]?.completed))).map((one) => `${path}#${one.id}`);
+    }));
+  },
   ran: (record) => Promise.resolve(conversation(record, (rows) => {
     const modelIn = (value: Json | undefined): unknown => value?.["model"]?.id ?? value?.["modelID"], heldBy = ({ tokens }: Json): number => (tokens?.input ?? 0) + (tokens?.cache?.read ?? 0) + (tokens?.cache?.write ?? 0);
     const answers = rows(0, Infinity, 20).flatMap(({ value }) => value["type"] === "assistant" ? [value] : []), model = modelIn(answers.at(-1));

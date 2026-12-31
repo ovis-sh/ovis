@@ -19,7 +19,7 @@ import { Turns } from "./turns.ts";
 const none = (): never => { throw new Error("Only looks and types"); }, letters = (text: string): string => text.replace(/[^\p{L}\p{N}]+/gu, "");
 
 /** What OpenCode wants to do: the call as its record has it, with `given`, all that it is given by its words, and `allows`, what an answer for from then on would allow. */
-interface Wanted extends Request { call: { name: string; input: Record<string, unknown> }; who: "main" | "helper" | "other"; given: string[]; allows: string[]; files: number }
+interface Wanted extends Request { call: { name: string; input: Record<string, unknown> }; /** The agent itself, a helper that it has begun, a program that it runs, or another conversation beside this one. */ who: "main" | "helper" | "program" | "other"; given: string[]; allows: string[]; files: number }
 type Kind = "command" | "folder" | "page" | "file" | "patch" | "tool";
 interface Wish { kind: Kind; words: string; lines: number; files: number; who: Wanted["who"]; saves: boolean; /** It has the words of the one before. */ again: boolean }
 /** Each has words of its own, by which a card tells it from any other, but where it is the very same again. */
@@ -39,7 +39,7 @@ function wantedOf({ kind, words, lines, files: many, who, saves, again }: Wish, 
 }
 const wish: fc.Arbitrary<Wish> = fc.record({
   kind: fc.constantFrom<Kind>("command", "command", "folder", "page", "file", "patch", "tool"), words: fc.array(fc.string({ unit: fc.constantFrom("a", "e", "7", "한", "-"), minLength: 1, maxLength: 8 }).map((word) => `x${word}`), { minLength: 1, maxLength: 4 }).map((all) => all.join(" ")),
-  lines: fc.oneof(fc.constant(0), fc.nat({ max: 14 })), files: fc.integer({ min: 1, max: 3 }), who: fc.constantFrom<Wanted["who"]>("main", "main", "main", "helper", "other"), saves: fc.constantFrom(true, true, true, false), again: fc.constantFrom(false, false, false, true),
+  lines: fc.oneof(fc.constant(0), fc.nat({ max: 14 })), files: fc.integer({ min: 1, max: 3 }), who: fc.constantFrom<Wanted["who"]>("main", "main", "main", "helper", "helper", "program", "other"), saves: fc.constantFrom(true, true, true, false), again: fc.constantFrom(false, false, false, true),
 });
 
 /** What comes between two looks: somebody at the PC moves the pointer, answers, or begins to write why not; a call that was allowed ends; herdr sees its agent go on; the pane gets another size. */
@@ -54,6 +54,8 @@ interface Step { events: Event[]; gives?: { option: number; isOld: boolean; amid
 const step: fc.Arbitrary<Step> = fc.record({
   events: fc.array(event, { maxLength: 3 }), gives: fc.option(fc.record({ option: fc.nat({ max: 2 }), isOld: fc.constantFrom(false, false, true), amid: fc.option(fc.record({ event, keys: fc.nat({ max: 3 }), looks: fc.integer({ min: 1, max: 4 }) }), { nil: undefined }), loses: fc.option(fc.nat({ max: 2 }), { nil: undefined, freq: 1 }) }), { nil: undefined }),
 });
+/** Where the record of the agent names the helper that it has begun: in the answer that is written now, in one before that, nowhere, or in that of another helper. */
+type Begun = "now" | "before" | "nowhere" | "within";
 const one = (kind: Kind, more: Partial<Wish> = {}): Wish => ({ kind, words: "xa", lines: 0, files: 1, who: "main", saves: true, again: false, ...more }), WIDE: Pane = { columns: 120, rows: 40, fills: false }, MOVES: Event = { does: "moves", to: 1 }, ANSWERS: Event = { does: "answers", to: 0 };
 const SHOWS = "Shows first what that allows";
 
@@ -63,21 +65,25 @@ test("whatever comes between two looks, another call, another conversation or a 
   using _slept = spyOn(Bun, "sleep").mockImplementation(async (ms) => { setSystemTime(now += 4 * Number(ms)); });
   using _of = spyOn(agentOf("opencode")!.records!, "of").mockImplementation(async () => [record]);
   try {
-    await fc.assert(fc.asyncProperty(fc.array(wish, { minLength: 1, maxLength: 3 }), fc.boolean(), pane, fc.array(step, { minLength: 1, maxLength: 4 }), async (wishes, together, size, steps) => {
+    await fc.assert(fc.asyncProperty(fc.array(wish, { minLength: 1, maxLength: 3 }), fc.boolean(), fc.constantFrom<Begun>("now", "before", "nowhere", "within"), pane, fc.array(step, { minLength: 1, maxLength: 4 }), async (wishes, together, begun, size, steps) => {
       const all = wishes.map(wantedOf), app = new Asking(all, size), runs = new Set<number>(), file = join(folder, `${stores++}.db`);
       using store = new Database(file);
       store.run("PRAGMA synchronous = OFF");
       store.run("CREATE TABLE session_v2 (id TEXT, revert TEXT, directory TEXT, parent_id TEXT)");
       store.run("CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, data TEXT)");
-      store.run("INSERT INTO session_v2 VALUES ('ses_1', NULL, '/shop', NULL)");
-      for (const [seq, type, data] of [[1, "user", { text: said }], [2, "assistant", {}]] as const) store.run("INSERT INTO session_message VALUES (?, 'ses_1', ?, ?, ?)", [`msg_${seq}`, type, seq, JSON.stringify(data)]);
+      const tool = (id: string, name: string, input: object, isOpen: boolean, more = {}): object => ({ type: "tool", id, name, state: { status: isOpen ? "running" : "completed", input, content: [], ...more } });
+      /** As each of its helpers: that goes on in the background, as a conversation of its own. */
+      const helper = (as: string): object => tool(`h${as}`, "subagent", { agent: "general", prompt: "Weigh them" }, false, { metadata: { status: "running", sessionID: as } }), hasHelper = all.some(({ who }) => who === "helper"), child = begun === "within" ? "ses_3" : "ses_2";
+      const says = (session: string, seq: number, type: string, data: object): void => void store.run("INSERT INTO session_message VALUES (?, ?, ?, ?, ?)", [`${session}_${seq}`, session, type, seq, JSON.stringify(data)]);
+      for (const [id, of] of [["ses_1", null], ["ses_2", "ses_1"], ...begun === "within" ? [["ses_3", "ses_2"]] : []]) { store.run("INSERT INTO session_v2 VALUES (?, NULL, '/shop', ?)", [id!, of!]); says(id!, 1, "user", { text: said }); says(id!, 3, "assistant", { time: {}, content: [] }); }
+      if (hasHelper && begun === "before") says("ses_1", 2, "assistant", { time: { completed: 1 }, content: [helper("ses_2")] });
       record = `${file}#ses_1`;
-      /** The calls that wait or run: those of a helper and of another conversation are in no record that is read here. */
-      const opens = (): number[] => all.flatMap(({ who }, i) => who === "main" && (i === app.now || runs.has(i) || (together && i > app.now)) ? [i] : []), helps = (): boolean => all.some(({ who }, i) => who === "helper" && i >= app.now);
+      /** The calls that wait or run. What a program or another conversation calls is in no record that is read here. */
+      const opens = (): number[] => all.flatMap(({ who }, i) => (who === "main" || who === "helper") && (i === app.now || runs.has(i) || (together && i > app.now)) ? [i] : []), isRun = (): boolean => all.some(({ who }, i) => who === "program" && i >= app.now);
       const writes = (): void => {
-        const known = new Set([...opens(), ...all.flatMap(({ who }, i) => who === "main" && i < app.now ? [i] : [])]);
-        const content = [...known].sort((a, b) => a - b).map((i) => ({ type: "tool", id: `c${i}`, name: all[i]!.call.name, state: { status: opens().includes(i) ? "running" : "completed", input: all[i]!.call.input, content: [] } }));
-        store.run("UPDATE session_message SET data = ? WHERE seq = 2", [JSON.stringify({ time: {}, content: [...content, ...all.some(({ who }) => who === "helper") ? [{ type: "tool", id: "h", name: "subagent", state: { status: helps() ? "running" : "completed", input: { agent: "general", prompt: "Weigh them" }, content: [] } }] : []] })]);
+        const callsOf = (whose: Wanted["who"]): object[] => all.flatMap(({ who, call }, i) => who === whose && (i < app.now || opens().includes(i)) ? [tool(`c${i}`, call.name, call.input, opens().includes(i))] : []);
+        const now = { ses_1: [...hasHelper && (begun === "now" || begun === "within") ? [helper("ses_2")] : [], ...callsOf("main"), ...all.some(({ who }) => who === "program") ? [tool("p", "execute", { code: "for (const one of all) await tools[one.tool](one)" }, isRun())] : []], ses_2: begun === "within" ? [helper("ses_3")] : [], [child]: callsOf("helper") };
+        for (const [id, content] of Object.entries(now)) store.run("UPDATE session_message SET data = ? WHERE session_id = ? AND seq = 3", [JSON.stringify({ time: {}, content }), id]);
       };
       writes();
       let mark = 1, amid: Amid | undefined, loses = Infinity, keys = 0, isOurs = false;
@@ -107,7 +113,7 @@ test("whatever comes between two looks, another call, another conversation or a 
         card = (await questions.look("a"))!.question;
         if (!asked || app.why !== null) { expect(card === null || card.text.startsWith("Tell OpenCode")).toBe(true); continue; }
         // a file is named, so that the call which changes it is known among others too
-        const labels = labelsOf(asked), covers = labels[app.at] === "Always allow", isKnown = asked.who === "main" && !helps() && opens().every((i) => i === app.now || (asked.title.startsWith("Edit ") && !all[i]!.given.includes(asked.given[0]!))), { grows } = asks(asked.title, asked.about, app.pane, app.at, asked);
+        const labels = labelsOf(asked), covers = labels[app.at] === "Always allow", isKnown = (asked.who === "main" || asked.who === "helper") && !isRun() && opens().every((i) => i === app.now || (asked.title.startsWith("Edit ") && !all[i]!.given.includes(asked.given[0]!))), { grows } = asks(asked.title, asked.about, app.pane, app.at, asked);
         // it is there wherever the box or the record tells all, and has what they tell
         const isThere = card!.options.length > 0;
         if ((isKnown && (covers || !asked.title.startsWith("Access "))) || (grows && !covers && !asked.title.startsWith("Call tool "))) expect([asked, card!.options.map(({ label }) => label)]).toEqual([asked, labels]);
@@ -136,20 +142,23 @@ test("whatever comes between two looks, another call, another conversation or a 
       }
     }), { numRuns: 70, examples: [
       // the pointer is on the answer for from then on at the second request, and the first one still runs, or has ended
-      [[one("command"), one("command")], false, WIDE, [{ events: [] }, { events: [ANSWERS, MOVES], gives: { option: 1, isOld: false } }]],
-      [[one("command"), one("command")], false, WIDE, [{ events: [] }, { events: [ANSWERS, { does: "ends" }, MOVES], gives: { option: 1, isOld: true } }]],
+      [[one("command"), one("command")], false, "now", WIDE, [{ events: [] }, { events: [ANSWERS, MOVES], gives: { option: 1, isOld: false } }]],
+      [[one("command"), one("command")], false, "now", WIDE, [{ events: [] }, { events: [ANSWERS, { does: "ends" }, MOVES], gives: { option: 1, isOld: true } }]],
       // it came there while somebody read the card, who has not seen what that answer allows
-      [[one("command")], false, WIDE, [{ events: [] }, { events: [MOVES], gives: { option: 1, isOld: true } }]],
+      [[one("command")], false, "now", WIDE, [{ events: [] }, { events: [MOVES], gives: { option: 1, isOld: true } }]],
       // or it is there from the beginning, and what it covers is seen on the way to another answer
-      [[one("file"), one("command")], true, WIDE, [{ events: [MOVES], gives: { option: 0, isOld: false } }]],
-      [[one("command")], false, WIDE, [{ events: [MOVES], gives: { option: 0, isOld: false } }]], [[one("folder")], false, WIDE, [{ events: [MOVES], gives: { option: 0, isOld: false } }]], [[one("folder")], false, WIDE, [{ events: [] }, { events: [MOVES], gives: { option: 0, isOld: false } }]], [[one("folder")], false, { ...WIDE, fills: true }, [{ events: [] }, { events: [MOVES] }]],
-      [[one("command"), one("command", { who: "other", again: true })], false, WIDE, [{ events: [] }, { events: [ANSWERS], gives: { option: 0, isOld: true } }]],
-      [[one("tool", { who: "other" }), one("tool")], true, WIDE, [{ events: [] }]], [[one("tool", { who: "helper" }), one("tool")], true, WIDE, [{ events: [] }]],
-      [[one("command", { who: "helper" })], false, WIDE, [{ events: [], gives: { option: 2, isOld: false } }]], [[one("command", { who: "helper" })], false, WIDE, [{ events: [], gives: { option: 2, isOld: false, amid: { event: { does: "writes" }, keys: 2, looks: 2 } } }]],
-      [[one("file", { lines: 14 })], false, WIDE, [{ events: [], gives: { option: 0, isOld: false } }]], [[one("patch", { files: 3 }), one("command", { who: "helper" })], false, WIDE, [{ events: [], gives: { option: 0, isOld: false } }]],
-      [[one("patch", { files: 2 }), one("file", { again: true })], true, WIDE, [{ events: [] }]],
-      [[one("command")], false, WIDE, [{ events: [], gives: { option: 1, isOld: false } }, { events: [], gives: { option: 1, isOld: false } }]], [[one("command")], false, WIDE, [{ events: [], gives: { option: 0, isOld: false, loses: 0 } }]], [[one("command")], false, WIDE, [{ events: [], gives: { option: 1, isOld: false, loses: 0 } }]],
-      [[one("page")], false, { ...WIDE, fills: true }, [{ events: [] }]],
+      [[one("file"), one("command")], true, "now", WIDE, [{ events: [MOVES], gives: { option: 0, isOld: false } }]],
+      [[one("command")], false, "now", WIDE, [{ events: [MOVES], gives: { option: 0, isOld: false } }]], [[one("folder")], false, "now", WIDE, [{ events: [MOVES], gives: { option: 0, isOld: false } }]], [[one("folder")], false, "now", WIDE, [{ events: [] }, { events: [MOVES], gives: { option: 0, isOld: false } }]], [[one("folder")], false, "now", { ...WIDE, fills: true }, [{ events: [] }, { events: [MOVES] }]],
+      [[one("command"), one("command", { who: "other", again: true })], false, "now", WIDE, [{ events: [] }, { events: [ANSWERS], gives: { option: 0, isOld: true } }]],
+      [[one("tool", { who: "other" }), one("tool")], true, "now", WIDE, [{ events: [] }]], [[one("tool", { who: "program" }), one("tool")], true, "now", WIDE, [{ events: [] }]],
+      // a helper in the background asks for the like of what the agent itself does, whether its record names that one, or that of another helper
+      [[one("tool", { who: "helper" }), one("tool")], true, "now", WIDE, [{ events: [] }]], [[one("tool"), one("tool", { who: "helper" })], false, "within", WIDE, [{ events: [] }, { events: [ANSWERS] }]],
+      [[one("command"), one("command", { who: "helper" })], false, "nowhere", WIDE, [{ events: [] }, { events: [ANSWERS, MOVES], gives: { option: 1, isOld: true } }]],
+      [[one("command", { who: "helper" })], false, "now", WIDE, [{ events: [], gives: { option: 2, isOld: false } }]], [[one("command", { who: "helper" })], false, "now", WIDE, [{ events: [], gives: { option: 2, isOld: false, amid: { event: { does: "writes" }, keys: 2, looks: 2 } } }]],
+      [[one("file", { lines: 14 })], false, "now", WIDE, [{ events: [], gives: { option: 0, isOld: false } }]], [[one("patch", { files: 3 }), one("command", { who: "program" })], false, "now", WIDE, [{ events: [], gives: { option: 0, isOld: false } }]],
+      [[one("patch", { files: 2 }), one("file", { again: true })], true, "now", WIDE, [{ events: [] }]],
+      [[one("command")], false, "now", WIDE, [{ events: [], gives: { option: 1, isOld: false } }, { events: [], gives: { option: 1, isOld: false } }]], [[one("command")], false, "now", WIDE, [{ events: [], gives: { option: 0, isOld: false, loses: 0 } }]], [[one("command")], false, "now", WIDE, [{ events: [], gives: { option: 1, isOld: false, loses: 0 } }]],
+      [[one("page")], false, "now", { ...WIDE, fills: true }, [{ events: [] }]],
     ] });
   } finally { setSystemTime(); rmSync(folder, { recursive: true, force: true }); }
 });
