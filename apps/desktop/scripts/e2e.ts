@@ -19,7 +19,9 @@ import { installedIn, placesOf } from "../../cli/setup/places.ts";
 import { startsAtSignIn } from "../../cli/setup/service.ts";
 import { answers } from "../src/ovis.ts";
 
-const [what, program, file] = process.argv.slice(2), places = placesOf(), PORT = 9455;
+const [what, program, file] = process.argv.slice(2), places = placesOf();
+/** Another one at each start: what an app has started, as the installer that replaces it on Windows, may hold its port a while longer. */
+let devtools = 9455;
 if (!process.env["CI"]) throw new Error("This sets Ovis up for the user who runs it, and takes it off again: only for a machine that is made for that (CI=1)");
 const data = process.platform === "win32" ? join(process.env["APPDATA"]!, "Ovis") : join(homedir(), process.platform === "darwin" ? "Library/Application Support/Ovis" : ".config/Ovis");
 /** Without a systemd of the user, as in a container, Ovis starts all the same but not at sign-in. */
@@ -38,11 +40,11 @@ async function until<T>(what: string, look: () => T | Promise<T>, ms = 60_000): 
 interface Opened { browser: Browser; page: (is: (url: URL) => boolean, ms?: number) => Promise<Page>; quit: () => Promise<void> }
 /** `feed`: where it looks for a newer one of itself, which it does not without. */
 async function open(program: string, feed?: string): Promise<Opened> {
-  const words = [program, `--remote-debugging-port=${PORT}`, "--lang=en-US", ...process.platform === "linux" ? ["--no-sandbox"] : [], ...feed ? ["--ignore-certificate-errors"] : []];
+  const words = [program, `--remote-debugging-port=${++devtools}`, "--lang=en-US", ...process.platform === "linux" ? ["--no-sandbox"] : [], ...feed ? ["--ignore-certificate-errors"] : []];
   const app = Bun.spawn(process.platform === "linux" && !process.env["DISPLAY"] ? ["xvfb-run", "-a", ...words] : words, { stdin: "ignore", stdout: "inherit", stderr: "inherit", env: { ...process.env, OVIS_TELEMETRY: "0", ...feed ? { OVIS_UPDATE_URL: feed } : { OVIS_UPDATES: "0" } } });
-  const browser = await until("the app has a window", () => {
+  const at = devtools, browser = await until("the app has a window", () => {
     if (app.exitCode !== null) throw new Error("NOT: the app stays open. Another one of it may run already");
-    return chromium.connectOverCDP(`http://127.0.0.1:${PORT}`, { timeout: 5_000 }).catch(() => null);
+    return chromium.connectOverCDP(`http://127.0.0.1:${at}`, { timeout: 5_000 }).catch(() => null);
   });
   const all = (): Page[] => browser.contexts().flatMap((context) => context.pages());
   return {
@@ -58,6 +60,13 @@ async function open(program: string, feed?: string): Promise<Opened> {
 }
 const isStart = (url: URL): boolean => url.pathname.endsWith("/start.html"), isTray = (url: URL): boolean => url.pathname === "/tray", isMain = (url: URL): boolean => url.protocol === "http:" && !isTray(url);
 const head = async (page: Page, text: string): Promise<void> => { await page.getByRole("heading", { name: text }).waitFor({ timeout: 90_000 }); };
+
+/** Presses the sign in the tray by the message that Windows sends an app for it: 0x201 is the left button, and 3 the first sign of an Electron app (its notify_icon_host.cc). */
+function pressSign(): void {
+  const user32 = `[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string kind, string title); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr sign, IntPtr button);`;
+  const { exitCode, stdout, stderr } = Bun.spawnSync(["powershell", "-NoProfile", "-NonInteractive", "-Command", `Add-Type -Namespace Ovis -Name Tray -MemberDefinition '${user32}'; $window = [Ovis.Tray]::FindWindowEx(0, 0, 'Electron_NotifyIconHostWindow', [NullString]::Value); if ($window -eq 0 -or -not [Ovis.Tray]::PostMessage($window, 0x8001, 3, 0x201)) { exit 1 }`]);
+  if (exitCode !== 0) throw new Error(`No sign to press: ${stdout.toString()}${stderr.toString()}`);
+}
 
 async function first(program: string): Promise<void> {
   check(installedIn(places) === null, "this machine has no Ovis yet");
@@ -77,6 +86,17 @@ async function first(program: string): Promise<void> {
   await tray.getByRole("button", { name: "Open Ovis" }).waitFor({ state: "attached" });
   await tray.getByRole("switch").waitFor({ state: "attached", timeout: 15_000 }).catch(() => { console.log("  (nothing here keeps this machine awake)"); });
   check(true, "the small window of the tray is drawn");
+  if (process.platform === "win32") {
+    const isShown = (): Promise<boolean> => tray.evaluate(() => document.visibilityState === "visible");
+    check(!await isShown(), "which nobody sees yet");
+    pressSign();
+    await until("a press on the sign shows it", isShown, 10_000);
+    const [x, y, width, height, right, bottom] = await tray.evaluate(() => [screenX, screenY, outerWidth, outerHeight, screen.availWidth, screen.availHeight] as const);
+    check(width === 360 && x >= 0 && y >= 0 && x + width <= right && y + height <= bottom && y > bottom / 2 - height, `a press on the sign shows it over the taskbar, at ${x}, ${y} in ${width} × ${height}`);
+    pressSign();
+    await until("another press puts it away", async () => !await isShown(), 10_000);
+    check(true, "and another puts it away");
+  }
   await app.quit();
   check(await answers(url), "Ovis goes on without the app");
   from = performance.now();
