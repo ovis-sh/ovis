@@ -28,7 +28,8 @@ async function run(words: string[], cwd: string): Promise<void> {
 }
 
 async function putTogether(): Promise<void> {
-  const files = process.env["OVIS_RELEASE_FILES"], own = files ? null : mkdtempSync(join(tmpdir(), "ovis-release-")), carried = join(stage, "carried");
+  // a workflow has both of these empty where it has none
+  const files = process.env["OVIS_RELEASE_FILES"] || undefined, own = files ? null : mkdtempSync(join(tmpdir(), "ovis-release-")), carried = join(stage, "carried");
   rmSync(stage, { recursive: true, force: true });
   mkdirSync(carried, { recursive: true });
   try {

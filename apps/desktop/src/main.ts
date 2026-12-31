@@ -13,7 +13,7 @@ import { extractedAppDir, othersRunFrom } from "./appimage.ts";
 import { childEnv } from "./child-env.ts";
 import { leadsTo, LINK_SCHEME, linkIn, placeIn } from "./links.ts";
 import { opensAtLogin, openAtLogin } from "./login-item.ts";
-import { carriedIn, takeOff } from "./ovis.ts";
+import { answers, carriedIn, takeOff } from "./ovis.ts";
 import { HOSTED, Pages } from "./pages.ts";
 import { rendererGone } from "./renderer-gone.ts";
 import { SignIn } from "./sign-in.ts";
@@ -99,6 +99,15 @@ function show(open?: string): void {
     main.focus();
     tell();
   }
+  void wake();
+}
+/** Whoever comes to an Ovis that has ended has it started again. One that starts anew by itself, as after its own update, is back within moments. */
+async function wake(): Promise<void> {
+  const of = ovis;
+  if (!of?.here) return;
+  for (const wait of [0, 2_000, 3_000]) { await new Promise((next) => setTimeout(next, wait)); if (ovis !== of || await answers(of.url)) return; }
+  log("Ovis does not answer, and is started again.");
+  void start.begin();
 }
 /** The page that is there goes to it by itself, and keeps what somebody has begun in it. */
 function tell(): void {
