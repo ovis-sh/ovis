@@ -79,7 +79,7 @@ export function argumentsOf(value: unknown): string {
 /** `details`: as a tool gives them, each with a name before it. */
 export function called(tool: string, details: readonly string[], version: Version = "18"): Call {
   const row = short(details, version);
-  return { tool, rows: cleaned(row, version).split("\n"), full: cleaned(details.join("\n"), version), isWhole: !/ …$| in the tool call$/m.test(row) && !details.join("").includes("ch elided…]") };
+  return { tool, rows: cleaned(row, version).split("\n"), full: cleaned(details.join("\n"), version), isWhole: !(version === "18.10" ? / in the tool call$/m : / …$/m).test(row) && !details.join("").includes("ch elided…]") };
 }
 
 export type Choice = "once" | "session" | "deny" | "directory" | "file" | "remember";
