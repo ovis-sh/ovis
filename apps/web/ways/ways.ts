@@ -20778,7 +20778,7 @@ async function stoodLow({ page, pc, open }: Way) {
 }
 
 /** Where a line is once it stays: the rows around it are drawn as they come into view, which may take a slow machine a while. */
-async function rest(line: Locator): Promise<number> {
+export async function rest(line: Locator): Promise<number> {
   const top = async (): Promise<number> => Math.round((await line.boundingBox())!.y);
   // with the font of the screens, which comes behind them, a line ends elsewhere
   await until(() => line.page().evaluate<boolean>(`[...document.fonts].some(({ family, status }) => family.includes("Ovis Sans") && status === "loaded")`));

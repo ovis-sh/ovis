@@ -1,7 +1,7 @@
 import { equal, ok } from "node:assert/strict";
 import type { Entry, Work } from "../../../packages/wire/v1.ts";
 import { talk } from "./shop.ts";
-import { box, gone, inView, leftBelow, see, until, type Ways } from "./ways.ts";
+import { box, gone, inView, leftBelow, rest, see, until, type Ways } from "./ways.ts";
 
 const DESK = { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 } } as const;
 
@@ -106,6 +106,41 @@ export const READING_WAYS: Ways = {
       await on.evaluate(tell, "touchend");
       await until(async () => await leftBelow(scroller) === 0);
     }
+  } },
+  "a line near the beginning of a chat stays under the finger that comes down on it, though what stands over it has only just turned out higher (#8899)": { on: "webkit", async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk({ type: "user", text: Array.from({ length: 12 }, (_, n) => `Row ${n}`).join("\n") }, { type: "tool", name: "Bash", summary: "bun test", ok: true }, { type: "text", text: Array.from({ length: 30 }, (_, n) => `Point ${n}`).join("\n\n"), ends: true }));
+    await open();
+    const log = page.getByRole("log"), step = log.getByRole("button", { name: "bun test" });
+    await see(log.getByText("Point 29"));
+    await page.locator(".chat .scroller").evaluate((box) => { box.scrollTop = -box.scrollHeight; });
+    await rest(step);
+    const moved = await step.evaluate(async (step) => {
+      const first = step.closest(".scroller")!.querySelector<HTMLElement>(".row")!, top = (): number => step.getBoundingClientRect().top, before = top(), at: number[] = [];
+      const tell = (type: string): void => { step.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches: type === "touchstart" ? [{ target: step }] : [] })); };
+      // no picture has this yet
+      first.style.paddingBottom = "40px";
+      tell("touchstart");
+      for (let n = 0; n < 4; n++) { at.push(Math.round(top() - before)); await new Promise((done) => { requestAnimationFrame(() => { setTimeout(done); }); }); }
+      tell("touchend");
+      return at;
+    });
+    ok(moved.every((by) => Math.abs(by) <= 1), `It moved by ${moved.join(", ")} px`);
+  } },
+  "a tap at the end of a chat comes to what the finger came down on though more is said meanwhile (#8899)": { on: "chromium", async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() - 60_000 });
+    pc.another("pay", talk({ type: "user", text: "Go on" }, ...Array.from({ length: 30 }, (_, i) => ({ type: "text" as const, text: `Line ${i}.` })), { type: "tool", name: "Bash", summary: "bun test", ok: true, detail: true }, { type: "text", text: "It runs." }));
+    await open();
+    const log = page.getByRole("log"), step = log.getByRole("button", { name: "bun test" }), finger = await page.context().newCDPSession(page);
+    await see(log.getByText("It runs."));
+    await until(async () => await leftBelow(page.locator(".chat .scroller")) === 0);
+    const { x, y, width, height } = (await step.boundingBox())!;
+    await finger.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x + width / 2, y: y + height / 2 }] });
+    pc.say("pay", { type: "text", id: "more", at: Date.now(), text: Array.from({ length: 6 }, (_, n) => `More ${n}.`).join("\n\n") });
+    await log.getByText("More 5.").waitFor({ state: "attached" });
+    await finger.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await until(async () => await step.getAttribute("aria-expanded") === "true").catch(() => { throw new Error("The tap came to nothing"); });
   } },
   ...Object.fromEntries([["on a phone", {}], ["on a PC", DESK]].map(([where, how]) => [`${where as string} a device that may only watch sees all of what goes on there that the one that writes does, and nothing to press that it may not (#3618)`, { ...how as object, async walk({ page, pc, open }) {
     pc.gone("question:q1");
