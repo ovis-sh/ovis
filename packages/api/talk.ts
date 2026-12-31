@@ -663,8 +663,10 @@ export class Talk {
       if (!runs || !("model" in to ? listed.some(({ id }) => id === to.model) : effortsNow(listed, runs).includes(to.effort))) return { result: "refused", why: "failed" };
       const change = models.change(to, runs, listed), squeeze = (text: string | null): string => text?.replace(/\s+/g, "") ?? "";
       const told = async (): Promise<number> => (await this.runtime.history(pane, TOLD_LINES)).replace(/\s+/g, " ").split(change.done).length;
-      const { look: now } = await this.#see(pane, ready, 1);
-      if (now && to.stop && await this.chats.hasLeft(pane, into)) return { result: "refused", why: "conversation" };
+      const there = (await this.#see(pane, ready, 1)).look;
+      if (there && to.stop && await this.chats.hasLeft(pane, into)) return { result: "refused", why: "conversation" };
+      // the records take long enough for somebody to go on with it
+      const now = there && await this.#look(pane);
       if (now && this.#givesWay(pane, now, to)) await this.#clear(pane, now, access);
       const before = await told(), wanted = "model" in to ? to.model : null, was = wanted ? await this.chats.recorded(pane) : null;
       if (was && was.conversation !== into) return { result: "refused", why: "conversation" };
