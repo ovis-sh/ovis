@@ -235,7 +235,7 @@ function waits(screen: Screen): boolean {
 /** Somebody has scrolled up in it while it asks. That stands on the last row alone, over what is there, with the key that leads back as this PC calls it; under it only a named session's rule. */
 const AWAY = /Waiting for your answer (?:· \S+ to scroll|\(\S+\) ↓)/;
 function isAway(screen: Screen): boolean {
-  const { given, side } = partOf(screen), lines = given.filter(Boolean), line = lines.at(/^──/.test(lines.at(-1) ?? "") ? -2 : -1) ?? "", at = line.search(AWAY), edge = barAt(line, side ?? -1);
+  const { given, side } = partOf(screen), lines = given.filter(Boolean), last = lines.at(-1) ?? "", line = /^──/.test(last) && !AWAY.test(last) ? lines.at(-2) ?? "" : last, at = line.search(AWAY), edge = barAt(line, side ?? -1);
   // behind the line of the panel the same words are some code. Without a line nothing is sure, and no key may go into a dialog that is only quoted there
   return at >= 0 && (edge < 0 || at < edge);
 }

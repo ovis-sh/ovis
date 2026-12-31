@@ -65,14 +65,16 @@ test("a question of Claude's that is out of sight has one answer, which brings i
   // what stands there is any part of the conversation: lists, rules, and what looks like a dialog or its keys
   const row = fc.oneof(line, fc.constantFrom("", "  ❯ 1. Yes", "    2. No", "❯ go on", "─".repeat(60), "  enter to select · esc to cancel", "  Ask · Database", "● Done", "  waiting for your answer"));
   const under = fc.constantFrom("", "", `${"─".repeat(50)} my-session ─`, `${"─".repeat(50)} my-session ─ │ beside it`, "─".repeat(60));
-  fc.assert(fc.property(fc.array(row, { maxLength: 12 }), words, sign, fc.constantFrom("", "   more of the row"), under, (rows, before, sign, after, under) => {
-    const screen = [...rows, `  ${before}          ${sign}${after}`, under, ""].join("\n");
+  // it may stand over a rule too
+  const begins = fc.constantFrom("  ", "  ", "─".repeat(24), "── ");
+  fc.assert(fc.property(fc.array(row, { maxLength: 12 }), begins, words, sign, fc.constantFrom("", "   more of the row"), under, (rows, begins, before, sign, after, under) => {
+    const screen = [...rows, `${begins}${before}          ${sign}${after}`, under, ""].join("\n");
     expect(claude.question!(screen)).toMatchObject({ away: true, about: null, options: [{ id: "1" }], many: false, write: false });
     expect(claude.press!(screen, { options: ["1"], text: null })).toMatchObject({ key: "ctrl+end", last: true });
     for (const other of [{ options: ["2"], text: null }, { options: [], text: "1" }, { options: ["1"], text: "yes" }]) expect(claude.press!(screen, other)).toBeNull();
     // the same words further up are only said
     expect(claude.question!(`${screen}\n${"─".repeat(60)}\n❯ \n${"─".repeat(60)}\n  ? for shortcuts\n`)).toBeNull();
-  }), { examples: [[readFileSync(new URL("recordings/2.1.352-ask-scrolled-110.txt", import.meta.url), "utf8").split("\n").slice(0, -2), "75", "Waiting for your answer · fn+↓ to scroll", "", ""]] });
+  }), { examples: [[readFileSync(new URL("recordings/2.1.352-ask-scrolled-110.txt", import.meta.url), "utf8").split("\n").slice(0, -2), "  ", "75", "Waiting for your answer · fn+↓ to scroll", "", ""]] });
   fc.assert(fc.property(scrolled, (screen) => { expect(claude.question!(screen)).toMatchObject({ away: true }); }), { numRuns: 100, examples: [["  │ quoted output\n  │ more output       Waiting for your answer · fn+↓ to scroll"]] });
 });
 
