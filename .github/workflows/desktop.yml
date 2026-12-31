@@ -1,0 +1,241 @@
+name: Desktop app
+# Builds the desktop app for each system on a machine of its kind, and tries it there as its user does: it is installed, sets
+# Ovis up, goes on without its window, takes over from the app of 0.5 and is removed (apps/desktop/scripts/e2e.ts). For a pull
+# request that changes the app, from Actions, and in a release, which then carries the server that release.yml has signed and
+# publishes nothing until all of them passed.
+on:
+  pull_request:
+    paths:
+      - 'apps/desktop/**'
+      - 'apps/cli/setup.ts'
+      - 'apps/cli/setup/**'
+      - 'apps/web/client/tray-window.tsx'
+      - 'packages/protocol/desktop-app.ts'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        description: "Carry the run's signed server (its artifact ovis-server), look for updates at the latest release, and sign"
+        required: true
+        type: boolean
+    # only what signs the app, never the repository's others
+    secrets:
+      MAC_DEVELOPER_ID_P12:
+        required: false
+      MAC_DEVELOPER_ID_P12_PASSWORD:
+        required: false
+      MAC_NOTARY_KEY_P8:
+        required: false
+      MAC_NOTARY_KEY_ID:
+        required: false
+      MAC_NOTARY_ISSUER:
+        required: false
+      WIN_CSC_LINK:
+        required: false
+      WIN_CSC_KEY_PASSWORD:
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: desktop-${{ inputs.release && 'release' || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  # the release whose app is taken over from: the last one with an Ovis inside the app
+  FORMER: https://github.com/ovis-sh/ovis/releases/download/v0.5.19
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64, os: ubuntu-24.04 }
+          - { target: linux-arm64, os: ubuntu-24.04-arm }
+          - { target: darwin-arm64, os: macos-15 }
+          - { target: darwin-x64, os: macos-15-intel }
+          - { target: win32-x64, os: windows-2025 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    # the steps are bash on every runner (Git Bash on Windows)
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+          no-cache: true
+      # electron-builder's own program
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: bun install --frozen-lockfile
+        working-directory: .
+      - name: Fetch the server that this run has signed
+        if: inputs.release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ovis-server
+          path: ${{ runner.temp }}/ovis-server
+      # Off until the repository variable DESKTOP_MAC_SIGN is 'true'. electron-builder signs the app and scripts/notarize-dmg.mjs
+      # has Apple notarize it, and fails rather than let one go that is not
+      - name: Mac signing
+        id: sign
+        if: inputs.release && startsWith(matrix.target, 'darwin-') && vars.DESKTOP_MAC_SIGN == 'true'
+        env:
+          MAC_NOTARY_KEY_P8: ${{ secrets.MAC_NOTARY_KEY_P8 }}
+          HAS_MAC_DEVELOPER_ID_P12: ${{ secrets.MAC_DEVELOPER_ID_P12 != '' }}
+          HAS_MAC_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.MAC_DEVELOPER_ID_P12_PASSWORD != '' }}
+          HAS_MAC_NOTARY_KEY_P8: ${{ secrets.MAC_NOTARY_KEY_P8 != '' }}
+          HAS_MAC_NOTARY_KEY_ID: ${{ secrets.MAC_NOTARY_KEY_ID != '' }}
+          HAS_MAC_NOTARY_ISSUER: ${{ secrets.MAC_NOTARY_ISSUER != '' }}
+        run: |
+          missing=""
+          for name in MAC_DEVELOPER_ID_P12 MAC_DEVELOPER_ID_P12_PASSWORD MAC_NOTARY_KEY_P8 MAC_NOTARY_KEY_ID MAC_NOTARY_ISSUER; do
+            has="HAS_$name"; [ "${!has}" = true ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::DESKTOP_MAC_SIGN is on, but these repository secrets are not set:$missing." >&2
+            exit 1
+          fi
+          (umask 077 && printf '%s' "$MAC_NOTARY_KEY_P8" | base64 --decode > "$RUNNER_TEMP/notary-key.p8")
+          echo "key=$RUNNER_TEMP/notary-key.p8" >> "$GITHUB_OUTPUT"
+          echo "on=true" >> "$GITHUB_OUTPUT"
+      # Off, and Windows warns of the installer, until the repository variable DESKTOP_WIN_SIGN is 'true'
+      - name: Windows signing
+        id: winsign
+        if: inputs.release && startsWith(matrix.target, 'win32-') && vars.DESKTOP_WIN_SIGN == 'true'
+        env:
+          HAS_WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK != '' }}
+          HAS_WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD != '' }}
+        run: |
+          if [ "$HAS_WIN_CSC_LINK" != true ] || [ "$HAS_WIN_CSC_KEY_PASSWORD" != true ]; then
+            echo "::error::DESKTOP_WIN_SIGN is on, but WIN_CSC_LINK and WIN_CSC_KEY_PASSWORD are not both set." >&2
+            exit 1
+          fi
+          echo "on=true" >> "$GITHUB_OUTPUT"
+      - name: Build ${{ matrix.target }}
+        env:
+          OVIS_RELEASE_FILES: ${{ inputs.release && format('{0}/ovis-server', runner.temp) || '' }}
+          OVIS_UPDATE_FEED: ${{ inputs.release && format('https://github.com/{0}/releases/latest/download', github.repository) || '' }}
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ steps.sign.outputs.on == 'true' && 'true' || 'false' }}
+          CSC_LINK: ${{ steps.sign.outputs.on == 'true' && secrets.MAC_DEVELOPER_ID_P12 || '' }}
+          CSC_KEY_PASSWORD: ${{ steps.sign.outputs.on == 'true' && secrets.MAC_DEVELOPER_ID_P12_PASSWORD || '' }}
+          APPLE_API_KEY: ${{ steps.sign.outputs.key }}
+          APPLE_API_KEY_ID: ${{ steps.sign.outputs.on == 'true' && secrets.MAC_NOTARY_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ steps.sign.outputs.on == 'true' && secrets.MAC_NOTARY_ISSUER || '' }}
+          OVIS_REQUIRE_NOTARIZATION: ${{ steps.sign.outputs.on == 'true' && '1' || '' }}
+          WIN_CSC_LINK: ${{ steps.winsign.outputs.on == 'true' && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ steps.winsign.outputs.on == 'true' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+        run: |
+          # electron-builder takes an empty CSC_LINK for a path
+          for name in CSC_LINK CSC_KEY_PASSWORD WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; do
+            [ -n "${!name}" ] || unset "$name"
+          done
+          bun scripts/build.ts dist
+      - name: Remove the notary key
+        if: always() && steps.sign.outputs.key != ''
+        env:
+          KEY: ${{ steps.sign.outputs.key }}
+        run: rm -f "$KEY"
+      - name: Try it on Linux
+        if: runner.os == 'Linux'
+        env:
+          CPU: ${{ endsWith(matrix.target, 'arm64') && 'arm64' || 'x64' }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb "./dist/Ovis-linux-$CPU.deb"
+          # the systemd of the runner's own user, which a sign-in at a desktop has
+          sudo loginctl enable-linger "$USER" && export XDG_RUNTIME_DIR="/run/user/$(id -u)" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
+          bun scripts/e2e.ts first /opt/Ovis/ovis
+          sudo apt-get remove -y -qq ovis-desktop
+          bun scripts/e2e.ts gone
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/former.deb" "$FORMER/Ovis-linux-$CPU.deb"
+          dpkg-deb -x "$RUNNER_TEMP/former.deb" "$RUNNER_TEMP/former"
+          bun scripts/e2e.ts left "$RUNNER_TEMP/former/opt/Ovis/ovis"
+          chmod +x "dist/Ovis-linux-$CPU.AppImage"
+          APPIMAGE_EXTRACT_AND_RUN=1 bun scripts/e2e.ts takes "$PWD/dist/Ovis-linux-$CPU.AppImage"
+      - name: Try it on a Mac
+        if: runner.os == 'macOS'
+        env:
+          CPU: ${{ endsWith(matrix.target, 'arm64') && 'arm64' || 'x64' }}
+        run: |
+          ditto -x -k "dist/Ovis-mac-$CPU.zip" "$RUNNER_TEMP/app"
+          bun scripts/e2e.ts first "$RUNNER_TEMP/app/Ovis.app/Contents/MacOS/Ovis"
+          "$HOME/.local/share/ovis/bin/ovis-server" setup remove
+          bun scripts/e2e.ts gone
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/former.zip" "$FORMER/Ovis-mac-$CPU.zip"
+          ditto -x -k "$RUNNER_TEMP/former.zip" "$RUNNER_TEMP/former"
+          bun scripts/e2e.ts left "$RUNNER_TEMP/former/Ovis.app/Contents/MacOS/Ovis"
+          bun scripts/e2e.ts takes "$RUNNER_TEMP/app/Ovis.app/Contents/MacOS/Ovis"
+      - name: Try it on Windows
+        if: runner.os == 'Windows'
+        run: |
+          home="$(cygpath "$LOCALAPPDATA")/Programs/ovis-desktop"
+          app="$(cygpath -w "$home/Ovis.exe")"
+          ./dist/Ovis-win-x64.exe /S
+          bun scripts/e2e.ts first "$app"
+          "$home/Uninstall Ovis.exe" /S
+          # it goes on from a copy of itself
+          for _ in $(seq 1 90); do [ -e "$home/Ovis.exe" ] || break; sleep 1; done
+          bun scripts/e2e.ts gone
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/former.exe" "$FORMER/Ovis-win-x64.exe"
+          "$(cygpath "$RUNNER_TEMP")/former.exe" /S
+          bun scripts/e2e.ts left "$app"
+          # as the former app's own updater starts it
+          ./dist/Ovis-win-x64.exe --updated /S
+          bun scripts/e2e.ts takes "$app"
+      - name: What the app and Ovis said
+        if: failure()
+        run: |
+          for file in "$HOME/.config/Ovis/logs/"*.log "$HOME/Library/Application Support/Ovis/logs/"*.log "${APPDATA:-/nowhere}/Ovis/logs/"*.log "$HOME/.local/state/ovis/"*.log "$HOME/Library/Logs/Ovis/"*.log; do
+            [ -f "$file" ] && { echo "== $file"; tail -60 "$file"; }
+          done || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: ovis-desktop-${{ matrix.target }}
+          path: |
+            apps/desktop/dist/Ovis-*
+            apps/desktop/dist/latest*.yml
+          if-no-files-found: ignore
+  # what a release attaches, by name, with one feed for both kinds of Mac. It holds no secret, and only reads
+  files:
+    needs: build
+    if: inputs.release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+          no-cache: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ovis-desktop-*
+          path: ${{ runner.temp }}/builds
+      - name: Gather the release's files
+        run: |
+          out="$RUNNER_TEMP/release"
+          mkdir "$out"
+          for dir in "$RUNNER_TEMP"/builds/ovis-desktop-*; do
+            find "$dir" -maxdepth 1 -type f ! -name latest-mac.yml -exec cp {} "$out/" \;
+          done
+          bun apps/desktop/scripts/feeds.ts merge "$out/latest-mac.yml" "$RUNNER_TEMP"/builds/ovis-desktop-darwin-{arm64,x64}/latest-mac.yml
+          # installed apps take it in stages: some of them first, and all a day later (desktop-rollout.yml)
+          bun apps/desktop/scripts/feeds.ts share start "$out"/latest*.yml
+          ls -l "$out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-release-files
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error

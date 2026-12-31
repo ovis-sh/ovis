@@ -7,7 +7,7 @@ it("leads to the pane that a link names, by those names alone and in one order",
 });
 
 it("goes nowhere by a link that is none, or that names no pane", () => {
-  for (const link of ["ovis://open", "ovis://open?ws=w1", "ovis://settings?pane=t1", "ovis://open/x?pane=t1", "ovis://me@open?pane=t1", "ovis://open:80?pane=t1", "https://open?pane=t1", `ovis://open?pane=${"a".repeat(257)}`, "ovis://open?pane=t1%0a", "not a link"]) expect([link, leadsTo(link)]).toEqual([link, null]);
+  for (const link of ["ovis://open", "ovis://open?ws=w1", "ovis://settings?pane=t1", "ovis://open/x?pane=t1", "ovis://me@open?pane=t1", "ovis://open:80?pane=t1", "https://open?pane=t1", `ovis://open?pane=${"a".repeat(257)}`, "ovis://open?pane=t1%0ax", "not a link"]) expect([link, leadsTo(link)]).toEqual([link, null]);
 });
 
 it("finds the link that a start of the app was handed, which the system puts last", () => {

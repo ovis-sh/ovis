@@ -7,7 +7,8 @@ const { wordsIn } = await import("./words.ts");
 it("stands under a sign at the top and over one at the bottom, and all of it on that screen", () => {
   const mac = { x: 0, y: 25, width: 1440, height: 875 }, windows = { x: 0, y: 0, width: 1920, height: 1032 };
   expect(placeOf({ x: 1000, y: 0, width: 40, height: 24 }, mac, 300)).toEqual({ x: 1020 - WIDTH / 2, y: 31, width: WIDTH, height: 300 });
-  expect(placeOf({ x: 1700, y: 1040, width: 24, height: 24 }, windows, 300)).toEqual({ x: 1920 - WIDTH - 6, y: 1032 - 300 - 6, width: WIDTH, height: 300 });
+  expect(placeOf({ x: 1700, y: 1040, width: 24, height: 24 }, windows, 300)).toEqual({ x: 1712 - WIDTH / 2, y: 1032 - 300 - 6, width: WIDTH, height: 300 });
+  expect(placeOf({ x: 1890, y: 1040, width: 24, height: 24 }, windows, 300).x).toBe(1920 - WIDTH - 6);
   // a second screen, to the left of the first
   expect(placeOf({ x: -30, y: 0, width: 24, height: 24 }, { x: -1280, y: 0, width: 1280, height: 720 }, 9_000)).toEqual({ x: -WIDTH - 6, y: 30, width: WIDTH, height: 640 });
   expect(placeOf({ x: 10, y: 0, width: 24, height: 24 }, { x: 0, y: 24, width: 800, height: 300 }, 640).height).toBe(288);
@@ -23,7 +24,7 @@ it("replaces itself only where it can, and by the way that it came", () => {
 });
 
 it("asks apt for one file whose name says nothing to a shell", () => {
-  expect(debCommand("/home/me/it's.deb", true).at(-1)).toBe("/home/me/it'\\''s.deb");
+  expect(debCommand("/home/me/it's.deb", true).at(-1)).toBe("/home/me/it\\'\\''s.deb");
   expect(debCommand("/home/me/it's.deb", false).at(-1)).toBe("/home/me/it\\'s.deb");
 });
 

@@ -66,7 +66,8 @@ it("changes nothing where the same one is set up again, and takes a newer one ov
   await sets(on, old);
   expect(told(on.places)).toEqual(["0.6.0 start"]);
   expect((await sets(on, now)).version).toBe("0.7.0");
-  expect(told(on.places)).toEqual(["0.6.0 start", "0.6.0 stop", "0.7.0 start"]);
+  // the newer one ends it, once that is in its place
+  expect(told(on.places)).toEqual(["0.6.0 start", "0.7.0 stop", "0.7.0 start"]);
   // an app that is older than what the PC has by now
   expect((await sets(on, old)).version).toBe("0.7.0");
 });
