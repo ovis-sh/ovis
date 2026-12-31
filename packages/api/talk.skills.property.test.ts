@@ -81,7 +81,7 @@ const PLAIN = ["Fix the login", "hi", "환불 버튼을 누르면", "ログイ�
 const long = (letters: number): string => "환불되는 문제가 있어요. Fix it. ".repeat(30).slice(0, letters).trim();
 const words = fc.oneof({ weight: 6, arbitrary: fc.constantFrom(...PLAIN) }, { weight: 1, arbitrary: fc.integer({ min: 100, max: 700 }).map(long) }, { weight: 1, arbitrary: fc.array(fc.constantFrom(...PLAIN, ""), { minLength: 3, maxLength: 9 }).map((rows) => `Now\n${rows.join("\n")}\nat last`) });
 /** Code with that name in it, which is no skill there. */
-const CODE: ((name: string) => string)[] = [(name) => `\`\`\`java\npublic interface Shop {\n  @${name}\n\n  void sell();\n}\n\`\`\``, (name) => `~~~~\n@${name}\n~~~\n@${name}\n~~~~`, (name) => `> \`\`\`\n> npx skills add @${name}\n> \`\`\``, (name) => `1. \`\`\`\n   @${name}\n   \`\`\``, (name) => `\`npx skills add @${name} -y\``, (name) => `Write \`\`a \` @${name}\nb\`\``];
+const CODE: ((name: string) => string)[] = [(name) => `\`\`\`java\npublic interface Shop {\n  @${name}\n\n  void sell();\n}\n\`\`\``, (name) => `~~~~\n@${name}\n~~~\n@${name}\n~~~~`, (name) => `> \`\`\`\n> npx skills add @${name}\n> \`\`\``, (name) => `1. \`\`\`\n   @${name}\n   \`\`\``, (name) => `\`npx skills add @${name} -y\``, (name) => `Write \`\`a \` @${name}\nb\`\``, (name) => `${"`".repeat(4)}npx skills add @${name}${"`".repeat(4)}`];
 /** As a Mac keeps the name of a folder. Whoever writes it writes whole syllables. */
 const DECOMPOSED = "결제-배포".normalize("NFD");
 const LONG = `${"very-".repeat(12)}long`, name = fc.oneof(fc.constantFrom("effect", "effect-two", "review", "a", "skill", "배포", "Write_Tests", "3d", "verification-before-completion", LONG, DECOMPOSED), fc.stringMatching(/^[a-z\d]{1,9}(?:[-_.][a-z\d]{1,9}){0,4}$/));
@@ -141,8 +141,8 @@ it("sends a message so that OpenCode 2 has each skill it names from its own list
     [said("ask @nobody\n@effect\n\n1\n2\n3"), [], WIDE, 0, 4],
     // nothing in the last words is a letter, or in the first, and they come late, or are folded
     [said("Is this right @effect ?"), [], WIDE, 0, 4], [said("@effect 👍"), [], WIDE, 0, 4], [said("👍 @effect"), [], WIDE, 0, 7], [said("@effect\n+\n?\n+"), [], NARROW, 0, 4], [said("by @effect \u200b"), [], WIDE, 0, 0],
-    // the name is one of the code's own words, also where that has no end; one backtick makes no code
-    [said(`Fix this:\n${SHOP}\n\nby @effect-two`, ["effect-two"]), [], WIDE, 0, 0], [said("Run `npx skills add @effect -y` by @effect-two", ["effect-two"]), [], WIDE, 0, 0], [said("Look, it`s @effect\n```\n@effect-two"), [], WIDE, 0, 0],
+    // the name is one of the code's own words, also where that has no end; one backtick makes no code, nor do two in two paragraphs
+    [said(`Fix this:\n${SHOP}\n\nby @effect-two`, ["effect-two"]), [], WIDE, 0, 0], [said("Run `npx skills add @effect -y` or ````npx skills add @effect```` by @effect-two", ["effect-two"]), [], WIDE, 0, 0], [said("Look, it`s @effect\n```\n@effect-two"), [], WIDE, 0, 0], [said("It`s this:\n\n@effect\n\nIt`s that"), [], WIDE, 0, 0],
     // nothing but the path of a picture is left behind it, or stands before it
     [said("@effect mockup.png"), [], WIDE, 0, 0], [said("my shots/the last.jpeg @effect"), [], NARROW, 0, 0], [said("@effect"), SHOTS, NARROW, 0, 0],
   ] });
