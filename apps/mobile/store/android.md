@@ -82,7 +82,8 @@ releases it on Google Play. Create the GitHub environment `android-release`, res
   permissions) with release rights for this app
 
 With the repository variable `STORE_RELEASE_ANDROID` set to `on`, every Release run calls it for its tag once the
-shell is attached, on the production track. By hand:
+shell is attached, on the production track. It writes the release notes and nothing else: where the pictures or the
+texts here have changed (sections 3 and 4), put them into Play Console before the release. By hand:
 
 ```bash
 gh workflow run android-play.yml --ref main -f tag=v0.5.17                     # internal testing

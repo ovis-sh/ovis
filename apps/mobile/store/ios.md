@@ -45,7 +45,9 @@ Xcode's own local upload needs no key.
 ### From GitHub Actions (no Mac required)
 
 With `STORE_RELEASE_IOS` on, the Release run calls this workflow for its tag once the shell is attached, with
-`submit_for_review` on: nothing is left to do by hand but answer App Review. By hand, run **Actions → iOS TestFlight →
+`submit_for_review` on: what is left by hand is to answer App Review. The run writes What's New and nothing else of the
+page: where the pictures or the texts here have changed (sections 4 and 7), put them into App Store Connect before
+the release, on a new version made there, which the run then uses. By hand, run **Actions → iOS TestFlight →
 Run workflow** on `main` (or via `gh`):
 
 ```bash
