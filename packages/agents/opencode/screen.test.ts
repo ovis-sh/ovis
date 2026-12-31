@@ -131,8 +131,10 @@ it("tells which command the chosen row of its open list is, by any of its names,
   expect([open, Bun.stripANSI(open), moved].map(taken)).toEqual([["models", "Models", "mo"], ["models", "Models", "mo"], ["effort"]]);
   // a name that somebody has only begun is taken as in the terminal
   expect([takes(open, "model", true), takes(open, "model"), takes(open, "odels")]).toEqual([false, true, false]);
-  const chosen = (row: string): string => open.replace("/models       Switch model", (all) => row.padEnd(all.length));
+  const chosen = (row: string): string => open.replace("/models       Switch model", (all) => row + " ".repeat(all.length - Bun.stringWidth(row)));
   expect([takes(chosen("/deploy-to-pro…tion"), "deploy-to-production"), takes(chosen("/deploy-to-pro…tion"), "deploy", true), takes(chosen("/exit"), "quit", true), takes(chosen("No matching commands"), "clean")]).toEqual([true, false, true, false]);
+  // the folder of a skill on a Mac may have the letters of its name in parts
+  expect([takes(chosen("/정리".normalize("NFD")), "정리", true), takes(chosen("/정리"), "정리".normalize("NFD"), true), takes(chosen("/정리"), "정돈", true)]).toEqual([true, true, false]);
 });
 
 it("tells a conversation that is scrolled up from words like its sign", () => {
