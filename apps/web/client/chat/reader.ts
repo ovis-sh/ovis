@@ -422,7 +422,7 @@ export class ChatReader {
   #show(view: ChatView): void {
     const same = this.#view?.conversation === view.conversation;
     // one without a name gets that with its first words, and is another one once there is nothing where the terminal has shown something
-    if (same ? this.#view!.from !== "record" && view.from === "record" && view.entries.length === 0 : this.#view && this.#view.conversation !== null) this.#since = Date.now();
+    if (same ? view.conversation === null && this.#view!.from !== "record" && view.from === "record" && view.entries.length === 0 : this.#view && this.#view.conversation !== null) this.#since = Date.now();
     // the ids of another one may be the same
     if (this.#view && !same) {
       this.names.clear();

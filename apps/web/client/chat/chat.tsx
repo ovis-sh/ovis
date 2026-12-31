@@ -21,7 +21,7 @@ import { Carded, CollieHome, Elapsed, NamesAt, RowView, type Acts, type Live, Wo
 import { NoteRow } from "./notes.tsx";
 import type { ChatReader } from "./reader.ts";
 import type { Place, Revealed } from "./search.tsx";
-import { aboveOf, awaited, begunAt, found, GONE_MS, isAbove, isAside, isBack, isDoneThere, isEnd, isJoined, isMissing, isOverThere, isPersons, isUnwritten, lastTold, MANY, neverCame, printedBy, type Row, rowsOf, shown, spent, steady, wroteIn } from "./rows.ts";
+import { aboveOf, awaited, begunAt, found, GONE_MS, isAbove, isAside, isBack, isDoneThere, isEnd, isJoined, isMissing, isOverThere, isPersons, isUnwritten, lastTold, MANY, neverCame, printedBy, type Row, rowsOf, saidIn, shown, spent, steady, wroteIn } from "./rows.ts";
 import { usePassage } from "./comments.ts";
 import { putsKeyboardAway } from "./reads.ts";
 import { useFolds } from "./folds.ts";
@@ -227,7 +227,7 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
       const now = reader.view();
       if (over) return;
       // while the agent does something else at rest, as Pi when it makes its conversation shorter, a message waits
-      if (reader.failed() || now?.waits) look(GONE_MS); else if (now && neverCame(lost, now, all.current, found(all.current, now))) act.recorded(lost);
+      if (reader.failed() || now?.waits) look(GONE_MS); else if (now && neverCame(lost, now, all.current, found(all.current, now))) act.recorded(saidIn(lost, now));
     }), ms); };
     look(lost.settled! + GONE_MS - Date.now());
     return () => { over = true; clearTimeout(timer); };
@@ -241,7 +241,7 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
       const now = reader.view(), has = now && found(all.current, now);
       if (over) return;
       if (reader.failed() || !now) return look();
-      for (const item of all.current) if (taken.includes(item.request) && isBack(item, now, has!)) if (isJoined(item, now, all.current, has!)) act.forget(item); else act.recorded(item);
+      for (const item of all.current) if (taken.includes(item.request) && isBack(item, now, has!)) if (isJoined(item, now, all.current, has!)) act.forget(item); else act.recorded(saidIn(item, now));
     }), OUT_MS); };
     look();
     return () => { over = true; clearTimeout(timer); };
