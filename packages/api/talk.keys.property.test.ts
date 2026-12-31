@@ -224,14 +224,28 @@ it.skipIf(process.platform === "win32")("keeps a message for later in an OpenCod
 it("types nothing into a line in which somebody begins to write while Ovis finds out which key keeps a message for later, and presses Enter where the agent rests by then (#8962)", async () => {
   const names = DRAWINGS.filter(({ agent }) => typeof AGENTS.find(({ id }) => id === agent)!.queueKey === "function").map(({ agent, of }) => `${agent} ${of}`), view = { columns: 100, rows: 40, over: ["Fix the login"] };
   expect(names.length).toBeGreaterThan(2);
-  await fc.assert(fc.asyncProperty(fc.constantFrom(...names), fc.constantFrom("half a thought", "first\nsecond", ""), fc.constantFrom("And this too", "/compact"), fc.boolean(), async (name, meanwhile, text, rests) => {
+  // a message that names a skill goes in by parts, the first of them after that look too
+  const SKILLED = "And use @effect for it";
+  using _ = spyOn(opencode, "commands").mockImplementation(async () => [{ name: "effect", about: "", sign: "@", inside: true }]);
+  await fc.assert(fc.asyncProperty(fc.constantFrom(...names), fc.constantFrom("half a thought", "first\nsecond", ""), fc.constantFrom("And this too", "/compact", SKILLED), fc.boolean(), async (name, meanwhile, text, rests) => {
+    fc.pre(meanwhile !== "" || text !== SKILLED);
     const drawing = DRAWINGS.find(({ agent, of }) => `${agent} ${of}` === name)!;
     let theirs = "", isAsked = false;
     const { talk, typed } = pane(drawing.agent, () => { const line = theirs + typed.flatMap((input) => "text" in input ? input.text : []).join(""), went = typed.some((input) => "key" in input); return drawn(drawing, went ? { ...view, over: [...view.over, text] } : view, line && !went ? { paste: line } : undefined); },
       () => ({ status: isAsked && rests && !typed.some((input) => "key" in input) ? "idle" : "working", mark: typed.some((input) => "key" in input) ? "2" : "1" }), undefined, { key: 0, look: 0, knows: () => { [theirs, isAsked] = [meanwhile, true]; return true; } });
     const receipt = await inNoTime(() => talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null }));
     if (meanwhile) expect([name, receipt, typed]).toMatchObject([name, { result: "refused", why: "draft" }, []]); else expect([name, receipt.result, typed.some((input) => "key" in input && !/^(?:enter|space)$/.test(input.key))]).toEqual([name, "delivered", !rests]);
-  }), { numRuns: 60, examples: names.flatMap((name): [string, string, string, boolean][] => [[name, "half a thought", "And this too", false], [name, "", "And this too", true], [name, "", "And this too", false]]) });
+  }), { numRuns: 60, examples: names.flatMap((name): [string, string, string, boolean][] => [[name, "half a thought", "And this too", false], [name, "half a thought", SKILLED, false], [name, "", "And this too", true], [name, "", "And this too", false]]) });
+}, 30_000);
+
+it("sends a message to each agent also where that draws itself anew at one of the looks before (#8962)", async () => {
+  const names = DRAWINGS.map(({ agent, of }) => `${agent} ${of}`), view = { columns: 100, rows: 40, over: ["Fix the login"] };
+  await fc.assert(fc.asyncProperty(fc.constantFrom(...names), fc.integer({ min: 1, max: 4 }), fc.constantFrom("And this too", "/compact"), fc.constantFrom(null, undefined), async (name, at, text, conversation) => {
+    const drawing = DRAWINGS.find(({ agent, of }) => `${agent} ${of}` === name)!, went = (): boolean => typed.some((input) => "key" in input);
+    let looks = 0;
+    const { talk, typed } = pane(drawing.agent, () => typed.length === 0 && ++looks === at ? "" : drawn(drawing, went() ? { ...view, over: [...view.over, text] } : view, typed.length > 0 && !went() ? { paste: text } : undefined), () => went() ? { status: "working", mark: "2" } : {});
+    expect([name, at, (await inNoTime(() => talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation }))).result]).toEqual([name, at, "delivered"]);
+  }), { numRuns: 200, examples: names.flatMap((name) => [2, 3].map((at): [string, number, "And this too", null] => [name, at, "And this too", null])) });
 }, 30_000);
 
 it("types nothing where a question stood, though somebody has answered that once Ovis knows how the message goes (#8962)", async () => {

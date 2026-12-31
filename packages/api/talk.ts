@@ -431,7 +431,8 @@ export class Talk {
       const skills = await skillsIn(text, before?.agent, this.runtime, pane);
       if (skills.length > 0) before = await this.#look(pane);
       // an agent that draws itself anew has no line for a moment
-      if (before && !before.question && line(before) === null) before = (await this.#see(pane, (now) => !now || now.question !== null || line(now) !== null, 1)).look;
+      const isDrawn = (now: Look | null): boolean => !now || now.question !== null || line(now) !== null;
+      if (!isDrawn(before)) before = (await this.#see(pane, isDrawn, 1)).look;
       if (before && !before.question && conversation !== undefined) {
         if (conversation === null && !firstProgram) {
           place = await this.#placeIn(pane).catch(() => undefined);
@@ -464,6 +465,7 @@ export class Talk {
       if (isGiven && typeof found === "string") return { result: "refused", why: found };
       // that may take seconds, long enough for somebody to go on with it, or to begin to type
       if (!was.question) before = await this.#look(pane);
+      if (line(was) !== null && !isDrawn(before)) before = (await this.#see(pane, isDrawn, 1)).look;
       if (isGiven && before && this.#givesWay(pane, before, given)) before = await this.#clear(pane, before, access, given.run);
       if (!before) return { result: "refused", why: "no_agent" };
       if (atRest && !before.question) {
