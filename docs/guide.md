@@ -246,7 +246,8 @@ bun scripts/install-pi-integration.ts
 then restart pi's running sessions. Run it again after an update, and with `--remove` to
 take the extension out. It writes only its own file (`~/.pi/agent/extensions/herdr-web-ui.js`, or under
 `PI_CODING_AGENT_DIR`). Without the extension you answer a pi-ask form key by key, as its terminal
-shows it, and a pi pane on `herdr-core` stays in Terminal. [gentle-shell](https://github.com/Gentleman-Programming/gentle-shell)
+shows it, and a pi pane on `herdr-core` stays in Terminal. With it, your answers to a form go in together
+once its last question is answered: until then the terminal does not have them. [gentle-shell](https://github.com/Gentleman-Programming/gentle-shell)
 runs pi under a home of its own: on Linux, install the pi extension there with
 `PI_CODING_AGENT_DIR=~/.gentle-shell/agent bun scripts/install-pi-integration.ts`.
 
