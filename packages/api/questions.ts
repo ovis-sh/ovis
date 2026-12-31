@@ -1,7 +1,7 @@
 import type { Agent, Asked, Screen } from "../agents/agent.ts";
 import { agentOf, sameQuestion } from "../agents/index.ts";
 import { legibly } from "../agents/legible.ts";
-import { type Cell, cells, UNREADABLE } from "../agents/screen.ts";
+import { answersOf, type Cell, cells, UNREADABLE } from "../agents/screen.ts";
 import { asksToAllow } from "../wire/plain.ts";
 import type { Question, Status } from "../wire/v1.ts";
 import type { Chats } from "./chats.ts";
@@ -68,7 +68,7 @@ const CLOCK_S = 2, LONG_S = 15;
 /** What of a screen counts, as it was at a look: `times` go on by themselves, but by no more than the time that passed. */
 interface Drawn { like: string; times: number[]; at: number }
 /** It is the same question wherever its pointer stands, whatever is chosen, however long it still waits, and however much of its heading a narrow pane shows. */
-const PASSING = { back: undefined, given: undefined, left: undefined, topic: undefined, optional: undefined, ours: undefined };
+const PASSING = { back: undefined, given: undefined, left: undefined, topic: undefined, optional: undefined, ours: undefined, under: undefined };
 /** `words` without what goes on by itself; the times in them go to `times`. */
 const still = (words: string, times: number[]): string => words.replace(TURNS, "~").replace(TIME, (time) => { times.push(secondsOf(time)); return "~"; });
 /** The same of a question, whose command counts to the letter. Where that is not told apart from the rest, a time may be one of its words: `goesOnly` is for others. */
@@ -127,7 +127,7 @@ export class Questions {
   /** When each was seen here first. */
   #seen = new Map<string, number>();
   /** By pane, the dialog of the last look, how it was first seen, what the runtime said, until when it is the same one under another mark, and its `id` for whoever may answer it. */
-  #last = new Map<string, { mark: string; first: Pick<State, "mark" | "since">; ends: number | undefined; asked: Asked; said: Drawn; status: Status; until: number; id?: string }>();
+  #last = new Map<string, { mark: string; first: Pick<State, "mark" | "since">; ends: number | undefined; asked: Asked; said: Drawn; status: Status; until: number; id?: string; /** That of the record which its card was made for, where nothing else can be meant. */ call?: string | undefined }>();
   /** By pane, the screen of a dialog that nobody can read, as it was first seen. */
   #screens = new Map<string, { question: string; last: Drawn; screen: NonNullable<Question["screen"]> }>();
 
@@ -157,19 +157,26 @@ export class Questions {
       const any = this.writing.has(pane) || (this.runtime.kind === "herdr" && last?.id !== undefined && state.status !== "working" && (last.asked.prose === true || (isUnread(last.asked) && !(last.status === "blocked" && state.status === "blocked"))));
       const stands = last && (last.mark === state.mark || (Date.now() < last.until && goesOn(last, state, any)));
       // with its answers cut short it is still the question of the last look, whole as it was. Where anything else may be cut, another one can read the same so far
-      const said = shown && saidIn(shown), same = shown && said && stands && (shown.cut ? last.asked.cut || isShort(shown) : !last.asked.cut) && (sameQuestion(last.asked, shown) || (shown.command !== undefined && goesOnly(last.said, said))), told = same ? { ...last.asked, back: shown.back, given: shown.given, left: shown.left } : shown;
-      let whole: Awaited<ReturnType<Chats["whole"]>> = null, words: Awaited<ReturnType<Chats["wording"]>> = null;
+      const said = shown && saidIn(shown), same = shown && said && stands && (shown.cut ? last.asked.cut || isShort(shown) : !last.asked.cut) && (sameQuestion(last.asked, shown) || (shown.command !== undefined && goesOnly(last.said, said)));
+      const again = (asked: Asked, { back, given, left, under, ours }: Asked): Asked => ({ ...asked, back, given, left, under, ours }), recorded = (of: Asked) => this.chats.whole(pane, of.called?.part ?? of.command ?? of.about ?? "", of).catch(() => null);
+      let told = same ? again(last.asked, shown) : shown, was = same ? last : undefined, whole: Awaited<ReturnType<Chats["whole"]>> = null, words: Awaited<ReturnType<Chats["wording"]>> = null;
       if (told && (told.cut || told.plan || told.called || (!told.prose && asksToAllow(told)))) {
         if (told.prose) words = await this.chats.wording(pane, told).catch(() => null);
-        else whole = await this.chats.whole(pane, told.called?.part ?? told.command ?? told.about ?? "", told).catch(() => null);
+        else whole = await recorded(told);
+        // where a part of either is out of sight it is the question of the last look only while the one call that it can be for is the one which that was for
+        if (!same && shown && stands && (shown.cut || last.asked.cut) && whole?.call !== undefined && whole.call === last.call && sameQuestion({ ...last.asked, about: null }, { ...shown, about: null })) {
+          [told, was] = [again(last.asked, shown), last];
+          whole = await recorded(told);
+          if (whole?.call !== last.call) continue;
+        }
         // that takes long enough for another question to come up, or for somebody to move in this one
         screen = await this.runtime.screen(pane);
         if (JSON.stringify({ ...agent?.question?.(screen), left: null }) !== JSON.stringify({ ...shown, left: null })) continue;
       }
       // the status changed meanwhile: this screen may show the question before or after
       if ((await this.runtime.state(pane))?.mark !== state.mark) continue;
-      const first = same ? last.first : { mark: state.mark, since: state.status === "blocked" && !state.otherwise ? state.since : null }, kept = this.#last.get(pane);
-      const ends = !shown || shown.left === undefined ? undefined : same && shown.left <= (last.asked.left ?? 0) ? last.ends : Date.now() + shown.left * 1_000;
+      const first = was ? was.first : { mark: state.mark, since: state.status === "blocked" && !state.otherwise ? state.since : null }, kept = this.#last.get(pane);
+      const ends = !shown || shown.left === undefined ? undefined : was && shown.left <= (was.asked.left ?? 0) ? was.ends : Date.now() + shown.left * 1_000;
       if (told && said) keep(this.#last, pane, { mark: state.mark, first, ends, asked: told, said, status: state.status, until: Date.now() + UNSEEN_MS });
       // no dialog that is drawn leaves the line for messages there
       const blocked = state.status === "blocked", line = blocked && told !== false && !told && Boolean(agent?.input?.(screen)), early = this.#isEarly(pane, line && !state.otherwise ? state.mark : null);
@@ -186,13 +193,13 @@ export class Questions {
       // it is called blocked also for a question that it goes on without
       if (!read) return { state: blocked ? { ...state, status: state.otherwise ?? "working" } : known(state, agent, screen), agent, screen, early, question: null };
       // where the line for messages is there all the same, a key would go into that: no `screen`
-      const { cut, plan, called, alone, left: _left, writing: _writing, ...drawn } = read, asked = alone ? { ...drawn, options: drawn.options.map((option) => ({ ...option, detail: null })) } : drawn, { command, ...rest } = asked, has = whole && typeof whole.text === "string" ? whole : null;
+      const { cut, plan, called, alone, elsewhere: _elsewhere, left: _left, writing: _writing, ...drawn } = read, asked = alone ? { ...drawn, options: drawn.options.map((option) => ({ ...option, detail: null })) } : drawn, { command, ...rest } = asked, has = whole && typeof whole.text === "string" ? whole : null;
       // nobody may answer the whole who saw only a part of it, or another whole. A plan is the same one as the terminal draws it, until somebody changes its file
       // What a program leaves out without a sign only the record tells, and where that says nothing for certain the card has what the screen shows
       const isLost = whole?.text === null || (cut && !has && !words && !standsAsDrawn(read)), question = this.#question(pane, { ...first, ends }, words ? { ...asked, ...words } : has && (cut || alone || has.changed || has.odd || (called && has.only !== (command ?? rest.about))) ? { ...rest, about: [called?.beside, has.text].filter(Boolean).join("\n") || null } : asked), shows = this.#last.get(pane);
-      if (told && shows) shows.id = question.id;
+      if (told && shows) [shows.id, shows.call] = [question.id, whole ? whole.call : was?.call];
       // nobody allows a change from the lock screen that may be of more files than stand there: what stands under an answer keeps it from being a plain yes
-      const its = alone && !has && !whole?.isAll ? { ...question, options: read.options } : question;
+      const its = alone && !has && !whole?.isAll ? { ...question, options: answersOf(read) } : question;
       return { state, agent, screen, question: legibly(isUnread(read) || isLost ? { ...question, ...UNREADABLE, ...line ? {} : { screen: this.#screen(pane, question.id, screen) } } : plan && has ? { ...question, about: has.text, plan } : its) };
     }
     throw new Error(`The status of ${pane} does not rest`);
@@ -269,10 +276,10 @@ export class Questions {
   }
 
   #question(pane: string, { mark, since, ends }: Pick<State, "mark" | "since"> & { ends: number | undefined }, asked: Asked): Question {
-    const like = Bun.hash(JSON.stringify([pane, mark, { ...asked, ...PASSING }])).toString(36);
+    const { under: _under, ...words } = asked, like = Bun.hash(JSON.stringify([pane, mark, { ...asked, ...PASSING }])).toString(36);
     const times = this.#answered.get(like);
     const id = times ? `${like}~${times}` : like;
     if (!this.#seen.has(id)) keep(this.#seen, id, Date.now());
-    return { kind: "question", id, pane, asked: since ?? this.#seen.get(id)!, ...asked, ...ends !== undefined && { ends } };
+    return { kind: "question", id, pane, asked: since ?? this.#seen.get(id)!, ...words, options: answersOf(asked), ...ends !== undefined && { ends } };
   }
 }

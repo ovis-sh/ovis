@@ -272,7 +272,7 @@ export const Question = z.object({
   sends: z.optional(z.literal(true)),
   /** It is out of sight, as somebody has scrolled up in the terminal, and its one option brings it back there. The words are Ovis's: whoever draws it has its own for them. */
   away: z.optional(z.literal(true)),
-  /** Empty together with `write: false`: this dialog cannot be read, and is answered key by key where `screen` is told, else in the terminal. */
+  /** Empty together with `write: false`: this dialog cannot be read, and is answered key by key where `screen` is told, else in the terminal. One whose `detail` comes only while the terminal's pointer is on it has another `id` then: that is given by whoever has read it. */
   options: z.array(z.object({ id, label: z.string(), detail: z.nullable(z.string()) })),
   /** More than one option may be chosen. */
   many: z.boolean(),

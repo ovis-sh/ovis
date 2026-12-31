@@ -20,8 +20,10 @@ const PLACES: Record<string, (text: string) => string> = { alone: (text) => text
 const AGENTS = join(import.meta.dirname, "../../../packages/agents");
 /** Of each agent the first recorded dialog on whose card Ovis has words of its own. */
 const OWN = Object.values(Object.fromEntries([...new Bun.Glob("*/recordings/*.json").scanSync(AGENTS)].sort().reverse().flatMap((path) => {
-  const { question } = JSON.parse(readFileSync(join(AGENTS, path), "utf8")) as { question?: Question & { cut?: true } | null }, agent = path.split(/[\\/]/)[0]!;
-  return question?.ours && !question.cut ? [[agent, { ...question, kind: "question" as const, id: agent, pane: "pay", asked: Date.now() - 60_000, ours: question.ours }]] : [];
+  const { question } = JSON.parse(readFileSync(join(AGENTS, path), "utf8")) as { question?: Question & { cut?: true; under?: Record<string, string> } | null }, agent = path.split(/[\\/]/)[0]!;
+  if (!question?.ours || question.cut) return [];
+  const { under = {}, ...asked } = question;
+  return [[agent, { ...asked, kind: "question" as const, id: agent, pane: "pay", asked: Date.now() - 60_000, ours: question.ours, options: asked.options.map((option) => ({ ...option, detail: under[option.id] ?? option.detail })) }]];
 })));
 
 /** With what somebody answers, and whether they go on in the message box then: no keyboard of a phone comes up for a finger or a voice. */
@@ -78,7 +80,7 @@ export const CARD_WAYS: Ways = {
 
   "what Ovis writes itself on the card of an agent is in the language of whoever reads it, and what the agent says stays as it is (#1979)": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    deepEqual(OWN.map(({ id }) => id).sort(), ["claude", "devin", "gemini", "omo", "omp"]);
+    deepEqual(OWN.map(({ id }) => id).sort(), ["claude", "devin", "gemini", "omo", "omp", "opencode"]);
     await open();
     for (const language of ["en", "ko", "ja", "zh"]) {
       await page.evaluate((language) => { localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"), language })); }, language);

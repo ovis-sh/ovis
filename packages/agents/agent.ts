@@ -234,6 +234,8 @@ interface Known {
   staysAtWork?: true;
   /** What is left of its accounts' allowance. */
   limits?: Limits;
+  /** Its helpers ask nobody before they do something: whatever its terminal asks is of the conversation itself. */
+  quietHelpers?: true;
 }
 
 interface Run { argv: readonly string[]; input: string; folder: string; env?: Readonly<Record<string, string | undefined>>; /** What it keeps all the same, where that is known before. */ left?: string }
@@ -296,20 +298,27 @@ export type Screen = string;
  * what the screen shows drawn, and where none does, that has to do. `called`: its program may leave out some of a call, or put
  * two lines on one row, and says nothing of it. So the card has what the record's call of this `tool` was given, where that is
  * certain. `part`: what the screen has of that call alone, `…` where none of it can be read, and empty where the tool says
- * nothing of its calls. `beside`: what the program says of it by itself, as why it asks. `alone`: the one file of a change
- * that it shows, though there may be others. What stands under the answer that allows it says so, until the record's call tells.
+ * nothing of its calls. `beside`: what the program says of it by itself, as why it asks. Without a `tool` something covers what
+ * it is about, and nothing on the screen tells which call that is. `alone`: the one file of a change that it shows, though there
+ * may be others. What stands under the answer that allows it says so, until the record's call tells. `elsewhere`: another
+ * conversation asks, so its call is in no record of this one.
+ * `under`: what stands under an answer, by that one's id, where the program shows it only while its pointer is there. The
+ * question stays the same one, but only who has seen these words can give that answer (`answersOf`).
  * `left`: for so many seconds its program still waits.
  * `writing`: its line for own words is open, and nothing on the screen tells whether it takes several.
  */
-export type Asked = Omit<Question, "kind" | "id" | "pane" | "asked" | "ends" | "screen" | "ours"> & { ours?: Ours[keyof Ours][]; cut?: true; called?: { tool: string; part: string; beside?: string }; alone?: string; left?: number | undefined; writing?: true };
+export type Asked = Omit<Question, "kind" | "id" | "pane" | "asked" | "ends" | "screen" | "ours"> & {
+  ours?: Ours[keyof Ours][] | undefined; cut?: true; called?: { tool?: string; part: string; beside?: string }; alone?: string; elsewhere?: true; under?: Readonly<Record<string, string>> | undefined; left?: number | undefined; writing?: true;
+};
 /** `many`: the card took several. */
 export type Choice = Pick<Answer, "options" | "text" | "over"> & { many?: boolean };
 
 /**
  * One key by its name (`enter`, `down`, `space`, `s`), or text to paste. `at` is how the dialog stands before it, so that
- * two keys down in a row are two presses. `last` hands the answer in.
+ * two keys down in a row are two presses. `last` hands the answer in, or with `shows` only has the program say what that one
+ * means: it stands under it then (`Asked.under`), and is given anew by whoever has seen that.
  */
-export type Press = { at: string } & ({ key: string; last?: true } | { text: string });
+export type Press = { at: string } & ({ key: string; last?: true; shows?: true } | { text: string });
 
 /** A picture as a record keeps it: `data` in base64. */
 export interface Picture { type: string; data: string }

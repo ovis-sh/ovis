@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { agentOf } from "./index.ts";
 import { recordings } from "./recordings.ts";
+import { answersOf } from "./screen.ts";
 
 const letters = (text: string): string => text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
@@ -19,7 +20,7 @@ test("each word on the card of a recorded dialog stands on a screen of that agen
     // what stands together in a row or a column, and which words the last of it and the next to it have
     const cells = rows.flatMap((row, at) => row.split(/ {2,}|[│┃|]/).flatMap((cell) => { const words = wordsIn(cell); return words.length > 0 ? [{ at, words }] : []; })), pairs = new Set<string>();
     cells.forEach(({ at, words }, i) => { for (const next of cells.slice(i + 1)) if (next.at <= at + 1) pairs.add(`${words.at(-1)} ${next.words[0]}`); else break; });
-    return [asked.text, asked.topic, asked.about, ...asked.options.flatMap(({ label, detail }) => [label, detail])].flatMap((said) => ours.reduce((rest, one) => rest.replace(one, " "), said ?? "").split("\n")).flatMap((line) => {
+    return [asked.text, asked.topic, asked.about, ...answersOf(asked).flatMap(({ label, detail }) => [label, detail])].flatMap((said) => ours.reduce((rest, one) => rest.replace(one, " "), said ?? "").split("\n")).flatMap((line) => {
       const words = wordsIn(line), stands = words.every((word, i) => all.includes(word) && (i === 0 || all.includes(words[i - 1]! + word) || pairs.has(`${words[i - 1]} ${word}`)));
       // or it is several rows of this screen, each as a whole
       return stands || cells.reduce((rest, { words }) => rest.startsWith(words.join("")) ? rest.slice(words.join("").length) : rest, words.join("")) === "" ? [] : [`${agent.id} ${basename(file)}: ${line}`];

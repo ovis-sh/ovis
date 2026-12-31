@@ -7,7 +7,7 @@ export interface Ours {
   text: " for this session" | "Model" | "Thinking level";
   about: "Now: ";
   label: "Show all choices" | "Allow once" | "Allow for this session" | "Allow for this project" | "Always allow";
-  detail: "It may read them for as long as it runs";
+  detail: "It may read them for as long as it runs" | "Shows first what that allows";
 }
 
 /** The same in the words of one language. */

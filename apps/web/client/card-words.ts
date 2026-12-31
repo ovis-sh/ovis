@@ -14,7 +14,8 @@ const en = {
   mayI: { Bash: "Run this command?", Read: "Read this file?", Edit: "Change this file?", Write: "Write this file?", NotebookEdit: "Change this notebook?", WebFetch: "Read this web page?", WebSearch: "Search the web for this?", mcp__ovis__hand_on: "Hand this work to another agent?", [OWN_CHROME]: "Open this in your own Chrome?" } as Readonly<Record<string, string>>, ownChrome: (pc: string, anew?: true) => `As you are signed in there, on ${pc}. ${anew ? "Ovis cannot tell which conversation this is, so you are asked again in the agent’s next turn." : "This conversation does not ask again."} You can take it back in the settings.`, mayUse: (tool: string) => `Use ${tool}?`, unheard: "Nobody knows yet whether Collie heard it.", unwritten: "Not in the conversation: Collie may have ended before that.",
   news: "News from other panes", yes: "Yes", always: "Yes, always", seesTabs: "See which tabs are open in your own Chrome?", no: "No", view: "View", others: (n: number) => `${n} more`,
   ours: {
-    text: { " for this session": " for this session", Model: "Model", "Thinking level": "Thinking level" }, about: { "Now: ": "Now: " }, detail: { "It may read them for as long as it runs": "It may read them for as long as it runs" },
+    text: { " for this session": " for this session", Model: "Model", "Thinking level": "Thinking level" }, about: { "Now: ": "Now: " },
+    detail: { "It may read them for as long as it runs": "It may read them for as long as it runs", "Shows first what that allows": "Shows first what that allows" },
     label: { "Show all choices": "Show all choices", "Allow once": "Allow once", "Allow for this session": "Allow for this session", "Allow for this project": "Allow for this project", "Always allow": "Always allow" },
   } satisfies OwnWords,
 };
@@ -30,7 +31,8 @@ const ko: Words = {
   mayI: { Bash: "이 명령을 실행할까요?", Read: "이 파일을 읽을까요?", Edit: "이 파일을 고칠까요?", Write: "이 파일을 쓸까요?", NotebookEdit: "이 노트북을 고칠까요?", WebFetch: "이 웹 페이지를 읽을까요?", WebSearch: "웹에서 이것을 찾을까요?", mcp__ovis__hand_on: "다른 에이전트에게 이 일을 맡길까요?", [OWN_CHROME]: "내 Chrome에서 이 페이지를 열까요?" }, ownChrome: (pc, anew) => `${pc}의 Chrome에 로그인해 둔 그대로 써요. ${anew ? "어느 대화인지 Ovis가 알 수 없어서, 에이전트가 다음 일을 시작하면 다시 물어요." : "이 대화에서는 다시 묻지 않아요."} 설정에서 언제든 거둘 수 있어요.`, mayUse: (tool) => `${tool} 도구를 쓸까요?`, unheard: "콜리가 들었는지 아직 알 수 없어요.", unwritten: "대화에 기록되지 않았어요. 콜리가 듣기 전에 꺼졌을 수 있어요.",
   news: "다른 패널의 소식", yes: "예", always: "예, 항상", seesTabs: "내 Chrome에 열려 있는 탭을 볼까요?", no: "아니요", view: "보기", others: (n) => `외 ${n}개`,
   ours: {
-    text: { " for this session": " (이 세션에만)", Model: "모델", "Thinking level": "생각 수준" }, about: { "Now: ": "지금: " }, detail: { "It may read them for as long as it runs": "실행되는 동안 계속 읽을 수 있어요" },
+    text: { " for this session": " (이 세션에만)", Model: "모델", "Thinking level": "생각 수준" }, about: { "Now: ": "지금: " },
+    detail: { "It may read them for as long as it runs": "실행되는 동안 계속 읽을 수 있어요", "Shows first what that allows": "무엇을 허용하는지 먼저 보여 줘요" },
     label: { "Show all choices": "모든 선택지 보기", "Allow once": "이번만 허용", "Allow for this session": "이 세션에서 허용", "Allow for this project": "이 프로젝트에서 허용", "Always allow": "항상 허용" },
   },
 };

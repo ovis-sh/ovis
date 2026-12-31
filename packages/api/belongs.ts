@@ -1,5 +1,5 @@
-import { legible } from "../agents/legible.ts";
 import type { Asked } from "../agents/agent.ts";
+import { legible } from "../agents/legible.ts";
 import { literalIn } from "../agents/work.ts";
 import type { Asks } from "../wire/asks.ts";
 
@@ -253,13 +253,13 @@ function changesIn(name: string, { patchText, path, filePath = path, ...rest }: 
 }
 /**
  * Whether a call changes this file, whose change alone a dialog draws, and others too (`isMore`). It has a line of that change at least (`isThere`), however that is laid out: in two columns, or with
- * lines around it that no call has. Two paths may be of one file however many of its folders each has.
+ * lines around it that no call has; where nothing of it is drawn the file alone tells. Two paths may be of one file however many of its folders each has.
  */
 export function changeOf({ name, given }: { name: string; given: Readonly<Record<string, unknown>> }, file: string, drawn: string): { isMore: boolean; isThere: boolean } | undefined {
   const own = bare(file), all = changesIn(name, given), one = all.find(({ files }) => files.map(bare).some((other) => own.endsWith(other) || other.endsWith(own)));
   if (!one) return undefined;
   const rows = bare(drawn), lines = one.lines.filter(Boolean), long = lines.filter((line) => line.length > 3);
-  return { isMore: all.length > 1 || one.files.length > 1, isThere: lines.length === 0 || (long.length > 0 ? long : lines).some((line) => rows.includes(line)) };
+  return { isMore: all.length > 1 || one.files.length > 1, isThere: !rows || lines.length === 0 || (long.length > 0 ? long : lines).some((line) => rows.includes(line)) };
 }
 
 const FENCE = /^\s*(?:`{3,}|~{3,}).*$/gm, dotted = (text: string): string => text.split("…").map(bare).join("…");

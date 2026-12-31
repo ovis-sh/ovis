@@ -54,7 +54,7 @@ export class Asking {
   now = 0; at = 0;
   /** What somebody has written where it asks why. */
   why: string | null = null;
-  readonly took: { request: number; label: string }[] = [];
+  readonly took: { request: number; label: string; why: string | null }[] = [];
   constructor(readonly requests: readonly Request[], public pane: Pane) {}
   screen(): string {
     const request = this.requests[this.now];
@@ -63,7 +63,7 @@ export class Asking {
   type(input: { key: string } | { text: string }): void {
     const request = this.requests[this.now], key = "key" in input ? input.key : null;
     if (!request) return;
-    const labels = labelsOf(request), take = (label: string): void => { this.took.push({ request: this.now, label }); this.now++; this.at = 0; this.why = null; };
+    const labels = labelsOf(request), take = (label: string): void => { this.took.push({ request: this.now, label, why: this.why }); this.now++; this.at = 0; this.why = null; };
     if (this.why !== null) { if ("text" in input) this.why += input.text; else if (key === "enter") take("Reject"); else if (key === "escape") { this.why = null; this.at = 0; } return; }
     const label = key === "escape" ? "Reject" : labels[this.at]!;
     if (key === "right" || key === "left") this.at = (this.at + (key === "right" ? 1 : labels.length - 1)) % labels.length;

@@ -652,8 +652,8 @@ export class Chats {
 
   /** `wholeIn` the record of the pane, where that one is certain. */
   async whole(pane: string, part: string, asked: Shows = {}): Promise<Whole | null> {
-    const { chat, processes } = await this.find(pane, "", true);
-    return chat?.sure ? wholeIn(chat, part, asked, (far) => this.#tasksOf(pane, processes, chat, far)) : null;
+    const { agent, chat, processes } = await this.find(pane, "", true);
+    return chat?.sure ? wholeIn(chat, part, asked, (far) => this.#tasksOf(pane, processes, chat, far), agent?.quietHelpers) : null;
   }
 
   /** `wordingIn` it, likewise. */
