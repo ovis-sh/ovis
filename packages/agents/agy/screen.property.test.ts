@@ -83,6 +83,17 @@ it("the same question is read over whatever status line somebody has Antigravity
   }), { examples: ["Gemini 4 Neon (High) · Auto · ctx 26% · 5h 4% · 7d 3% · bilby", "READY | Gemini 4 Argon (Medium) | 1.0% | git", "Gemini 4 Neon | 82%", "Hindsight", "Gemini 4 Neon · high · 0.12 $", "~/shop · main ❯", "C# · issue #"].map((own) => ["1.5.19-command-review.txt", [[own], "", ""], false]) });
 });
 
+it("whether a folder is trusted is asked with Antigravity's two answers, each on its own row, or left to its terminal, however narrow the pane is (#8932)", () => {
+  // what goes on in the next row stands at the edge, or under its own words: nobody has seen that
+  const drawn = (pane: number, at: number, indent: string): string => ["Accessing workspace:", "", ...wrapped("/home/user/projects/my-garden-shop", pane), "", ...wrapped("Do you trust the contents of this project?", pane), "", ...wrapped("Antigravity CLI requires permission to read, edit, and execute files here.", pane), "",
+    ...["Yes, I trust this folder", "No, exit"].flatMap((label, row) => wrapped(`${row === at ? ">" : " "} ${label}`, pane).map((line, more) => more > 0 ? indent + line : line)), "", "  ↑/↓ Navigate · enter Confirm", ""].join("\n");
+  fc.assert(fc.property(fc.integer({ min: 14, max: 90 }), fc.constantFrom(0, 1), fc.constantFrom("", "  ", "    "), (pane, at, indent) => {
+    const screen = drawn(pane, at, indent), asked = agy.question!(screen) || null, labels = asked?.options.map(({ label }) => label) ?? [];
+    if (pane >= 30 || labels.length > 0) expect([pane, labels]).toEqual([pane, ["Yes, I trust this folder", "No, exit"]]);
+    if (labels.length > 0) expect([0, 1].map((to) => agy.press!(screen, { options: [String(to + 1)], text: null }))).toMatchObject([0, 1].map((to) => to === at ? { key: "enter", last: true } : { key: to > at ? "down" : "up" }));
+  }), { examples: [[25, 0, ""], [25, 1, "  "], [46, 0, ""]] });
+});
+
 it("no question of Antigravity's is read where a shell has the terminal by now (#6716)", () => {
   const screen = readFileSync(new URL("recordings/1.6.3-command-46.ansi", import.meta.url), "utf8").trimEnd(), name = fc.constantFrom("me", "pc1", "web-2", "한글", "shop"), typed = fc.constantFrom("", "", "ls -la", "make 82%");
   const prompt = fc.oneof(

@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { asProse, cells, colorsUnder, dedented, joined, linesOf, paragraphs, placed, showsText, unsaidUnder } from "../screen.ts";
+import { asProse, cells, colorsUnder, dedented, joined, linesOf, paragraphs, placed, showsText, UNREADABLE, unsaidUnder } from "../screen.ts";
 
 /**
  * Antigravity draws a dialog under a title over a rule: what it is about, what it asks, the answers with `>` at one of
@@ -62,6 +62,8 @@ function dialogOn(screen: Screen): Dialog | null {
   // the answers begin under what it asks. Those of an approval may name a command, which has numbers of its own
   const asksItself = rule > folder && lines[rule - 1] === "Question";
   const first = folder > rule ? list.findLastIndex((line) => !line) + 1 : plain.findLastIndex((line, at) => /^ {2}1\. /.test(line) && (asksItself || isOwn(top + plain.slice(0, at).findLastIndex(Boolean))));
+  // how one of these two answers goes on in a narrow pane nobody has seen, and without a number it would read as one more
+  if (folder > rule && !plain.slice(first).every((line) => /^ {2}(?:Yes|No)\b/.test(line))) return { asked: UNREADABLE, cursor: 0, ticks: [], own: null };
   const rows = first < 0 ? null : answersIn(plain.slice(first), folder > rule), cursor = rows?.findIndex(({ at }) => at === marked - first) ?? -1;
   if (!rows || rows.length < 2 || cursor < 0 || list.slice(first).filter((line) => pointer.test(line)).length !== 1) return null;
   const labels = rows.map(({ label }) => label);
