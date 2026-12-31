@@ -518,7 +518,9 @@ export class Talk {
         if (state !== "draft") return held === undefined;
         // what somebody typed since the last look would go with them
         const typed = typedIn(now);
-        return holds(typed, words, paths) || proposes(now.screen, typed, words);
+        return holds(typed, words, paths) || proposes(now.screen, typed, words)
+          // somebody may write what reads like the sign of a paste
+          || bare(agent?.written?.(now.screen) ?? "") === bare(words);
       };
       const wait = held === undefined ? PASTE_MS : agent?.entersAfter, keys = process.platform === "win32" && !this.runtime.elsewhere ? agent?.asKeys : undefined;
       if (wait) await Bun.sleep(wait);
