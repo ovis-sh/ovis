@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import * as z from "zod/mini";
@@ -32,7 +33,7 @@ const HubAnswer = z.object({ status_code: z.number(), body: z.string(), header: 
 const HubHidden = z.object({ hub: z.nullish(z.string()), accounts: z.record(z.string(), z.array(z.string())), keys: z.array(z.string()), blind: z.literal(false), partial: z.nullish(z.array(z.string())) });
 /** Kept on disk by digest only — never an address, key or hub URL. */
 const SavedEntry = z.object({
-  agent: z.optional(z.string()), hub: z.optional(z.string()), listed: z.exactOptional(z.string()),
+  agent: z.optional(z.string()), hub: z.optional(z.string()), listed: z.exactOptional(z.string()), others: z.exactOptional(z.array(z.string())),
   whose: z.array(z.string()), names: z.optional(z.array(z.string())), told: z.optional(z.array(z.string())),
   plan: Limit.shape.plan, read: Limit.shape.read, windows: Limit.shape.windows, extra: Limit.shape.extra, spare: Limit.shape.spare,
   at: z.optional(z.number()), next: z.number(), soonest: z.number(), refused: z.exactOptional(z.number()), problem: z.optional(Limit.shape.problem), until: Limit.shape.until,
@@ -70,11 +71,11 @@ function mergeSaved(disk: SavedData, mine: SavedData): SavedData {
     || mine.soonest > Math.max(disk.soonest, disk.next)));
   const state = mineNewer ? mine : disk, soonest = Math.max(disk.soonest, mine.soonest), at = Math.max(disk.at ?? -1, mine.at ?? -1);
   const union = (a?: readonly string[], b?: readonly string[]): string[] => [...new Set([...a ?? [], ...b ?? []])];
-  const names = union(disk.names, mine.names), toldDigests = union(disk.told, mine.told), agent = mine.agent ?? disk.agent, hub = mine.hub ?? disk.hub, listed = mine.listed ?? disk.listed;
+  const names = union(disk.names, mine.names), toldDigests = union(disk.told, mine.told), agent = mine.agent ?? disk.agent, hub = mine.hub ?? disk.hub, { listed, others } = mine.listed ? mine : disk;
   // whoever asked its maker last knows whether that refuses, which may not be who has the newer numbers
   const { refused } = (mine.at ?? -1) >= (disk.at ?? -1) ? mine : disk;
   return {
-    ...agent ? { agent } : {}, ...hub ? { hub } : {}, ...listed ? { listed } : {},
+    ...agent ? { agent } : {}, ...hub ? { hub } : {}, ...listed ? { listed } : {}, ...others ? { others } : {},
     whose: union(disk.whose, mine.whose), ...names.length > 0 ? { names } : {}, ...toldDigests.length > 0 ? { told: toldDigests } : {},
     plan: nums.plan, read: nums.read, windows: nums.windows, extra: nums.extra, ...nums.spare ? { spare: nums.spare } : {},
     ...at >= 0 ? { at } : {}, next: Math.max(state.next, soonest), soonest, ...refused ? { refused } : {}, ...state.problem ? { problem: state.problem } : {}, ...state.until ? { until: state.until } : {},
@@ -147,8 +148,11 @@ interface Source {
   get(check: () => void, url: string, headers: Record<string, string>, body?: unknown): Promise<Response>;
 }
 
-/** What the hub lists; nothing where there is none. Or why nobody knows: it is still being asked, it does not tell, or it is lost which of its accounts are hidden (`hub`). */
-type Listed = readonly Source[] | "late" | "hub" | "hub_down" | "hub_refused";
+/** What the hub lists, nothing where there is none; `hidden`: the names by which somebody had hidden accounts there by then. */
+interface Told { sources: readonly Source[]; hidden: readonly string[] }
+/** That, or why nobody knows: it is still being asked, it does not tell, or it is lost which of its accounts are hidden (`hub`). */
+type Listed = Told | "late" | "hub" | "hub_down" | "hub_refused";
+const NOTHING: Told = { sources: [], hidden: [] };
 
 /** Which accounts are known by which marks: a mark says that it is still the same one, whatever its file in the hub is called. */
 type Marked = Iterable<readonly [name: string, marks: readonly string[]]>;
@@ -173,8 +177,10 @@ interface Known {
   was?: { problem: Limit["problem"]; until: number | undefined } | undefined;
   /** The hub that has it too, by its address and key. */
   hub: string | null;
-  /** The hub that had told what it has when this was looked at last: since then it is known by its names whether somebody has hidden it there. */
+  /** The hub that had told what it has when this was looked at last. */
   listed: string | null;
+  /** By digest, the names of those that somebody had hidden there by then: none of them is this one, but for its own names. */
+  others: readonly string[];
   /** The digests of its names of then, as long as they are known from disk alone. */
   nameDigests?: readonly string[] | undefined;
   /** Where it stands among those that nobody has put in an order. */
@@ -239,8 +245,8 @@ export class Limits {
   #hubNow: string | null = null;
   /** What it is asked for just now: whoever looks meanwhile takes the same answer. */
   #listing: { hub: string; listed: Promise<Listed> } | null = null;
-  /** Why it did not tell the last time, the same for the log, and by which marks those are known that somebody has hidden there. */
-  #hubFault: { problem: "hub" | "hub_down" | "hub_refused"; note: string; marks: Readonly<Record<string, readonly string[]>> } | null = null;
+  /** Why it did not tell the last time, and the same for the log. */
+  #hubFault: { problem: "hub" | "hub_down" | "hub_refused"; note: string } | null = null;
   /** The names under which somebody was hidden, by whose they were: hidden they stay under another name too. */
   #hiders = new Map<string, readonly string[]>();
   /** Last readings and maker backoff times persisted by digest across restarts. */
@@ -266,7 +272,7 @@ export class Limits {
     if (!has && saved.soonest <= Date.now()) return undefined;
     const last: Limit = { kind: "limit", id, agent, account: account.name, plan: saved.plan, read: saved.read, windows: saved.windows, extra: saved.extra, ...saved.spare ? { spare: saved.spare } : {}, problem: null };
     const problem = saved.problem ?? null, until = saved.until, now = this.#hubNow && digestOf(this.#hubNow), hubOf = (digest: string | undefined): string | null => digest === now ? this.#hubNow : null;
-    return { limit: { ...last, problem, ...until ? { until } : {} }, last, problem, until, at: saved.at ?? saved.read ?? 0, next: saved.next, soonest: saved.soonest, ...saved.refused ? { refused: saved.refused } : {}, ...!has ? { backoff: saved.soonest } : {}, names: [], whose: who, told: [], toldDigests: saved.told ?? [], hub: hubOf(saved.hub), listed: hubOf(saved.listed ?? saved.hub), nameDigests: saved.names ?? [], place: 0, gone: false };
+    return { limit: { ...last, problem, ...until ? { until } : {} }, last, problem, until, at: saved.at ?? saved.read ?? 0, next: saved.next, soonest: saved.soonest, ...saved.refused ? { refused: saved.refused } : {}, ...!has ? { backoff: saved.soonest } : {}, names: [], whose: who, told: [], toldDigests: saved.told ?? [], hub: hubOf(saved.hub), listed: hubOf(saved.listed ?? saved.hub), others: saved.others ?? [], nameDigests: saved.names ?? [], place: 0, gone: false };
   }
 
   #save(dropped?: ReadonlySet<string>): void {
@@ -276,7 +282,8 @@ export class Limits {
     for (const [key, entry] of disk.entries) if (keep(entry) && !dropped?.has(key)) out[key] = entry;
     for (const [key, entry] of this.#saved) if (keep(entry) && !dropped?.has(key)) out[key] = out[key] ? mergeSaved(entry, out[key]) : entry;
     for (const [id, known] of this.#known) {
-      if (known.placeholder) continue;
+      // of one that nobody was asked about yet nothing is known, and what is on disk may be of the hub's account by that address
+      if (known.placeholder || known.at === undefined) continue;
       const kept = keptOf(known), { whose, names, next, soonest } = known;
       const has = !!kept && (hasNumbers(kept) || kept.read !== null);
       // never cache an empty failure that has no maker-requested backoff
@@ -286,7 +293,7 @@ export class Limits {
       const toldDigests = [...new Set([...known.told.map(digestOf), ...known.toldDigests ?? []])];
       const key = digestOf(id), agent = kept?.agent, hub = known.hub ? digestOf(known.hub) : undefined;
       const mine: SavedData = {
-        ...agent ? { agent } : {}, ...hub ? { hub } : {}, ...known.listed ? { listed: digestOf(known.listed) } : {},
+        ...agent ? { agent } : {}, ...hub ? { hub } : {}, ...known.listed ? { listed: digestOf(known.listed), ...known.others.length > 0 ? { others: [...known.others] } : {} } : {},
         whose: whose.map(digestOf), ...names.length > 0 ? { names: [...new Set([...names.map(digestOf), ...known.nameDigests ?? []])] } : {}, ...toldDigests.length > 0 ? { told: toldDigests } : {},
         plan: kept?.plan ?? null, read: kept?.read ?? null, windows: kept?.windows ?? [], extra: kept?.extra ?? null,
         ...kept?.spare ? { spare: kept.spare } : {}, ...known.at ? { at: known.at } : {}, next, soonest, ...known.refused ? { refused: known.refused } : {}, ...problem ? { problem } : {}, ...until ? { until } : {},
@@ -364,18 +371,34 @@ export class Limits {
   }
 
   /**
-   * Whether somebody has hidden it, by whichever of its names; "maybe" where they have hidden an account of its agent in the hub, and nobody knows
-   * yet whether that is this one: until then it is neither shown nor asked about. Where the hub does not tell, the addresses do that those had there.
+   * Those that somebody has hidden in the hub, by their names there, each with the marks that it is known by: a file may have got another name since.
+   * The host writes that down at the very moment. Of one that is missing it is lost which account that is.
    */
-  #isOut(id: string, { names, told, toldDigests, nameDigests, whose, listed }: Known, hidden = this.hidden()): boolean | "maybe" {
+  #hiddenThere(hub = this.#hubNow): ReadonlyMap<string, readonly string[]> {
+    let written: z.infer<typeof HubHidden> | undefined;
+    try { written = HubHidden.safeParse(JSON.parse(readFileSync(join(this.folder, "cliproxy-hidden.json"), "utf8"))).data; } catch { /* nobody has hidden any, or it is damaged */ }
+    if (!written || written.partial?.includes("*")) return new Map();
+    // another hub counts its accounts anew
+    const { accounts, keys, partial } = written, isOther = !!written.hub && hub !== null && written.hub !== digestOf(hub);
+    return new Map(keys.filter((key) => !partial?.includes(key)).map((key) => [key, (accounts[key] ?? []).filter((mark) => !(isOther && mark.startsWith("index:")))]));
+  }
+
+  /**
+   * Whether somebody has hidden it, by whichever of its names; "maybe" where they have hidden an account of its agent in the hub, and nobody knows
+   * yet whether that is this one: until then it is neither shown nor asked about. Of those that the hub has not told of since, the marks say whose they are.
+   */
+  #isOut(id: string, { names, told, toldDigests, nameDigests, whose, listed, others }: Known, hidden = this.hidden()): boolean | "maybe" {
     if (!hidden || this.#isHidden([...names, ...told, ...whose.flatMap((one) => this.#hiders.get(one) ?? [])], toldDigests, hidden)) return true;
     const [agent, address, workspace] = id.split("|"), keys = this.#hubNow === null ? [] : [...hidden].filter((key) => key.startsWith(`${agent}:cliproxy:`));
     if (nameDigests && keys.some((key) => nameDigests.includes(digestOf(key)))) return true;
-    if (keys.length === 0 || listed === this.#hubNow) return false;
-    if (!this.#hubFault) return "maybe";
+    const isListed = listed === this.#hubNow, open = isListed ? keys.filter((key) => !others.includes(digestOf(key))) : keys;
+    if (open.length === 0) return false;
+    if (!isListed && !this.#hubFault) return "maybe";
     // one mark is the address, and in another one it is a text. With a workspace it may be another one of the same person
-    const { marks } = this.#hubFault, all = keys.map((key) => marks[key] ?? []), text = JSON.stringify(JSON.stringify(address)).slice(1, -1);
-    if (all.flat().some((mark) => mark.toLowerCase() === `email:${agent}:${address}` || mark.toLowerCase().includes(text))) return !workspace || "maybe";
+    const there = this.#hiddenThere(), all = open.map((key) => there.get(key) ?? []), marks = all.flat(), text = JSON.stringify(JSON.stringify(address)).slice(1, -1);
+    if (marks.some((mark) => mark.toLowerCase() === `email:${agent}:${address}` || mark.toLowerCase().includes(text))) return !workspace || "maybe";
+    // of one without a name only the digests of its marks are known
+    if (marks.some((mark) => toldDigests?.includes(digestOf(mark)))) return true;
     return all.some(({ length }) => length === 0) && "maybe";
   }
 
@@ -388,8 +411,7 @@ export class Limits {
         told = error instanceof Fault && error.problem === "hub_refused" ? "hub_refused" : "hub_down";
         note = `the hub does not tell (${kindOf(error)})`;
       }
-      const marks = typeof told === "string" ? (await readJson(join(this.folder, "cliproxy-hidden.json"), HubHidden))?.accounts ?? {} : {};
-      if (hub === this.#hubNow) this.#hubFault = typeof told === "string" ? { problem: told, note, marks } : null;
+      if (hub === this.#hubNow) this.#hubFault = typeof told === "string" ? { problem: told, note } : null;
       return told;
     };
     const now: { hub: string; listed: Promise<Listed> } = { hub, listed: ask().finally(() => { if (this.#listing === now) this.#listing = null; }) };
@@ -402,7 +424,7 @@ export class Limits {
     this.#load();
     const notes: string[] = [], at = await readJson(join(this.folder, "cliproxy.json"), Hub), hub = at && `${at.url}\0${at.management_key}`;
     if (hub !== this.#hubNow) [this.#hubNow, this.#hubFault] = [hub, null];
-    const listing = at && hub ? this.#list(at, hub) : Promise.resolve<Listed>([]);
+    const listing = at && hub ? this.#list(at, hub) : Promise.resolve<Listed>(NOTHING);
     const found = (await Promise.all(AGENTS.map(async ({ id: agent, limits }, nth) => {
       this.#here.set(agent, await this.#turns.take(agent, () => this.#own(agent, notes)));
       const first = new Map<string, Promise<Tried | undefined>>();
@@ -418,12 +440,12 @@ export class Limits {
         if (listed === "late") this.#save();
         return accounts;
       };
-      const listed = limits?.inHub && hub ? await Promise.race([listing, Promise.resolve("late" as const)]) : [], now = looks(listed);
+      const listed = limits?.inHub && hub ? await Promise.race([listing, Promise.resolve("late" as const)]) : NOTHING, now = looks(listed);
       return listed === "late" ? (await Promise.all([now, listing.then(looks)]))[1] : await now;
     }))).flat(), listed = await listing;
     // accounts removed from a live hub are dropped from disk, except when the list is empty or hidden matching was unknown
     const dropped = new Set<string>();
-    if (typeof listed !== "string" && listed.length > 0 && hub && hub === this.#hubNow) {
+    if (typeof listed !== "string" && listed.sources.length > 0 && hub && hub === this.#hubNow) {
       const hubDigest = digestOf(hub), present = new Set(found.map(([id]) => digestOf(id)));
       for (const [key, entry] of this.#saved) if (entry.hub === hubDigest && !present.has(key) && entry.soonest <= Date.now()) { this.#saved.delete(key); dropped.add(key); }
     }
@@ -436,10 +458,22 @@ export class Limits {
     ].join("; "));
   }
 
+  /**
+   * How one stands that is new here. Where the hub had one by this address whose maker wants to be left alone, so does this one's as long as nobody can
+   * tell whether that is the same one, and nothing else is known of it. Where that one was of somebody here, this is another one.
+   */
+  #anew(id: string, agent: string, account: string): Pick<Known, "limit" | "last" | "problem" | "until" | "next" | "soonest"> {
+    const saved = this.#saved.get(digestOf(id)), until = saved?.soonest ?? 0;
+    // the keys here tell whose they are by one of their names, the hub's by its marks
+    if (!saved?.hub || until <= Date.now() || saved.whose.some((one) => saved.names?.includes(one))) return { limit: null, last: null, problem: null, next: 0, soonest: 0 };
+    const last: Limit = { kind: "limit", id, agent, account, plan: null, read: null, windows: [], extra: null, problem: null };
+    return { limit: { ...last, problem: "slow_down", until }, last, problem: "slow_down", until, next: until, soonest: until };
+  }
+
   /** Takes in, all at once, which accounts of `agent` there are and by which names: who is hidden or signed in no more is out of the list, whatever is still on its way. Answers how each can be asked. */
   #meet(agent: string, nth: number, listed: Listed): Map<string, Source[]> {
-    const accounts = new Map<string, Source[]>(), hub = this.#hubNow, isKnown = typeof listed !== "string";
-    for (const source of [...this.#here.get(agent)!, ...isKnown ? listed.filter((source) => source.agent === agent) : []]) {
+    const accounts = new Map<string, Source[]>(), hub = this.#hubNow, isKnown = typeof listed !== "string", others = isKnown ? listed.hidden.filter((key) => key.startsWith(`${agent}:`)).map(digestOf) : [];
+    for (const source of [...this.#here.get(agent)!, ...isKnown ? listed.sources.filter((source) => source.agent === agent) : []]) {
       const { name, workspace, here } = source.account, one = `${agent}|${name.toLowerCase()}|${workspace ?? ""}${here ? `|${hostname()}` : ""}`;
       accounts.set(one, [...accounts.get(one) ?? [], source]);
     }
@@ -461,28 +495,28 @@ export class Limits {
         const digests = [...entry.names ?? [], ...entry.told ?? [], ...entry.whose];
         if (this.#isHidden([], digests)) continue;
         const base: Limit = { ...unnamed(agent, key), plan: entry.plan, read: entry.read, windows: entry.windows, extra: entry.extra, ...entry.spare ? { spare: entry.spare } : {} };
-        this.#known.set(base.id, { limit: { ...base, problem: listed }, last: base, problem: listed, was: { problem: entry.problem ?? null, until: entry.until }, next: entry.soonest, soonest: entry.soonest, names: [], whose: [], told: [], toldDigests: digests, hub, listed: hub, place: 2 * AGENTS.length, gone: false, placeholder: true });
+        this.#known.set(base.id, { limit: { ...base, problem: listed }, last: base, problem: listed, was: { problem: entry.problem ?? null, until: entry.until }, next: entry.soonest, soonest: entry.soonest, names: [], whose: [], told: [], toldDigests: digests, hub, listed: hub, others: entry.others ?? [], place: 2 * AGENTS.length, gone: false, placeholder: true });
       }
     }
     const all = [...accounts];
     for (const [i, [id, sources]] of all.entries()) {
       const { account, hub: isHubs } = sources[0]!, who = sources.flatMap((source) => source.whose), there = this.#known.get(id);
-      // the hub's marks may tell only now that it is known from disk. One that is being asked about just now is not asked about once more for that
-      const kept = there?.at === undefined && !this.#turns.isTaken(id) ? this.#restore(id, agent, account, who) ?? there : there;
       // somebody else, by the same address: neither the numbers nor the wait are theirs
-      const before = kept && who.some((one) => kept.whose.includes(one)) ? kept : undefined;
-      // whether it is the one that is known of the hub by that address, only the hub tells. Until then the names of both hide it
-      if (listed === "late" && kept?.hub === hub && !before) {
-        kept.names = [...new Set([...kept.names, ...sources.flatMap((source) => source.names)])];
+      const own = there && who.some((one) => there.whose.includes(one)) ? there : undefined;
+      // that it is known from disk the hub's marks may tell only now. One that is being asked about just now is not asked about once more for that
+      const before = own?.at !== undefined || this.#turns.isTaken(id) ? own : this.#restore(id, agent, account, who) ?? own;
+      // whether it is the one that is known of the hub by that address, be it from disk alone, only the hub tells. Until then the names of both hide it
+      if (listed === "late" && !before && hub !== null && (there ? there.hub === hub : this.#saved.get(digestOf(id))?.hub === digestOf(hub))) {
+        if (there) there.names = [...new Set([...there.names, ...sources.flatMap((source) => source.names)])];
         accounts.delete(id);
         continue;
       }
       // what the hub told of it the last time holds until it tells something else
       const last = !isKnown && hub !== null && before?.hub === hub ? before : undefined;
-      const known: Known = before ?? { limit: null, last: null, problem: null, next: 0, soonest: 0, names: [], whose: [], told: [], hub: null, listed: null, place: 0, gone: false };
+      const known: Known = before ?? { ...this.#anew(id, agent, account.name), names: [], whose: [], told: [], hub: null, listed: null, others: [], place: 0, gone: false };
       this.#known.set(id, Object.assign(known, {
-        names: [...new Set([...sources.flatMap((source) => source.names), ...last?.names ?? []])], whose: [...new Set([...who, ...last?.whose ?? []])], hub: last || sources.some((source) => source.hub) ? hub : null, ...isKnown && { listed: hub, nameDigests: undefined },
-        place: isHubs && isKnown ? AGENTS.length + listed.indexOf(sources[0]!) / listed.length : nth + i / all.length, gone: false,
+        names: [...new Set([...sources.flatMap((source) => source.names), ...last?.names ?? []])], whose: [...new Set([...who, ...last?.whose ?? []])], hub: last || sources.some((source) => source.hub) ? hub : null, ...isKnown && { listed: hub, others, nameDigests: undefined },
+        place: isHubs && isKnown ? AGENTS.length + listed.sources.indexOf(sources[0]!) / listed.sources.length : nth + i / all.length, gone: false,
       }));
       // the host keeps that of those in the hub, where another one may come into the place of a hidden one
       for (const source of sources.filter(({ hub }) => !hub)) {
@@ -621,7 +655,7 @@ export class Limits {
   }
 
   /** The accounts of the hub (CLIProxyAPI), which asks in our place. */
-  async #hub(hub: z.infer<typeof Hub>, secret: string): Promise<Source[] | "hub"> {
+  async #hub(hub: z.infer<typeof Hub>, secret: string): Promise<Told | "hub"> {
     const call = async (path: string, body?: unknown): Promise<unknown> => {
       if (this.#refused === secret) throw new Fault("hub_refused");
       const answer = await fetch(`${hub.url}/v8/management${path}`, {
@@ -632,20 +666,14 @@ export class Limits {
       if (!answer.ok) throw new Fault(body && AUTH_ERROR.test(await answer.text().catch(() => "")) ? "hub_signed_out" : body ? "hub" : "hub_down");
       return await answer.json();
     };
-    /**
-     * By which marks the hidden accounts are known: a file may have got another name since. Null where any of them may be
-     * a hidden one, as it is lost which that was, or where none is to be read.
-     */
-    const marked = async (): Promise<[name: string, marks: string[]][] | null> => {
-      const written = await readJson(join(this.folder, "cliproxy-hidden.json"), HubHidden), hidden = this.hidden();
-      if (!hidden || [...hidden].some((key) => key.includes(":cliproxy:") && (!written?.keys.includes(key) || written.partial?.some((one) => one === key || one === "*")))) return null;
-      // another hub counts its accounts anew
-      const other = !!written?.hub && written.hub !== digestOf(secret);
-      return Object.entries(written?.accounts ?? {}).map(([name, marks]) => [name, marks.filter((mark) => !(other && mark.startsWith("index:")))]);
+    /** Null where any of its accounts may be a hidden one, as it is lost which that was, or where none is to be read. */
+    const marked = (): ReadonlyMap<string, readonly string[]> | null => {
+      const there = this.#hiddenThere(secret), hidden = this.hidden();
+      return !hidden || [...hidden].some((key) => key.includes(":cliproxy:") && !there.has(key)) ? null : there;
     };
     const isHidden = (names: readonly string[]): boolean => this.#isHidden(names);
     // the host may find that out by what the hub lists
-    if (!this.lists && !await marked()) return "hub";
+    if (!this.lists && !marked()) return "hub";
     // asked anew each time: it gives an index that is free to somebody else
     const { files } = z.object({ files: z.array(z.unknown()) }).parse(await call("/credentials")), listed = files.flatMap((file) => {
       const { data } = HubFile.safeParse(file);
@@ -657,9 +685,9 @@ export class Limits {
     });
     const known = [...this.lists?.(digestOf(secret), listed.map(({ key, marks }) => ({ key, marks }))) ?? []];
     // somebody may have hidden one while the hub answered
-    const moved = await marked();
+    const moved = marked();
     if (!moved) return "hub";
-    return listed.map(({ data, of, key: id, marks }): Source => {
+    return { hidden: [...moved.keys()], sources: listed.map(({ data, of, key: id, marks }): Source => {
       const { provider: agent, auth_index: index, email } = data, name = email ?? data.name ?? index, workspace = agent === "codex" ? of : null;
       const noted = hubShown(agent, data.quota), state = hubState(data);
       const namesIn = (written: Marked): string[] => [id, ...[...written].filter(([, own]) => own.some((mark) => marks.includes(mark))).map(([key]) => key)];
@@ -670,13 +698,13 @@ export class Limits {
         async get(check, url, header) {
           if (state.auth) throw new Fault("hub_signed_out");
           // somebody may have hidden it under the name it had before
-          const written = await marked();
+          const written = marked();
           if (!written || isHidden(namesIn(written))) throw new Fault("failed");
           check();
           const answer = HubAnswer.parse(await call("/requests/api-call", { auth_index: index, method: "GET", url, header: { ...header, authorization: "Bearer $TOKEN$" } }));
           return new Response(answer.body, { status: answer.status_code, headers: Object.entries(answer.header ?? {}).filter(([name]) => name.toLowerCase() === "retry-after").map(([name, [value]]) => [name, value ?? ""]) });
         },
       };
-    });
+    }) };
   }
 }

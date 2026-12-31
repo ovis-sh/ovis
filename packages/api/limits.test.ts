@@ -289,6 +289,15 @@ there("leaves a maker alone also after an account was hidden, and gives nobody t
   later = 12 * 60_000;
   expect(await read(limits)).toEqual(["claude|one@example.com|, down"]);
   expect(asked.at(-1)).toStartWith("key-new ");
+  // and one that is known by its key alone
+  answers = () => new Response("", { status: 429, headers: { "retry-after": "3600" } });
+  for (const key of ["key-a", "key-b"]) {
+    await write(".grok/auth.json", { place: { key } });
+    later += 2 * 60_000;
+    await read(limits);
+    expect(asked.at(-1)).toStartWith(`${key} `);
+  }
+  rmSync(join(home, ".grok"), { recursive: true });
 });
 
 there("asks nobody to sign in again where Claude's maker refuses the numbers of a sign-in that holds, as a company's", async () => {
@@ -951,6 +960,12 @@ there("keeps out who is hidden by the row of the hub while that does not answer,
   await hides([]);
   expect(await started([key])).toEqual([" hub_down"]);
   expect(asked).not.toContain("Bearer key-one");
+  // nor whether that is all that was written of it
+  for (const lost of [key, "*"]) {
+    await write("ovis/cliproxy-hidden.json", { hub: null, accounts: { [key]: ["email:claude:someone@example.com"] }, keys: [key], blind: false, partial: [lost] });
+    expect(await started([key])).toEqual([" hub"]);
+  }
+  expect(asked).not.toContain("Bearer key-one");
   // another one
   await hides(["email:claude:someone@example.com"]);
   expect(await started([key])).toEqual(["One@example.com null"]);
@@ -992,6 +1007,10 @@ there("knows an account of the hub by the names it has there last, and takes no 
   await hides("claude:cliproxy:a.json");
   maker.mockImplementation((async (url: string) => { if (url.startsWith("http://hub")) throw new Error("ECONNREFUSED"); return Response.json(USAGE); }) as unknown as typeof fetch);
   expect(await names(new Limits(state, () => new Set(["claude:cliproxy:a.json"])))).toEqual(["one@example.com"]);
+  // and it has the number that a hidden one had in another hub
+  await write("ovis/cliproxy-hidden.json", { hub: "another", accounts: { "claude:cliproxy:c.json": ["index:claude:b.json"] }, keys: ["claude:cliproxy:c.json"], blind: false });
+  lists(file("b.json", "one@example.com"));
+  expect(await names(new Limits(state, () => new Set(["claude:cliproxy:c.json"])))).toEqual(["one@example.com"]);
 
   const { promise: waits, resolve: answers } = Promise.withResolvers<void>(), limits = new Limits(state, () => new Set());
   maker.mockImplementation((async (url: string, { body }: { body?: string }) => {
