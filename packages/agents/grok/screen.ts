@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { asProse, type Cell, cells, joined, linesOf, paragraphs, showsText, unsaidUnder } from "../screen.ts";
+import { asProse, type Cell, cells, isNamed, joined, linesOf, paragraphs, showsText, unsaidUnder } from "../screen.ts";
 
 /** The last line of the screen names the keys, and by that who has them: the line to write on, or a card over it. */
 const footOf = (lines: readonly string[]): string => (lines.findLast(Boolean) ?? "").trim();
@@ -144,6 +144,19 @@ export const typed = (screen: Screen): string | null => { const box = boxOn(scre
 export function input(screen: Screen): "empty" | "draft" | null {
   const text = typed(screen);
   return text === null ? null : text ? "draft" : "empty";
+}
+
+/** A row of its list, behind whatever signs. Its line begins with the side of its box, or with its sign where it has none. */
+const LISTED = /^ +[^\p{L}\p{N}/│]*\/([^\s/]+)(?= |$)/u;
+/**
+ * `Agent.takes`. Nobody has recorded that list: by its source (xai-grok-pager 1.0.45, `views/slash_dropdown.rs`) a paste opens it at once, with a `/` before each
+ * name, and Enter runs the first one. So nothing is pressed where no row came up, but for a command that it is known to have. A path opens none.
+ */
+export function takes(screen: Screen, name: string, isWhole: boolean, before: Screen): number | null {
+  if (name.includes("/")) return null;
+  const had = new Set(linesOf(before)), [first] = linesOf(screen).flatMap((line) => had.has(line) ? [] : LISTED.exec(line)?.[1] ?? []);
+  // of a plugin's `team:deploy` the last part is enough
+  return first !== undefined ? Number(isNamed(first, name, isWhole) || first.endsWith(`:${name}`)) : isWhole ? null : 0;
 }
 
 /** With `--minimal` the last line tells how many messages wait, and nothing else does. */

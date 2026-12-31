@@ -1,8 +1,8 @@
 import { expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
 import { sameQuestion } from "../index.ts";
-import { press, question, queued, stop } from "./screen.ts";
+import { press, question, queued, stop, takes } from "./screen.ts";
 
 const recorded = (name: string): string => readFileSync(new URL(`recordings/1.0.92-${name}.ansi`, import.meta.url), "utf8");
 const option = (...ids: string[]): Choice => ({ options: ids, text: null });
@@ -53,4 +53,10 @@ it("counts the messages that wait where it draws no box, by its last line", () =
 it("stops Grok only while it works, as the key quits it at rest", () => {
   expect(["queued", "approve"].map((name) => stop(recorded(name)))).toEqual(["ctrl+c", "ctrl+c"]);
   expect(["first", "draft", "suggestion", "resume"].filter((name) => stop(recorded(name)))).toEqual([]);
+});
+
+it("takes a command that nobody knows for none of its own where no list came up, whatever stood there before", () => {
+  const all = readdirSync(new URL("recordings", import.meta.url)).filter((name) => name.endsWith(".ansi")).map((name) => readFileSync(new URL(`recordings/${name}`, import.meta.url), "utf8"));
+  expect(all.length).toBeGreaterThan(20);
+  for (const screen of all) expect([takes(screen, "save", false, screen), takes(screen, "quit", true, screen)]).toEqual([0, null]);
 });

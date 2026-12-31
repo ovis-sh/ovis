@@ -10,6 +10,6 @@ export const opencode: Agent = {
   start: ({ model, resume }) => ["opencode", ...model ? ["--model", model] : [], ...resume ? ["--session", resume] : []],
   first: ["--prompt"],
   permissions: { on: ["--auto"] },
-  question, press, input, typed, unsaid, isUp, background: {}, shell: "", commands, takes, hasRow, queueKey: "ctrl+x enter", queued, stop: () => "esc esc", /* a clock for each, which nothing ends: packages/tui/src/component/prompt/index.tsx */ forgets: 5_000, records, limits, tells,
+  question, press, input, typed, unsaid, isUp, background: {}, shell: "", commands, takes, opensList: true, writesDown: true, hasRow, queueKey: "ctrl+x enter", queued, stop: () => "esc esc", /* a clock for each, which nothing ends: packages/tui/src/component/prompt/index.tsx */ forgets: 5_000, records, limits, tells,
   topic: (title) => title.replace(/^OC \| /, ""),
 };

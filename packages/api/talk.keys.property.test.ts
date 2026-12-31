@@ -141,8 +141,8 @@ it("has OpenCode carry out what is sent as a command wherever it has that, also 
   const none = listed.split("\n").flatMap((row) => row.includes("/effort") ? [row.replace(" /effort      ", " No matching c").replace(" Switch model variant", "ommands".padEnd(21))] : / \/[a-z]{3,} +/.test(row) ? [] : [row]).join("\n");
   /** `row`: what is chosen in its list, null where that has nothing, undefined where none is open; `isTwo`: the next one is called so too. */
   const shows = (line: string, row?: string | null, isTwo = false): string => !line ? idle : (row === undefined ? pasted.replace(/(?<=m {0,2})hi(?![a-z])/, () => line) : (row === null ? none : (isTwo ? listed.replace(" /effort      ", () => ` /${row}`.padEnd(14)) : listed).replace(" /models       Switch model", (all) => ` /${row}${" ".repeat(Math.max(0, all.length - 2 - Bun.stringWidth(row)))}`)).replace(/\/mo(?![a-z])/g, () => line));
-  expect([shows("/hello", "hello"), shows("/hello", "clear"), shows("/hello", null), shows("/hello")].map((screen) => [screen.includes("/hello"), opencode.input!(screen), opencode.takes!(screen, "hello")])).toEqual([[true, "draft", 1], [true, "draft", 0], [true, "draft", 0], [true, "draft", null]]);
-  expect(opencode.takes!(shows("/status", "status", true), "status")).toBe(2);
+  expect([shows("/hello", "hello"), shows("/hello", "clear"), shows("/hello", null), shows("/hello")].map((screen) => [screen.includes("/hello"), opencode.input!(screen), opencode.takes!(screen, "hello", false, "")])).toEqual([[true, "draft", 1], [true, "draft", 0], [true, "draft", 0], [true, "draft", null]]);
+  expect(opencode.takes!(shows("/status", "status", true), "status", true, "")).toBe(2);
   // a program that is a script says no version on Windows
   const saysVersion = process.platform !== "win32", every = [...new Set([...Object.values(VERSIONS).flatMap(({ atOnce, takes }) => [...atOnce, ...takes]), ...SERVED, SKILL, ...LACKS])], TOLD = ["init", "hello", "shop:deploy", "rename", "btw", "side", "cd", "models", SKILL, ...BOTH, UNREAD, ...LACKS];
   try {

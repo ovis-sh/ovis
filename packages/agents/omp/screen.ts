@@ -1,7 +1,7 @@
 import type { Runs } from "../../wire/v1.ts";
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
 import { fullOf } from "../pi/models.ts";
-import { asProse, type Cell, cells, joined, linesOf, paragraphs, SENDS, showsText, UNREADABLE, unwrapped } from "../screen.ts";
+import { asProse, type Cell, cells, isNamed, joined, linesOf, paragraphs, SENDS, showsText, UNREADABLE, unwrapped } from "../screen.ts";
 import { answersIn, type Box, boxOn, POINTER, type Row } from "./box.ts";
 
 /** A question, and how it stands. */
@@ -211,6 +211,11 @@ function lineOn(lines: readonly string[]): { top: number; from: number; to: numb
  */
 const listAt = (lines: readonly string[]): number => lines.findLastIndex((line, at) => /^[❯\uf054>] /.test(line) && !lines.slice(at).some(isRule)
   && (isRule(lines[at - 1]) ? /^(?:─{4,}.*─|-{4,}.*-)$/.test(lines[at - 3] ?? "") && /^(?:❯ | )\/\S*$/.test(lines[at - 2]!) : /^(?:(?:╰─|[❯▎▐]) \/\S*(?: +(?:─╯|▌))?|\+- \/\S* +-\+)$/.test(lines[at - 1] ?? "")));
+/** `Agent.takes`. A sign may stand before the name. One that it has is its own best match. Since 19.3.0 a paste opens that list no more. */
+export function takes(screen: Screen, name: string, isWhole: boolean): number | null {
+  const lines = linesOf(screen), at = isWhole ? -1 : listAt(lines);
+  return at < 0 ? null : Number(isNamed(/^. *(?:[^\p{L}\p{N}\s]\S* +)?(\S*)/u.exec(lines[at]!)![1]!, name, false));
+}
 /** Its status begins with omp's own sign, another one in each of its three sets, behind the frame of a box or the round end of a band. */
 const SIGN = /^(?:[╭+][─-]+|\ue0b6)? *(?:π|\u{f0d57}|pi(?=[ -]))/u;
 /** The faint colour that this has while it rests: a hint has it too, and all that omp proposes. */

@@ -174,14 +174,19 @@ const opencode: Drawing = {
   },
 };
 
+/** Its list was never recorded: here it stands as its source draws it, xai-grok-pager 1.0.45. */
+function grokList(view: View): string[] {
+  const room = view.columns - 8, edge = "─".repeat(room), list = offered(view, 8, (name, what, isAt) => `    ${rowOf(room, [[isAt ? "1;38;2;225;225;225;48;2;54;58;79" : "38;2;225;225;225;48;2;24;24;27", `${isAt ? "❯" : " "} /${name}`], [`38;2;120;120;130;48;2;${isAt ? "54;58;79" : "24;24;27"}`, `  ${what}`]], true)}    `);
+  return list.length > 0 ? [`  ${edge}─${list.length}──  `, ...list, `  ${edge}────  `] : [];
+}
 /** A bar stands beside a line that has more rows than room. */
 const grok: Drawing = {
   agent: "grok", of: "1.0.116",
   line: (held, { columns, rows }) => last(wrapped(text(held, "    ", asGrok), columns - 11), Math.max(3, Math.floor(rows * 0.45))),
-  screen({ columns, over }, _, line) {
-    const room = columns - 6, side = sgr("38;2;80;80;88", "│"), rows = line?.rows ?? [""];
+  screen(view, _, line) {
+    const { columns, over } = view, room = columns - 6, side = sgr("38;2;80;80;88", "│"), rows = line?.rows ?? [""], edge = "─".repeat(room);
     const box = rows.map((row, at) => `  ${side}${at === 0 ? " ❯ " : "   "}${tinted(padded(row, room - 5), "38;2;225;225;225", "38;2;200;200;200;48;2;17;17;17")}${line?.cut && at > 0 ? "█ " : "  "}${side}  `);
-    return [...over.map((row) => `     ${row}`), "", `  ╭${"─".repeat(room)}╮  `, ...box, `  ╰${"─".repeat(room - 8)} Stub ─╯  `, "", line ? "  Enter:send  │  Alt+Enter:newline  │  Shift+Tab:mode  │  Ctrl+x:shortcuts" : "  Shift+Tab:mode  │  Ctrl+x:shortcuts", ""];
+    return [...over.map((row) => `     ${row}`), "", ...grokList(view), `  ╭${edge}╮  `, ...box, `  ╰${"─".repeat(room - 8)} Stub ─╯  `, "", line ? "  Enter:send  │  Alt+Enter:newline  │  Shift+Tab:mode  │  Ctrl+x:shortcuts" : "  Shift+Tab:mode  │  Ctrl+x:shortcuts", ""];
   },
 };
 const grokMinimal: Drawing = {

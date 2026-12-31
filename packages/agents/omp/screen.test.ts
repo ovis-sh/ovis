@@ -1,7 +1,8 @@
 import { expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
-import { input, press, question, queued } from "./screen.ts";
+import { hasRow } from "./commands.ts";
+import { input, press, question, queued, takes } from "./screen.ts";
 
 const recorded = (name: string): string => readFileSync(new URL(`recordings/${name}`, import.meta.url), "utf8");
 const option = (...ids: string[]): Choice => ({ options: ids, text: null });
@@ -49,4 +50,15 @@ it("asks nothing where part of a question is out of sight or a note has the keys
 it("counts the messages that wait, by what they wait for", () => {
   const waits = recorded("19.4.5-queued.ansi");
   expect([queued(waits), queued(waits.replace("to edit", "")), queued(recorded("18.14.0-draft.ansi"))]).toEqual([2, 0, 0]);
+});
+
+it("tells which command the pointer of its open list is at, whatever sign stands before that, and leaves alone what it has itself", async () => {
+  const open = recorded("18.14.0-slash.ansi"), own = "⬢  model             Model: none selected";
+  for (const name of readdirSync(new URL("recordings", import.meta.url)).filter((name) => /\.(?:ansi|txt)$/.test(name))) expect([name, takes(recorded(name), "mo", false)]).toEqual([name, name === "18.14.0-slash.ansi" ? 1 : null]);
+  expect(["model", "mode", "modelpreset", "move", "Model:", "none"].map((name) => takes(open, name, false))).toEqual([1, 1, 0, 0, 0, 0]);
+  // one that somebody has added has no sign, and says of itself what they like
+  expect(["restart", "start"].map((name) => takes(open.replace(own, "restart  start all of it anew".padEnd(own.length)), name, false))).toEqual([1, 0]);
+  const running = { folder: "/none", processes: [], session: null };
+  expect(await Promise.all(["model", "exit", "force:write", "forced", "nobodys"].map((name) => hasRow(name, running, true)))).toEqual(["own", "own", "own", null, null]);
+  expect(takes(open, "exit", true)).toBeNull();
 });
