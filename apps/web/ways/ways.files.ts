@@ -840,6 +840,38 @@ export const FILE_WAYS: Ways = {
     const { y, height } = (await image.boundingBox())!;
     ok(y >= 0 && y + height <= room.height, JSON.stringify([y, height]));
   } },
+  "whatever a swipe led to is seen alone once it has come to rest, and the one beside it lies over it in no picture (#NEW)": { size: { width: 1700, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk(given) {
+    const { page } = given, { box, goes } = await pictures(given);
+    await goes("b.svg");
+    await see(box.getByRole("img", { name: "b.svg" }));
+    // where each of them is as a picture is drawn: a new observer is told after all else of that frame
+    await page.evaluate(() => {
+      const drawn: number[][] = [];
+      const frame = (): void => {
+        requestAnimationFrame(frame);
+        const last = new ResizeObserver(() => { last.disconnect(); drawn.push([...document.querySelectorAll("[data-box]:not([hidden]) [data-card], [data-slide]")].filter((one) => getComputedStyle(one).visibility === "visible").map((one) => Math.round(one.getBoundingClientRect().x))); });
+        last.observe(document.body);
+      };
+      Object.assign(globalThis, { drawn });
+      requestAnimationFrame(frame);
+    });
+    /** Both are seen on the way of a swipe, and in no picture two of them in one place. */
+    const swipes = async (far: number, to: Locator): Promise<void> => {
+      await page.evaluate("drawn.splice(0)");
+      await swipe(page, far);
+      await until(() => page.evaluate<boolean>("drawn.some((all) => all.length > 1)"));
+      await rests(page);
+      await see(to);
+      deepEqual((await page.evaluate<number[][]>("drawn")).filter((all) => new Set(all).size < all.length), []);
+    };
+    const at = (await box.boundingBox())!, large = (name: string): Locator => page.getByRole("dialog", { name });
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await swipes(-500, box.getByRole("img", { name: "a.svg" }));
+    // and so it is over the whole window
+    await box.getByRole("button", { name: "View larger" }).click();
+    await see(large("a.svg").getByText("1 / 2"));
+    await swipes(1_000, large("b.svg").getByText("2 / 2"));
+  } },
   "a picture in a file box is copied with one press": { on: "chromium", async walk({ page, pc, open }) {
     pc.files.set(`${SHOP}/chart.svg`, '<svg xmlns="http://www.w3.org/2000/svg" width="210" height="100"><rect width="210" height="100" fill="teal"/></svg>');
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
