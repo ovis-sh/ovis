@@ -116,7 +116,8 @@ const odd: { of: string; text: string }[] = [
   { of: "claude 2.1.358", text: "\x1b[31mred\x1b[0m" },
 ];
 it("gives each agent there is its message, and a command as well while its list of those is open (#8910)", async () => {
-  const view: View = { columns: 100, rows: 40, over: ["Fix the login"], offers: [["compact", "Summarize what was said"], ["compare", "Look at two files"], ["model", "Switch model"]] };
+  // what a command does may be told in the words by which a dialog is known
+  const view: View = { columns: 100, rows: 40, over: ["Fix the login"], offers: [["compact", "Summarize what was said"], ["compare", "Look at two files, esc to cancel"], ["model", "What is it   esc"]] };
   for (const { id, ...agent } of AGENTS) {
     const readsLine = "input" in agent, drawings = DRAWINGS.filter(({ agent }) => agent === id);
     // whoever tells its line has a drawing: what is said here of those is said of every agent
