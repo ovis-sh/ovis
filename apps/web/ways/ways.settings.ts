@@ -242,6 +242,37 @@ export const SETTINGS_WAYS: Ways = {
     await page.keyboard.press("Enter");
     ok((await tells()).includes("composer_pick"));
   } },
+  "the small window of the desktop app tells what is done in it as done on a computer, and nothing before somebody has it before them": { ...DESKTOP, size: { width: 360, height: 480 }, async walk({ page, pc, open }) {
+    // as the app hands itself to that page (apps/desktop/src/preload.ts), which it keeps out of sight
+    await page.addInitScript(() => {
+      const does = (): void => {}, no = async (): Promise<boolean> => false;
+      Object.assign(globalThis, { isUp: false, ovisApp: { version: "0.6.0", window: "tray", alert: no, takeBack: does, isSeen: no, tell: does, show: does, onOpen: does, tray: { fits: does, hide: does, quit: does, onUpdate: does, update: does } } });
+      Object.defineProperty(document, "hidden", { get: () => !(globalThis as unknown as { isUp: boolean }).isUp });
+    });
+    const turns = (isUp: boolean): Promise<void> => page.evaluate((isUp) => { Object.assign(globalThis, { isUp }); document.dispatchEvent(new Event("visibilitychange")); }, isUp);
+    pc.counting = { untold: true, since: null };
+    await open("/tray");
+    const opens = page.getByRole("button", { name: "Open Ovis" });
+    await see(opens);
+    await page.waitForLoadState("networkidle");
+    equal(pc.told.length, 0);
+    await turns(true);
+    await until(() => pc.told.length > 0);
+    deepEqual([...pc.told], [{ opened: "desktop-app", width: "wide" }]);
+    // what is counted is said in the large window, where there is room for it
+    await Bun.sleep(1_500);
+    equal(await page.getByRole("status", { name: "Anonymous usage counts" }).count(), 0);
+    equal(pc.told.length, 1);
+    pc.counting = { untold: false, since: 1 };
+    await turns(false);
+    await turns(true);
+    await until(() => pc.told.length > 2);
+    await opens.click();
+    await turns(false);
+    await until(() => pc.told.some(({ used }) => used?.length));
+    deepEqual([pc.told.flatMap(({ used }) => used ?? []), new Set(pc.told.map(({ width }) => width))], [["tray_open"], new Set(["wide"])]);
+    ok(pc.told.some(({ shown }) => shown?.includes("tray_quit")), "what stood there was not told");
+  } },
   "what somebody types stays in its field though the page is drawn anew in that very moment": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     // as the answer to a request that had to wait: the settings are told of anew before the field's own page hears of the letter

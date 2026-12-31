@@ -351,7 +351,7 @@ describe("telemetry receiver: active", () => {
     expect(rows).toHaveLength(1);
   });
 
-  const usage: TelemetryUsage = { surfaces: ["browser", "mobile-pwa"], ingress: ["local", "tailscale"], prompt_answers: 3, alerts_delivered: 2, alerts_opened: 1 };
+  const usage: TelemetryUsage = { surfaces: ["browser", "desktop-app", "mobile-pwa"], ingress: ["local", "tailscale"], prompt_answers: 3, alerts_delivered: 2, alerts_opened: 1 };
 
   test("active: readActive takes a message with the day's usage, and an older sender's without it", () => {
     expect(readActive({ ...active, usage }, now)?.usage).toEqual(usage);

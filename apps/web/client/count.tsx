@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { LIST, NOTICE } from "../../../packages/wire/counted.ts";
 import type { Counting, Told } from "../../../packages/wire/v1.ts";
+import { desktop, inTray } from "./desktop.ts";
 import { within } from "./outbox.ts";
 import { TOOL } from "./parts.tsx";
 import { recall, remember } from "./remember.ts";
@@ -29,10 +30,11 @@ const LOOKS = 12;
 /** So many names go at once: the PC takes no more. */
 const MOST = 100;
 
-/** The kind of screen this is, as today's client tells them apart. */
+/** The kind of screen this is. */
 function kindOfScreen(): string {
   const { userAgent, maxTouchPoints } = navigator;
   if (APP) return APP;
+  if (desktop) return "desktop-app";
   if (/\bOvisMac\//.test(userAgent)) return "mac-app";
   const phone = /Android|iPhone|iPad|iPod|Mobile/i.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1);
   const installed = ["standalone", "minimal-ui", "window-controls-overlay"].some((mode) => matchMedia(`(display-mode: ${mode})`).matches) || (navigator as { standalone?: boolean }).standalone === true;
@@ -124,9 +126,9 @@ async function tell(more: Pick<Told, "seen" | "off"> = {}): Promise<boolean> {
 function forget(): void { uses.length = 0; shown.clear(); }
 
 let box: HTMLElement | null = null;
-/** Behind the page and before the panels that come over it, which then hide it as they hide the page. */
+/** Behind the page and before the panels that come over it, which then hide it as they hide the page. In the small window of the desktop app there is no room for it: the large one shows it. */
 function show(): void {
-  if (box) return;
+  if (box || inTray) return;
   box = document.createElement("div");
   document.getElementById("root")!.after(box);
   createRoot(box).render(<Notice />);

@@ -66,6 +66,10 @@ export async function begin(root: Root, app: OvisApp, tray: Tray): Promise<void>
   alertTrouble().catch(warn);
   useCard.get().catch(warn);
   letters().catch(warn);
+  // it is there from the app's start: only once somebody has it before them is it used
+  const seen = (): void => { if (document.hidden) return; document.removeEventListener("visibilitychange", seen); later(() => import("./count.tsx")).want(); };
+  document.addEventListener("visibilitychange", seen);
+  seen();
   root.render(<StrictMode><Held as="page"><Window {...{ all, outbox, drafts, read, app, tray }} /></Held></StrictMode>);
 }
 

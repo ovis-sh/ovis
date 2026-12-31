@@ -237,10 +237,10 @@ export function telemetryHarnesses(value: unknown): TelemetryHarness[] | null {
 }
 
 /**
- * The kind of screen a visit opened the app on (apps/web/client/count.tsx): the iOS, Android and
- * Mac apps, an installed web app on a phone or a computer, or a browser tab on either.
+ * The kind of screen a visit opened the app on (apps/web/client/count.tsx): the desktop app, the iOS and
+ * Android apps, the Mac app from before the desktop app, an installed web app on a phone or a computer, or a browser tab on either.
  */
-export const TELEMETRY_SURFACES = ["android-app", "browser", "ios-app", "mac-app", "mobile-browser", "mobile-pwa", "pwa"] as const;
+export const TELEMETRY_SURFACES = ["android-app", "browser", "desktop-app", "ios-app", "mac-app", "mobile-browser", "mobile-pwa", "pwa"] as const;
 export type TelemetrySurface = typeof TELEMETRY_SURFACES[number];
 
 /**

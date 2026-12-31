@@ -46,7 +46,8 @@ test("the new client's uses are counted by the width of the screen that says so,
   counts.used(from("wide"), ["view_terminal_claude"]);
   for (const screen of [undefined, "400"]) counts.used(from(screen), ["chat_send"]);
   expect(today()).toMatchObject({ narrow: { counts: { chat_send: 2, composer_attach: 1 }, shown: ["chat"] }, wide: { counts: { view_terminal_claude: 1 }, shown: [] }, old: null });
-  expect(visits).toEqual([{ surface: "mobile-pwa", ingress: "relay", next: true }]);
+  counts.opened(from("wide"), "desktop-app");
+  expect(visits).toEqual([{ surface: "mobile-pwa", ingress: "relay", next: true }, { surface: "desktop-app", ingress: undefined, next: true }]);
 });
 
 test("an answer from its card is one of Ovis, and an alert it sent or that was tapped counts as today's do", () => {
