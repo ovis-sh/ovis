@@ -5,9 +5,9 @@ import type { Agent, Claim, Picture, Records } from "../agents/agent.ts";
 import { displayRecords, mainAgyRecord } from "../agents/agy/records.ts";
 import { agentOf } from "../agents/index.ts";
 import { KNOWN, typedByCore } from "../agents/jsonl.ts";
-import type { GoesOn } from "../agents/work.ts";
+import { asksWithin, type GoesOn } from "../agents/work.ts";
 import { type Chat, type Detail, type Entry, type Finds, isWord, limitIn, type Runs, type Task, type Work } from "../wire/v1.ts";
-import { belongs, holds, standsIn, without } from "./belongs.ts";
+import { askedOf, belongs, holds, standsIn, without } from "./belongs.ts";
 import { besideFiles } from "./names.ts";
 import type { AgyDisplay, Running, Runtime } from "./runtime.ts";
 import { search } from "./search.ts";
@@ -611,20 +611,28 @@ export class Chats {
     return new Map(marks.flat());
   }
 
-  /** The whole of what a dialog shows only a part of, or a `plan` as it stands now: from the record's call that has no answer yet and holds that part. null where two do. `changed`: since that call. */
+  /**
+   * The whole of what a dialog shows only a part of, or a `plan` as it stands now: from the call without an answer that it asks for. null where nothing says for certain which one that is, or it may
+   * be one that no record has. `changed`: since that call.
+   */
   async whole(pane: string, part: string, plan = false): Promise<{ text: string; changed: boolean } | null> {
-    const { chat } = await this.find(pane, "", true);
+    const { chat, processes } = await this.find(pane, "", true);
     if (!chat?.sure) return null;
-    const found = new Map<string, boolean>();
-    for (const entry of (await chat.records.read(chat.record))!.entries) {
-      if (entry.type !== "tool" || entry.ok !== null) continue;
-      const given = (await chat.records.detail(chat.record, entry.id))?.given ?? {}, said = plan ? given["plan"] : givenOf(given);
-      if (typeof said !== "string") continue;
-      const text = plan ? await planIn(given["planFilePath"]) ?? said : said;
-      if (text && (holds(said, part) || holds(text, part))) found.set(text, text.trim() !== said.trim());
+    const { records, record } = chat, calls = await opensIn(records, record);
+    if (plan) {
+      const plans = await Promise.all(calls.flatMap(({ given: { plan, planFilePath } }) => typeof plan === "string" ? [planIn(planFilePath).then((now) => ({ said: plan, text: now ?? plan }))] : []));
+      const [one, ...others] = plans.filter(({ said, text }) => holds(said, part) || holds(text, part));
+      return one && others.every(({ text }) => text === one.text) ? { text: one.text, changed: one.text.trim() !== one.said.trim() } : null;
     }
-    const [one] = found;
-    return found.size === 1 ? { text: one![0], changed: one![1] } : null;
+    // a helper asks in the same terminal, and has a record of its own
+    for (const { id, state, kind } of await this.#tasksOf(pane, processes, chat)) {
+      if (state !== "runs" || (kind !== "helper" && kind !== "workflow")) continue;
+      const own = await records.helper?.(record, id);
+      if (!own) return null;
+      calls.push(...await opensIn(records, own));
+    }
+    const text = calls.some(({ name, given }) => asksWithin(name, given)) ? undefined : askedOf(calls.map(({ given }) => givenOf(given)), part);
+    return text === undefined ? null : { text, changed: false };
   }
 
   async #linesOf(records: Records, path: string): Promise<string[]> {
@@ -713,6 +721,12 @@ async function startOf(pids: string): Promise<number> {
 async function planIn(path: unknown): Promise<string | null> {
   const file = typeof path === "string" && path.endsWith(".md") ? await stat(path).catch(() => null) : null;
   return file?.isFile() && file.size < 1_000_000 ? readFile(path as string, "utf8") : null;
+}
+
+/** The calls of a record that wait for an answer. One that a message follows was given up, unless nothing was called since: then the message came on the way. */
+async function opensIn(records: Records, record: string): Promise<{ name: string; given: Detail["given"] }[]> {
+  const { entries } = (await records.read(record))!, open = (all: readonly Entry[]) => all.flatMap((entry) => entry.type === "tool" && entry.ok === null ? [entry] : []), since = open(entries.slice(entries.findLastIndex(({ type }) => type === "user") + 1));
+  return await Promise.all((since.length > 0 ? since : open(entries)).map(async ({ id, name }) => ({ name, given: (await records.detail(record, id))?.given ?? {} })));
 }
 
 /** Everything a tool was given, its texts as they are and not as JSON has them. */

@@ -1,3 +1,5 @@
+import { legible } from "./legible.ts";
+
 /** Of a line only its letters and digits: a terminal wraps, marks and colours it, and leaves out what Markdown says with signs, or draws `a^2` as `a²`. */
 const bare = (line: string): string => line.normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "");
 
@@ -190,9 +192,22 @@ export function standsIn(terminal: string): (line: string) => boolean {
   return (line) => { const own = bare(line); return own !== "" && (own.length < LONG ? rows.includes(own) : text.includes(own.slice(0, HEAD))); };
 }
 
-/** Whether `part`, a dialog's own shortened view with its headings and line numbers, is one of `whole`. */
+/** The rows of a dialog, by their letters and without the numbers of lines. The shortest ones stand everywhere. */
+const rowsOf = (part: string): string[] => part.split("\n").map((line) => bare(line.replace(/^\s*\d+\s/, ""))).filter((line) => line.length > 3);
+/** Whether `part`, a dialog's own shortened view with its headings and line numbers, is one of `whole`, of which no program draws what is a key to the terminal. */
 export function holds(whole: string, part: string): boolean {
-  const all = bare(whole);
-  const lines = part.split("\n").map((line) => bare(line.replace(/^\s*\d+\s/, ""))).filter((line) => line.length > 3);
-  return lines.length > 0 && lines.filter((line) => all.includes(line)).length >= lines.length * 0.8;
+  const lines = rowsOf(part);
+  return lines.length > 0 && [whole, Bun.stripANSI(whole)].map(bare).some((all) => lines.filter((line) => all.includes(line)).length >= lines.length * 0.8);
+}
+
+/** So many rows of a dialog may be none of the call that it asks for: `Environment: local`, or the lines of a file around the one that changes. Anybody can write the same into another call. */
+const AROUND = 4;
+/**
+ * Which of `calls`, all that wait for an answer, a dialog asks for that shows `part`: the only one that it can be. It would have a row of any other one too, but where a sign stands in that which
+ * nobody sees: there a program may have left out more.
+ */
+export function askedOf(calls: readonly string[], part: string): string | undefined {
+  const rows = rowsOf(part), mayBe = (call: string): boolean => { const all = bare(call); return rows.length <= AROUND || legible(call) !== call || rows.some((row) => all.includes(row)); };
+  const [one, ...others] = new Set(calls.filter(mayBe));
+  return one !== undefined && others.length === 0 && holds(one, part) ? one : undefined;
 }
