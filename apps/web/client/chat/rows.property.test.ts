@@ -71,20 +71,21 @@ const happens = fc.oneof(
 );
 it("says that a reply is awaited from soon after an agent has a message from here until anything comes of it, for a minute at most, and not once the agent was seen at work (#7269)", () => {
   fc.assert(fc.property(fc.array(happens, { maxLength: 16 }), (events) => {
-    let now = Date.UTC(2026, 11, 30), status: "working" | "idle" = "idle", worked: number | undefined, entries: Entry[] = [{ type: "text", id: "begin", at: now, text: "Hello.", ends: true }], sent: Sent[] = [], held: { text: string; since: number | null }[] = [];
+    let now = Date.UTC(2026, 11, 30), status: "working" | "idle" = "idle", worked: number | undefined, entries: Entry[] = [{ type: "text", id: "begin", at: now, text: "Hello.", ends: true }], sent: Sent[] = [], held: { text: string; mine: boolean; since: number | null }[] = [];
     /** When the message was delivered that the agent has and that nothing came of. */
     let owed: number | null = null;
     for (const [i, what] of events.entries()) {
       now += 100;
       const at = now, id = `e${i}`;
       if ("mine" in what) {
-        held = [...held, { text: what.mine, since: /^[/!]/.test(what.mine) ? null : at }];
+        // as above: of two that wait nobody can tell which one it is
+        if (held.some((one) => !one.mine && one.text === what.mine)) continue;
+        held = [...held, { text: what.mine, mine: true, since: /^[/!]/.test(what.mine) ? null : at }];
         sent = [...sent, { request: `m${i}`, address: "", pane: "p", made: at - 50, settled: at, state: "delivered", what: { kind: "message", text: what.mine, files: [], conversation: "c", after: entries.at(-1)!.id } } as Sent];
-      } else if ("theirs" in what) held = [...held, { text: what.theirs, since: null }];
+      } else if ("theirs" in what) held = [...held, { text: what.theirs, mine: false, since: null }];
       else if ("takes" in what) {
         const [next, ...rest] = held;
         held = rest;
-        // the same words of somebody else are never taken for this one here: that is the rule above
         if (next) { entries = [...entries, { type: "user", id, at, text: next.text, files: [] }]; owed = next.since; }
       } else if ("status" in what) ({ status } = what);
       else if ("passes" in what) now += what.passes;
