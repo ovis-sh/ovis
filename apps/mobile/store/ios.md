@@ -176,7 +176,7 @@ testers need a short beta review.
 | Price | Free |
 
 **Screenshots** (in `apps/mobile/store/ios/`, no real PC in them): the screens of 0.6, taken in the iOS
-simulator on 2026-12-31 from a build of main at `d962eb73`. 1 is the first screen, Connect a PC; 2 a chat of
+simulator on 2026-12-31 from a build of main at `37c7532d`. 1 is the first screen, Connect a PC; 2 a chat of
 the bundled demo, with a finished answer, the file it changed and the agent's question; 3 the demo's list of
 workspaces and agents, which the iPad shows beside the chat. The bar with Demo and Exit is the demo's own.
 

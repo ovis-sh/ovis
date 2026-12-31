@@ -177,7 +177,7 @@ Grow users > Store presence > Main store listing. Default language: English (Uni
 | Phone screenshots | `screenshots/phone-*.png` | 2 to 8, 1080 x 1920 here (9:16) |
 
 The screenshots show the screens of 0.6, taken in an Android 16 emulator on 2026-12-31 from a build of main
-at `d962eb73`; no real PC or session is in them. 1 is the first screen, Connect a PC; 2 a chat of the bundled
+at `37c7532d`; no real PC or session is in them. 1 is the first screen, Connect a PC; 2 a chat of the bundled
 demo, with a finished answer, the file it changed and the agent's question; 3 the demo's list of workspaces
 and agents. The bar with Demo and Exit is the demo's own.
 
