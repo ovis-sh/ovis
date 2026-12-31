@@ -25,7 +25,7 @@ export function typed(screen: Screen): string | null {
   const lines = linesOf(screen), found = box(lines);
   if (!found) return null;
   if (input(screen) === "empty") return "";
-  return lines.slice(found.top + 1, found.end).map((line, at) => (at === 0 ? line.replace(LINE, "") : line.slice(4)).replace(/ *[│|]$/, "")).join("\n").trimEnd();
+  return lines.slice(found.top + 1, found.end).map((line, at) => (at === 0 && !found.cut ? line.replace(LINE, "") : line.slice(4)).replace(/ *[│|]$/, "")).join("\n").trimEnd();
 }
 
 /** The same, where that is all of it. */

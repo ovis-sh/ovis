@@ -169,7 +169,9 @@ export function input(given: Screen): "empty" | "draft" | null {
 
 export function typed(screen: Screen): string | null {
   const lines = linesOf(withoutDots(screen)), at = composer(lines);
-  return at && lines.slice(...at).join("\n").replace(/^[^!]/, "").trim();
+  if (!at) return null;
+  const [first = "", ...more] = lines.slice(...at);
+  return [cutTo(lines, at[0]) === null ? first : first.slice(0, -1), ...more].join("\n").replace(/^[^!]/, "").trim();
 }
 /** The same, where that is all of it. */
 export const written = (screen: Screen): string | null => { const lines = linesOf(withoutDots(screen)), at = composer(lines)?.[0]; return at === undefined || cutTo(lines, at) !== null ? null : typed(screen); };
