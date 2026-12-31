@@ -141,7 +141,7 @@ const full: fc.Arbitrary<Full> = fc.record({
 }, { requiredKeys: ["percent", "window"] });
 /** What says the same of another conversation, or of nothing: in an answer, and in what somebody writes. */
 const other = fc.constantFrom("The bar says ◫ 48.1%/1M ⟲", "π > ◒ stub ▶────48%──╎──┃──1M─", "is 10%-5 of 200K right?", "done");
-/** Names of conversations that speak of the like. One that is such a word in full, with its sign, nobody could tell from it. */
+/** Names of conversations that speak of the like. One that has such a word in full, with its sign and between two others, only its colour could tell from it. */
 const name = fc.constantFrom("Shop work", "📁 DIR: List current directory", "Is 10%-5 of 200K right?", "장바구니 50%/1M", "Shop 5.8%/200K", "5.8%/200K in the shop", "5.8%/200K", "Is ◫ 5.8%/200K right?", "It was ◫ 5.8%/200K", "ctx: 5.8%/200K was it", "Compare -20%-35%", "Between -20-135%", "Price -20%+5", "From 128K─120% on");
 
 test("how full an omp is, its chat says as its status does, in each shape of its line and every width, and nothing where that says nothing or is a helper's (#4794)", () => {
