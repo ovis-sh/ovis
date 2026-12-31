@@ -68,6 +68,7 @@ it("reads its list of commands in the frame that is recorded for the models, and
   // somebody's arrow may have gone on to the next one
   expect(all(of("/new", "/save").replace("❯ /new", "  /new").replace("  /save", "❯ /save"))).toEqual([1, 0, 0]);
   expect(["deploy-to-prod…", "team:save", "sav"].map((shown) => [takes(of(`/${shown}`, ""), "deploy-to-production", true), takes(of(`/${shown}`, ""), "save", true)])).toEqual([[1, 0], [0, 1], [0, 0]]);
-  // without its lower rule right over the box that is no list of its own
+  // without its lower rule right over the box that is no list of its own, nor without the upper one, which a low terminal may have lost
+  expect(all(Bun.stripANSI(of("/save", "/new")).replace(/─{8,}\d+─/, ""))).toEqual([0, 0, null]);
   expect(all(of("/save", "/new").replace(/─{40,}(?=[^\n]*\n[^\n]*╭─)/, ""))).toEqual([0, 0, null]);
 });
