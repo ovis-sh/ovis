@@ -99,12 +99,14 @@ const ROW = 2 ** 16;
 const least = ({ columns, rows }: Grid): Grid => ({ columns: Math.max(4, columns), rows: Math.max(2, rows) });
 
 const PLACE = new RegExp(`${"\x1b"}\\[(\\d+);(\\d+)H`);
-/** Letters not every terminal gives the same cells: pictures, flags, those that are newer than this program or have none here, and one with its marks, as in Hindi. */
-const MAYBE = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{RI}\p{Cn}\u0980\u0c80\u0d3a]|\P{M}\p{M}+/gu;
+/** What the scripts of India and those that came of them put together with marks: herdr does not count it as this program does, nor three letters that have no cell here. */
+const JOINED = "[\\u0900-\\u0dff\\u0f00-\\u109f\\u1700-\\u17ff\\u1900-\\u1cff\\ua800-\\uabff\\u{10a00}-\\u{11fff}]\\p{M}+|[\\u0980\\u0c80\\u0d3a]";
+/** Letters not every terminal gives the same cells: these, pictures, flags, those that are newer than this program, and one with a mark that takes room or makes a picture of it. Any other mark takes none, as herdr 0.9.5 has it too. */
+const MAYBE = new RegExp(`${JOINED}|\\P{M}\\p{Mn}*[\\p{Mc}\\p{Me}]\\p{M}*|[#*\\d]\\ufe0f|[\\p{Extended_Pictographic}\\p{Emoji_Modifier}\\p{RI}\\p{Cn}]`, "gu");
 /** How many cells they have; those for private use, as in the prompts of shells, one each. */
 const cells = (text: string): number => Bun.stringWidth(text.replace(/\p{Co}/gu, " "));
-/** Those with which herdr does not count as this program does: half a flag, and what the scripts of India and those that came of them put together with marks. */
-const OTHER = /^\p{RI}$|[\u0980\u0c80\u0d3a]|[\u0900-\u0dff\u0f00-\u109f\u1700-\u17ff\u1900-\u1cff\ua800-\uabff\u{10a00}-\u{11fff}]\p{M}/u;
+/** Those by which nobody knows where what is behind them stands: half a flag is one too. */
+const OTHER = new RegExp(`^\\p{RI}$|${JOINED}`, "u");
 /** A row of the screen by its columns. `isCut`: up to the first of these alone, as nobody knows where what is behind it stands. */
 function columnsOf(line: string): { columns: Cell[]; isCut: boolean } {
   const all = cellsOf(line), end = all.findIndex(({ char }) => OTHER.test(char));

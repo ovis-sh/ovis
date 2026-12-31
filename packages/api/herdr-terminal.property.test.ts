@@ -14,10 +14,11 @@ const updateOf = (paints: string): string => `\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\
 
 /** A letter with the cells that it has in herdr. */
 interface Letter { letter: string; cells: number }
-/** Every terminal gives these the same. */
-const sure: fc.Arbitrary<Letter> = fc.constantFrom({ letter: "é", cells: 1 }, { letter: "\ue0b0", cells: 1 }, { letter: "…", cells: 1 }, { letter: "─", cells: 1 }, { letter: "가", cells: 2 }, { letter: "漢", cells: 2 }, { letter: "Ａ", cells: 2 });
+/** Every terminal gives these the same: marks above and below a letter take no room. */
+const marked: fc.Arbitrary<Letter> = fc.constantFrom("e\u0301", "o\u0323\u0302", "и\u0306", "שָׁ", "لَّ", "ที่", "ໜ້").map((letter) => ({ letter, cells: 1 }));
+const sure: fc.Arbitrary<Letter> = fc.oneof(marked, fc.constantFrom({ letter: "é", cells: 1 }, { letter: "\ue0b0", cells: 1 }, { letter: "…", cells: 1 }, { letter: "─", cells: 1 }, { letter: "가", cells: 2 }, { letter: "漢", cells: 2 }, { letter: "Ａ", cells: 2 }, { letter: "น้ำ", cells: 2 }));
 /** And these not: herdr 0.9.5 has fewer for some of them than are counted here, and more for others, but no more than the letters and marks that they are made of. */
-const doubtful: fc.Arbitrary<Letter> = fc.constantFrom("नि", "स्ते", "त्व्व", "বা", "মি", "ழ்", "தி", "తె", "ഷം", "ക്ഷി", "น้ำ", "ក្ម", "မြ", "لَّ", "שָׁ", "e\u0301", "⚠\ufe0f", "👍🏽", "👨\u200d👩\u200d👧", "🇰🇷", "🇰", "🫩", "\u0d3a", "ꦗ꧀ꦮ").chain((letter) => fc.record({ letter: fc.constant(letter), cells: fc.integer({ min: 1, max: Math.max(2, Array.from(letter).length) }) }));
+const doubtful: fc.Arbitrary<Letter> = fc.constantFrom("नि", "स्ते", "त्व्व", "বা", "মি", "ழ்", "தி", "తె", "ഷം", "ക്ഷി", "ក្ម", "မြ", "⚠\ufe0f", "👍🏽", "👨\u200d👩\u200d👧", "🇰🇷", "🇰", "🫩", "\u0d3a", "ꦗ꧀ꦮ", "a\u20e3", "1\ufe0f", "가\u302e").chain((letter) => fc.record({ letter: fc.constant(letter), cells: fc.integer({ min: 1, max: Math.max(2, Array.from(letter).length) }) }));
 const plain: fc.Arbitrary<Letter> = fc.constantFrom("a", " ", "~").map((letter) => ({ letter, cells: 1 })), letters = fc.array(fc.oneof({ weight: 4, arbitrary: plain }, { weight: 2, arbitrary: sure }, { weight: 3, arbitrary: doubtful }), { maxLength: 30 });
 
 /** An update that paints these rows whole at that width: it says where it is at the beginning of each, and behind each letter that is none of the plain ones. */
@@ -34,7 +35,7 @@ function painted(rows: readonly (readonly Letter[])[], columns: number): string 
 }
 
 it("gives whoever comes the whole screen, whatever letters stand on it and however many cells herdr gives them, and none that was painted for another size or not whole (#2324)", async () => {
-  await fc.assert(fc.asyncProperty(fc.integer({ min: 8, max: 40 }), fc.array(letters, { minLength: 2, maxLength: 5 }), fc.constantFrom("whole", "whole", "narrower", "wider", "a row less", "a row more", "a piece is missing"), async (columns, above, is) => {
+  await fc.assert(fc.asyncProperty(fc.integer({ min: 8, max: 40 }), fc.array(letters, { minLength: 2, maxLength: 5 }), fc.constantFrom("whole", "whole", "narrower", "wider", "a row less", "a row more", "a piece is missing", "its last cell is missing", "its last cell is there"), fc.oneof(marked, plain), async (columns, above, is, { letter }) => {
     // one row of plain letters says how wide it was painted
     const rows = [...above, [{ letter: "a", cells: 1 }]], grid: Grid = { columns: columns + (is === "narrower" ? 1 : is === "wider" ? -1 : 0), rows: rows.length + (is === "a row less" ? 1 : is === "a row more" ? -1 : 0) };
     let took: Took | undefined, screens = 0, text = "";
@@ -43,11 +44,13 @@ it("gives whoever comes the whole screen, whatever letters stand on it and howev
       hold: (_, __, to) => { took = to; return { over: Promise.resolve(), type() {}, size() {}, paint() {}, leave() {}, kill() {} }; },
     }, null, false);
     const look = terminal.look({ screen: () => { screens++; }, print: (bytes) => { text += Buffer.from(bytes).toString(); }, shown() {}, end() {} }, 0);
-    const update = painted(rows, columns), sent = is === "a piece is missing" ? update.replace(`\x1b[${rows.length};1H\x1b[0;39;49ma `, `\x1b[${rows.length};1H\x1b[0;39;49ma\x1b[${rows.length};3H`) : update;
+    const update = painted(rows, columns), last = `\x1b[${rows.length};1H\x1b[0;39;49ma`, before = columns - (is === "its last cell is there" ? 1 : 2);
+    // that row ends with this letter, and what did not change behind it is not painted
+    const sent = is === "a piece is missing" ? update.replace(`${last} `, `${last}\x1b[${rows.length};3H`) : is.startsWith("its last cell") ? update.replace(last + " ".repeat(columns - 1), () => last + " ".repeat(before - 1) + letter) : update;
     took!(Buffer.from(sent).toString("latin1"));
     look.leave();
-    expect([is, screens, text]).toEqual(is === "whole" ? [is, 1, sent] : [is, 0, ""]);
-  }), { examples: [[20, [[{ letter: "हि", cells: 2 }, { letter: "न्दी", cells: 2 }], []], "whole"]] });
+    expect([is, screens, text]).toEqual(["whole", "its last cell is there"].includes(is) ? [is, 1, sent] : [is, 0, ""]);
+  }), { examples: [[20, [[{ letter: "हि", cells: 2 }, { letter: "न्दी", cells: 2 }], []], "whole", { letter: "a", cells: 1 }], [20, [[], []], "its last cell is missing", { letter: "e\u0301", cells: 1 }]] });
 });
 
 type Rgb = readonly [number, number, number];
@@ -176,9 +179,9 @@ const how = fc.constantFrom("", "", "1;", "2;3;", "4:3;", "1;2;3;4;5;9;"), inRev
 /** The last ones are the very colours of what is in reverse, or of half of it. */
 const style: fc.Arbitrary<Style> = fc.oneof({ weight: 4, arbitrary: inReverse }, { weight: 2, arbitrary: fc.constant(PLAIN) }, { weight: 2, arbitrary: fc.record({ how, ink: fc.option(colour), back: fc.option(colour), reverse: fc.boolean() }) }, { weight: 1, arbitrary: fc.constantFrom<Style>({ ...PLAIN, ink: BLACK, back: WHITE }, { ...PLAIN, ink: WHITE, reverse: true }) });
 const pieces: fc.Arbitrary<readonly Piece[]> = fc.array(fc.record({ letters: words, style }), { minLength: 1, maxLength: 3 }), pairs = fc.oneof(fc.tuple(known, known), fc.tuple(rgb, rgb)).filter(isPair);
-type Does = { writes: readonly Piece[]; row: number; column: number } | { turns: Style } | { picture: number } | { /** A number that is written there each so many milliseconds, for a while. */ counts: number; row: number; column: number } | { window: Pair } | { whole: Pair | null } | "somebody comes" | "it is turned";
+type Does = { writes: readonly Piece[]; row: number; column: number } | { turns: Style } | { picture: number } | { /** A number that is written there each so many milliseconds, for a while. */ counts: number; row: number; column: number; style: Style } | { window: Pair } | { whole: Pair | null } | "somebody comes" | "it is turned";
 const does: fc.Arbitrary<Does> = fc.oneof(
-  { weight: 6, arbitrary: fc.record({ writes: pieces, row, column }) }, { weight: 3, arbitrary: fc.record({ turns: style }) }, { weight: 1, arbitrary: fc.record({ picture: row }) }, { weight: 1, arbitrary: fc.record({ counts: fc.constantFrom(20, 50, 250), row, column }) },
+  { weight: 6, arbitrary: fc.record({ writes: pieces, row, column }) }, { weight: 3, arbitrary: fc.record({ turns: style }) }, { weight: 1, arbitrary: fc.record({ picture: row }) }, { weight: 1, arbitrary: fc.record({ counts: fc.constantFrom(20, 50, 250), row, column, style: fc.oneof(fc.constant(PLAIN), inReverse) }) },
   { weight: 1, arbitrary: fc.record({ window: fc.tuple(known, known).filter(isPair) }) }, { weight: 1, arbitrary: fc.record({ whole: fc.option(pairs, { freq: 2 }) }) }, { weight: 2, arbitrary: fc.constantFrom("somebody comes" as const, "it is turned" as const) },
 );
 
@@ -231,7 +234,7 @@ it("draws what is in reverse in the colours of who looks again, wherever it stan
           else if ("writes" in does) pane.write(does.row, does.column, does.writes);
           else if ("turns" in does) pane.turnTo(does.turns);
           else if ("picture" in does) pane.picture(does.picture);
-          else if ("counts" in does) { let n = 0; const ticks = setInterval(() => { if (rests) return; pane.write(does.row, does.column, [{ letters: Array.from(String(n++)), style: PLAIN }]); if (n * does.counts > 14_000) clearInterval(ticks); }, does.counts); }
+          else if ("counts" in does) { let n = 0; const ticks = setInterval(() => { if (rests) return; pane.write(does.row, does.column, [{ letters: Array.from(String(n++)), style: does.style }]); if (n * does.counts > 14_000) clearInterval(ticks); }, does.counts); }
           else pane.recolours(does);
           await waits(after);
           if (after >= 70) await atRest(keepsOwn);
@@ -252,12 +255,14 @@ it("draws what is in reverse in the colours of who looks again, wherever it stan
       [[{ does: { writes: [{ letters: ["o", "w", "n"], style: { ...PLAIN, ink: BLACK, back: WHITE } }], row: 0, column: 0 }, after: 400 }, { does: { writes: [{ letters: ["x"], style: REVERSE }], row: 1, column: 2 }, after: 0 }], false, 4_000, 0],
       // above a picture, and beside a number that changes all the while
       [[{ does: { writes: [{ letters: ["x"], style: REVERSE }], row: 0, column: 0 }, after: 0 }, { does: { picture: 1 }, after: 0 }], false, 4_000, 0],
-      [[{ does: { counts: 20, row: 0, column: 4 }, after: 70 }, { does: { writes: [{ letters: ["x"], style: REVERSE }], row: 0, column: 0 }, after: 0 }], true, 4_000, 0],
+      [[{ does: { counts: 20, row: 0, column: 4, style: PLAIN }, after: 70 }, { does: { writes: [{ letters: ["x"], style: REVERSE }], row: 0, column: 0 }, after: 0 }], true, 4_000, 0],
+      // it is such a number itself: whenever herdr answers it has been painted again
+      [[{ does: { counts: 20, row: 2, column: 4, style: REVERSE }, after: 0 }], false, 4_000, 0],
       // it turns from a program's own colours into reverse while herdr is asked, and stands behind a letter that is painted over
       [[{ does: { writes: [{ letters: ["a", "b"], style: { ...PLAIN, ink: [1, 2, 3], back: [4, 5, 6] } }, { letters: ["a", "b"], style: { ...PLAIN, ink: [1, 2, 3], back: [4, 5, 6] } }], row: 0, column: 0 }, after: 30 }, { does: { turns: REVERSE }, after: 70 }], false, 4_000, 40],
       [[{ does: { writes: [{ letters: [HINDI], style: PLAIN }, { letters: ["x"], style: REVERSE }], row: 0, column: 0 }, after: 400 }, { does: { writes: [{ letters: ["a", "b"], style: PLAIN }], row: 0, column: 0 }, after: 0 }], false, 4_000, 0],
       // its colours are known as a program's own, and the letter that stood before it is painted over ten seconds later
-      [[{ does: { writes: [{ letters: ["x"], style: { ...PLAIN, ink: BLACK, back: WHITE } }, { letters: [HINDI, "x"], style: REVERSE }], row: 2, column: 3 }, after: 11_000 }, { does: { writes: [{ letters: ["x"], style: PLAIN }, { letters: ["a", "b"], style: REVERSE }], row: 2, column: 2 }, after: 0 }, { does: { counts: 20, row: 0, column: 0 }, after: 0 }], false, 4_000, 0],
+      [[{ does: { writes: [{ letters: ["x"], style: { ...PLAIN, ink: BLACK, back: WHITE } }, { letters: [HINDI, "x"], style: REVERSE }], row: 2, column: 3 }, after: 11_000 }, { does: { writes: [{ letters: ["x"], style: PLAIN }, { letters: ["a", "b"], style: REVERSE }], row: 2, column: 2 }, after: 0 }, { does: { counts: 20, row: 0, column: 0, style: PLAIN }, after: 0 }], false, 4_000, 0],
       // colours for the whole screen that are those of herdr's window, which a larger screen had, and which were taken back
       [[{ does: "it is turned", after: 0 }, { does: { whole: [WHITE, BLACK] }, after: 0 }, { does: { writes: [{ letters: ["a", "b"], style: PLAIN }], row: 1, column: 15 }, after: 1_200 }, { does: "it is turned", after: 0 }, { does: { whole: null }, after: 1_200 }, { does: { writes: [{ letters: ["x"], style: REVERSE }], row: 0, column: 0 }, after: 0 }], false, 4_000, 0],
     ] });
