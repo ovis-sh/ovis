@@ -463,7 +463,7 @@ export class Talk {
       const was = before, isGiven = Boolean(said()) && this.#givesWay(pane, was, given), found = await goes(was);
       if (isGiven && typeof found === "string") return { result: "refused", why: found };
       // that may take seconds, long enough for somebody to go on with it, or to begin to type
-      before = await this.#look(pane);
+      if (!was.question) before = await this.#look(pane);
       if (isGiven && before && this.#givesWay(pane, before, given)) before = await this.#clear(pane, before, access, given.run);
       if (!before) return { result: "refused", why: "no_agent" };
       if (atRest && !before.question) {

@@ -233,3 +233,13 @@ it("types nothing into a line in which somebody begins to write while Ovis finds
     if (meanwhile) expect([name, receipt, typed]).toMatchObject([name, { result: "refused", why: "draft" }, []]); else expect([name, receipt.result, typed.some((input) => "key" in input && !/^(?:enter|space)$/.test(input.key))]).toEqual([name, "delivered", !rests]);
   }), { numRuns: 60, examples: names.flatMap((name): [string, string, string, boolean][] => [[name, "half a thought", "And this too", false], [name, "", "And this too", true], [name, "", "And this too", false]]) });
 }, 30_000);
+
+it("types nothing where a question stood, though somebody has answered that once Ovis knows how the message goes (#8962)", async () => {
+  const asked = recording("opencode/recordings/2.2.2-question-long.ansi"), drawing = DRAWINGS.find(({ agent }) => agent === "opencode")!, view = { columns: 100, rows: 40, over: ["Fix the login"] };
+  await fc.assert(fc.asyncProperty(fc.integer({ min: 1, max: 4 }), fc.constantFrom("And this too", "/compact"), fc.constantFrom(null, undefined), async (stands, text, conversation) => {
+    let looks = 0;
+    const { talk, typed } = pane("opencode", () => looks++ < stands ? asked : drawn(drawing, view, typed.length > 0 ? { paste: text } : undefined), () => ({ status: looks < stands ? "blocked" : "working" }));
+    const receipt = await inNoTime(() => talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation }));
+    expect({ ...receipt, typed }).toMatchObject({ result: "refused", why: "question", typed: [] });
+  }), { numRuns: 16 });
+});
