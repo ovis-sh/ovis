@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AGENTS } from "../agents/index.ts";
+import { DRAWINGS, drawn } from "../agents/pastes.fixture.ts";
 import { fc } from "../protocol/property.test-helpers.ts";
+import type { Status } from "../wire/v1.ts";
 import { inNoTime, pane } from "./talk.fixture.ts";
 
 const recording = (path: string): string => readFileSync(join(import.meta.dir, "../agents", path), "utf8");
@@ -80,6 +82,28 @@ it("keeps a message for after the turn of a Pi or an OmO by the key that it goes
     Object.defineProperty(process, "platform", platform);
     for (const name of ENV) if (before[name] === undefined) delete process.env[name]; else process.env[name] = before[name];
   }
+}, 30_000);
+
+it("takes what stands in a line out of it only for a message that can go, whatever holds that back (#8927)", async () => {
+  const names = DRAWINGS.map(({ agent, of }) => `${agent} ${of}`), view = { columns: 100, rows: 40, over: ["Fix the login"] };
+  await fc.assert(fc.asyncProperty(fc.constantFrom(...names), fc.constantFrom("leftover draft", "first\nsecond", "초안"), fc.constantFrom("And this too", "!ls", "/compact", "look at @src/a"), fc.constantFrom<Status>("idle", "done", "working", "blocked", "unknown"), fc.boolean(), fc.boolean(), async (name, draft, text, status, knows, goesOn) => {
+    const drawing = DRAWINGS.find(({ agent, of }) => `${agent} ${of}` === name)!, agent = AGENTS.find(({ id }) => id === drawing.agent)!;
+    /** What stands there now. Whatever else is pressed sends it. */
+    let more = "";
+    const line = (): string => typed.reduce<string>((line, input) => "text" in input ? line + input.text : "key" in input && input.key === "backspace" ? line.slice(0, -1) : "", draft + more), went = (): number => typed.filter((input) => "key" in input && !/^(?:ctrl\+[uk]|backspace)$/.test(input.key)).length;
+    let now: Status = "idle";
+    const { talk, typed } = pane(drawing.agent, () => { const words = line(); return drawn(drawing, went() ? { ...view, over: [...view.over, text] } : view, words ? { paste: words } : undefined); }, () => ({ status: now, mark: String(1 + went()) }), undefined, { key: 0, look: 0, knows: () => { if (goesOn) more = " and more"; return knows; } });
+    const says = async (over?: string) => await inNoTime(() => talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null, over })), first = await says();
+    expect([name, first.result, typed]).toEqual([name, "refused", []]);
+    // whoever sent it has seen what stands there, and wants it out. By then the agent may be at something else
+    now = status;
+    const { result } = "draft" in first && first.draft !== undefined ? await says(first.draft) : first;
+    if (result === "refused") expect([name, typed]).toEqual([name, []]);
+    // nor does what somebody has added meanwhile, as Ovis asks which keys there are
+    if (more) expect([name, result]).toEqual([name, "refused"]);
+    // one at rest has it in the place of that, where Ovis can take that out
+    if ((status === "idle" || status === "done") && !text.startsWith("!") && agent.written?.(drawn(drawing, view, { paste: draft }))) expect([name, result]).toEqual([name, "delivered"]);
+  }), { numRuns: 200, examples: [["pi 1.4.0", "leftover draft", "And this too", "working", false, false], ["pi 1.4.0", "leftover draft", "And this too", "working", true, true], ["grok 1.0.116", "leftover draft", "!ls", "idle", true, false], ["claude 2.1.358", "leftover draft", "And this too", "blocked", true, false]] });
 }, 30_000);
 
 /** What the list of OpenCode does at once in these versions, by each of its names, and `takes`, what it only writes down as that takes words: by its own source. */
