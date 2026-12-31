@@ -101,7 +101,7 @@ const Block = memo(function Block({ token }: { token: Token; links: string }) {
 type Show = (token: Token, before?: Token) => ReactNode;
 const apart = (tokens: readonly Token[], show: Show): ReactNode => tokens.map((token, i) => <Fragment key={i}>{show(token, tokens[i - 1])}</Fragment>);
 const each = (tokens: readonly Token[] | undefined, show: Show): ReactNode => tokens?.some(isHtml) ? <Tagged tokens={tokens} show={show} /> : tokens && apart(tokens, show);
-function Tagged({ tokens, show }: { tokens: readonly Token[]; show: Show }) { const shown = useContext(Html)(tokens, show, { linked: (href, words) => linked(pageIn(href), words), pictured }); return shown === undefined ? apart(tokens, show) : shown; }
+function Tagged({ tokens, show }: { tokens: readonly Token[]; show: Show }) { const shown = useContext(Html)(tokens, show, { linked, pictured }); return shown === undefined ? apart(tokens, show) : shown; }
 const blocks = (tokens: readonly Token[]): ReactNode => each(tokens, block);
 const inline = (tokens: readonly Token[] | undefined, text = "", before?: Token): ReactNode => tokens ? each(tokens, words) : plain(text).split(/(\[Image #\d+\])/).map((part, at) => at % 2 > 0 ? <Label key={at} written={part} /> : <Fragment key={at}>{pathsIn(part, at > 0 || goesOn(before)).map((part, i) => typeof part === "string" ? part : <OfThePc key={i} path={part.path} />)}</Fragment>);
 
@@ -254,8 +254,9 @@ function words(token: Token, before?: Token): ReactNode {
   }
 }
 
-const pictured = (href: string, label: string): ReactNode => <Image href={href} label={label}><Link href={href} written={label}>{label || href}</Link></Image>;
-const linked = (href: string, words: ReactNode, written?: string): ReactNode => <Link href={href} written={written}><Within.Provider value>{words}</Within.Provider></Link>;
+// a tag of HTML names a page without `https://` as a link of Markdown does
+const pictured = (href: string, label: string): ReactNode => <Image href={pageIn(href)} label={label}><Link href={pageIn(href)} written={label}>{label || href}</Link></Image>;
+const linked = (href: string, words: ReactNode, written?: string): ReactNode => <Link href={pageIn(href)} written={written}><Within.Provider value>{words}</Within.Provider></Link>;
 /** One of this PC, or one that is written there whole. Of one elsewhere `children` is the link: loading it would tell its server who reads. */
 function Image({ href, label, children }: { href: string; label: string; children: ReactNode }) {
   const address = useContext(PictureAddress), path = pathIn(href), inside = useContext(Within);
