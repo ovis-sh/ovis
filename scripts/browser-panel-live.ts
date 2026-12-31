@@ -224,7 +224,8 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await driver.click("#go");
     await until("the agent's press", () => last("click")?.id === "go");
     const size = await picture(page).evaluate(({ parentElement }) => [parentElement!.clientWidth, parentElement!.clientHeight]);
-    assert.deepEqual(last("click")!.room, [...size, 1.5]);
+    // a page in a window is drawn by the dots of the screen that this is on, and its pictures by those of the person's
+    assert.deepEqual(last("click")!.room, [...size, process.env["OVIS_BROWSER_WINDOW"] === "1" ? 2 : 1.5]);
     await saveEvidence(page, evidence, "live-agent.png");
     return `${size.join("x")}, 1.5 dots each`;
   });
@@ -238,14 +239,17 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     // a browser tells whole pixels of the mouse, and the box may begin between two
     assert.ok(trusted && Math.abs(x - 100) <= 1 && Math.abs(y - 60) <= 1, `pressed at ${x}, ${y}`);
     const method = await context.newCDPSession(page), shown = [(await name(page)).dark];
+    let marked = 0;
     assert.deepEqual(shown, [0]);
     const compose = async (...parts: string[]): Promise<void> => {
       for (const text of parts) {
         // the key itself: with an input method a browser has only this number of it
         await method.send("Input.dispatchKeyEvent", { type: "rawKeyDown", windowsVirtualKeyCode: 229, key: "Process" });
         await method.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
-        await until(`${text} is being written, and shows so`, async () => { const { dark, open } = await name(page); return last("compositionupdate")?.text === text && open > 100 && dark !== shown.at(-1); });
-        shown.push((await name(page)).dark);
+        await until(`${text} is being written, and shows so`, async () => { const { dark, open } = await name(page); return last("compositionupdate")?.text === text && open > 100 && (dark !== shown.at(-1) || open !== marked); });
+        const now = await name(page);
+        shown.push(now.dark);
+        marked = now.open;
       }
     };
     await compose("ㅎ", "하", "한");
