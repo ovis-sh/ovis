@@ -11,11 +11,11 @@ const APART = /(?:\n[^\S\n]*){5}|[^\S\n]{60}/;
 /** A block of code in a message, down to its other fence, or to the end without one. */
 const BLOCK = /^[ \t>*+\-\d.)]*(`{3,}(?!.*`)|~{3,})[^]*?(?:^[ \t>]*\1[`~]*[ \t]*$|(?![^]))/gm;
 /** How the path of a picture or the like ends: a paste of nothing but such paths a program takes for those files themselves. */
-const FILE = /\.(?:avif|gif|jpe?g|m4v|mov|mp4|pdf|png|svg|webp)["']*(?=\s|$)/i;
+const ENDS = "\\.(?:avif|gif|jpe?g|m4v|mov|mp4|pdf|png|svg|webp)[\"']*", FILE = new RegExp(`${ENDS}(?=\\s|$)`, "i");
 /** With so few letters no program folds a row. */
 const SHORT = 75;
-/** As much of a longer path as ends between two plain letters: no sign is cut there, and what is left begins with no name that may be a file by itself. */
-const WITHIN = /^[^]*[!-.0-[\]-~](?=[!-~])/;
+/** As much of a longer path as ends between two plain letters: no sign is cut there, and neither what is left begins with a name that may be a file by itself, nor is this one. */
+const WITHIN = new RegExp(`^[^]*[!-.0-[\\]-~](?<!${ENDS})(?=[!-~])`, "i");
 /** So many keys at most lead to a row in such a list. */
 const ROWS = 10;
 
