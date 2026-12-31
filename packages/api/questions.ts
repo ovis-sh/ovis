@@ -91,8 +91,13 @@ function drawn(screen: Screen): Drawn & { text: string } {
   return { text: kept.map((row) => row.slice(indent)).join("\n").trimEnd(), like, times, at: Date.now() };
 }
 
-/** Whether a program goes by one of these names, or its folder does where another one runs it, as in `node …/pi-coding-agent/dist/cli.js`. */
-const goesBy = (names: readonly string[], argv: readonly string[]): boolean => argv.slice(0, 2).flatMap((word) => word.split(/[\\/]/)).some((part) => names.some((name) => part === name || part.startsWith(`${name}-`) || part.startsWith(`${name}.`)));
+/** What runs the program behind it, and has that one's name nowhere else. */
+const RUNS_OTHERS = /^(?:node|bun|deno|python[\d.]*|env|(?:ba|z|da|k|fi|a)?sh)(?:\.exe)?$/;
+/** Whether a program goes by one of these names, or its script does or the package that this is of, as in `node …/node_modules/@sam/pi-cli/dist/index.js`. A name elsewhere is of something that it works with: `ssh pi.local`. */
+function goesBy(names: readonly string[], argv: readonly string[]): boolean {
+  const [first = [""], second = [""]] = argv.slice(0, 2).map((word) => word.split(/[\\/]/)), is = (part = ""): boolean => names.some((name) => part === name || part.startsWith(`${name}-`) || part.startsWith(`${name}.`));
+  return is(first.at(-1)) || (RUNS_OTHERS.test(first.at(-1)!) && (is(second.at(-1)) || (second.includes("node_modules") && second.some(is))));
+}
 
 /** For so many questions it is remembered what became of them. */
 const KEPT = 1_000;
@@ -122,7 +127,7 @@ export class Questions {
 
   /** The panes whose agent has the terminal no more, by the last look, though what it asked stands there and the runtime calls them by it. */
   readonly stopped = new Set<string>();
-  /** By pane, the programs that had its terminal when a question was first seen there, and `of` which agent with which mark. */
+  /** By pane, the program that asked a question when that was first seen there, or all that had the terminal where none goes by the agent's name, and `of` which agent with which mark. */
   #askers = new Map<string, { of: string; pids: readonly number[] }>();
   /** By pane, the mark with which it is called blocked while its line for messages is there, and since when. */
   #bare = new Map<string, { mark: string; at: number }>();
@@ -221,15 +226,18 @@ export class Questions {
    */
   async #hasLeft(pane: string, { agent: name, mark }: State): Promise<boolean> {
     if (this.runtime.kind !== "herdr" || this.runtime.console) return false;
-    let front: { pid: number; argv: string[] }[];
-    try { ({ processes: front } = await this.runtime.running(pane)); } catch { return false; }
-    if (front.length === 0) return false;
-    if (front.every(({ argv }) => takesCommands(argv))) return true;
     const of = `${name} ${mark}`, asker = this.#askers.get(pane), knows = asker?.of === of;
+    let front: { pid: number; argv: string[] }[] = [];
+    try { ({ processes: front } = await this.runtime.running(pane)); } catch { /* as if it told of none */ }
+    // where it was seen there and herdr does not say just now what is, no key is to go in on a guess
+    if (front.length === 0) { if (knows) throw new Error(`Nobody can tell what has the terminal of ${pane}`); return false; }
+    if (front.every(({ argv }) => takesCommands(argv))) return true;
     if (knows && front.some(({ pid }) => asker.pids.includes(pid))) return false;
     // what somebody started there meanwhile is not it, unless that is the agent again
-    if (knows && !front.some(({ argv }) => goesBy([name, agentOf(name)?.id ?? name], argv))) return true;
-    keep(this.#askers, pane, { of, pids: front.map(({ pid }) => pid) });
+    const own = front.filter(({ argv }) => goesBy([name, agentOf(name)?.id ?? name], argv));
+    if (knows && own.length === 0) return true;
+    // a script that started it goes on behind it
+    keep(this.#askers, pane, { of, pids: (own.length > 0 ? own : front).map(({ pid }) => pid) });
     return false;
   }
 
