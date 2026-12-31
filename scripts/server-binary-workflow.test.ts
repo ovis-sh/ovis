@@ -130,8 +130,8 @@ test("publish attaches the desktop app whole, with the feeds that installed ones
 test("a release waits for the desktop app that carries its own signed server, and hands it no key but those that sign the app", () => {
   expect([job("publish").needs].flat()).toContain("desktop");
   expect([job("desktop").needs].flat()).toEqual(["server-binary-sign"]);
-  const { secrets, with: given } = job("desktop") as { secrets?: Record<string, string>; with?: Record<string, unknown> };
-  expect([given, Object.keys(secrets!).every((name) => /^(?:MAC|WIN)_/.test(name))]).toEqual([{ release: true }, true]);
+  const { secrets } = job("desktop") as { secrets?: Record<string, string> };
+  expect(Object.keys(secrets!).filter((name) => !/^(?:MAC|WIN)_/.test(name))).toEqual([]);
 });
 
 test("publish refuses a release signed by any key but the committed one, and attaches nothing", () => {

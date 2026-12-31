@@ -35,6 +35,8 @@ electronFuses:
   enableNodeCliInspectArguments: false
   enableEmbeddedAsarIntegrityValidation: true
   onlyLoadAppFromAsar: true
+  # to turn these changes the program, which Apple's processors then run only with a signature anew; a signed build gets its own after it
+  resetAdHocDarwinSignature: true
 toolsets:
   # its static runtime needs no libfuse2, which newer Linux systems do not have
   appimage: '1.0.3'

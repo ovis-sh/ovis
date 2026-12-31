@@ -1,12 +1,12 @@
-import { afterAll, afterEach, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, it } from "bun:test";
 import type { AppAlert, OvisApp } from "../../../packages/protocol/desktop-app.ts";
 import { appAlerts, desktopApp } from "./desktop.ts";
 
-const given = globalThis as unknown as { ovisApp?: OvisApp; localStorage?: unknown }, had = given.localStorage;
+const given = globalThis as unknown as { ovisApp?: OvisApp }, had = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
 // in a language that somebody chose, whatever that of these tests is
-given.localStorage = { getItem: () => '{"language":"ko"}' };
+beforeAll(() => { Object.defineProperty(globalThis, "localStorage", { configurable: true, writable: true, value: { getItem: () => '{"language":"ko"}' } }); });
 afterEach(() => { delete given.ovisApp; });
-afterAll(() => { given.localStorage = had; });
+afterAll(() => { if (had) Object.defineProperty(globalThis, "localStorage", had); else Reflect.deleteProperty(globalThis, "localStorage"); });
 const app = (shows: boolean): { it: OvisApp; shown: AppAlert[] } => { const shown: AppAlert[] = []; return { shown, it: { version: "0.6.0", window: "main", alert: async (alert) => { shown.push(alert); return shows; } } as Partial<OvisApp> as OvisApp }; };
 
 it("is the desktop app that stands around the page, and nothing in a browser", () => {

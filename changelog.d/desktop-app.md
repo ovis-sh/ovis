@@ -11,3 +11,7 @@
   same. Agents and your phone go on when you quit the app.
 - If you have the app of 0.5, it updates itself into the new one and keeps your sign-in, paired phones,
   settings and open terminals.
+
+### Fixed
+- On Windows, installing an update of Ovis no longer fails where another program's `tar`, such as Git's, comes
+  first on the PATH.

@@ -47,8 +47,8 @@ finds, opens and sets up Ovis for whoever runs it.** To leave your own alone, ru
 in a borrowed home nothing is told to systemd or launchd, whose service has one name for each user.
 
 `scripts/e2e.ts` tries a built app as its user does, on a machine that is made for that:
-[desktop.yml](../../.github/workflows/desktop.yml) runs it on each system for a pull request that changes the app, and for
-every release before that is published.
+[desktop-check.yml](../../.github/workflows/desktop-check.yml) runs it on each system for a pull request that changes the
+app, and [desktop.yml](../../.github/workflows/desktop.yml) for every release before that is published (`scripts/trial.sh`).
 
 ## Updates and signing
 

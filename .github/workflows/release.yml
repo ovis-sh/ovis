@@ -187,8 +187,6 @@ jobs:
   desktop:
     needs: server-binary-sign
     uses: ./.github/workflows/desktop.yml
-    with:
-      release: true
     secrets:
       MAC_DEVELOPER_ID_P12: ${{ secrets.MAC_DEVELOPER_ID_P12 }}
       MAC_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.MAC_DEVELOPER_ID_P12_PASSWORD }}

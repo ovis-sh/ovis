@@ -18,7 +18,7 @@ it("signs in by the browser of the system, and finishes here with what that came
 
 it("ends the wait where somebody calls it off, and leaves nothing that a late return could finish", async () => {
   const store = memoryAccountStore(), over = new AbortController(), told: string[] = [];
-  let fails = (_: Error): void => {};
+  let fails: (error: Error) => void = () => {};
   const by = { returns: async () => RETURNS, open: () => new Promise<string>((_, failed) => { fails = failed; told.push("opened"); over.abort(); }), end: () => { told.push("ended"); fails(new Error("The sign-in was called off")); } };
   await expect(appSignIn("google", { by, store, service, signal: over.signal })).rejects.toThrow("called off");
   expect([told, Object.keys(await store.get("pending") ?? {}), await store.get("session")]).toEqual([["opened", "ended"], [], undefined]);

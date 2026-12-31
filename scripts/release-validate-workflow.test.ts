@@ -268,7 +268,7 @@ describe("release.yml", () => {
   });
 
   test("publishes only after validate, the PTY host and the attested server binaries, and first requires the verdict's name", () => {
-    expect(publish.needs).toEqual(["validate", "pty-sidecar", "server-binary-sign", "server-binary-attest"]);
+    expect(publish.needs).toEqual(["validate", "pty-sidecar", "server-binary-sign", "server-binary-attest", "desktop"]);
     expect(publish.if).toBeUndefined();
     expect(release.jobs["pty-sidecar"]!.if).toBeUndefined();
     const guard = publish.steps![0]!;
