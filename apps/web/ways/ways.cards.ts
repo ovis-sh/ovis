@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "playwright-core";
 import type { Question } from "../../../packages/wire/v1.ts";
-import { gone, see, until, type Ways } from "./ways.ts";
+import type { Way } from "./run.ts";
+import { ANDROID, box, gone, see, until, type Ways } from "./ways.ts";
 
 const card = (page: Page): Locator => page.locator("section.card");
 /** What the agent of "pay" asks in words of its own. */
@@ -23,7 +24,58 @@ const OWN = Object.values(Object.fromEntries([...new Bun.Glob("*/recordings/*.js
   return question?.ours && !question.cut ? [[agent, { ...question, kind: "question" as const, id: agent, pane: "pay", asked: Date.now() - 60_000, ours: question.ours }]] : [];
 })));
 
+/** With what somebody answers, and whether they go on in the message box then: no keyboard of a phone comes up for a finger or a voice. */
+const HANDS: Record<string, { goesOn: { pc: boolean; phone: boolean }; answer: (page: Page) => Promise<void> }> = {
+  mouse: { goesOn: { pc: true, phone: true }, answer: async (page) => { const { x, y, width, height } = (await card(page).locator(".option").first().boundingBox())!; await page.mouse.click(x + width / 2, y + height / 2); } },
+  Enter: { goesOn: { pc: true, phone: true }, answer: async (page) => { await card(page).locator(".option").nth(1).focus(); await page.keyboard.press("Enter"); } },
+  "the space bar": { goesOn: { pc: true, phone: true }, answer: async (page) => { await card(page).locator(".option").first().focus(); await page.keyboard.press("Space"); } },
+  "own words": { goesOn: { pc: true, phone: true }, answer: async (page) => { await card(page).locator("textarea").fill("neither"); await page.keyboard.press("Control+Enter"); } },
+  finger: { goesOn: { pc: false, phone: false }, answer: async (page) => { await card(page).locator(".option").first().dispatchEvent("pointerdown", { pointerType: "touch", bubbles: true }); await card(page).locator(".option").first().evaluate((one: HTMLElement) => { one.click(); }); } },
+  voice: { goesOn: { pc: true, phone: false }, answer: async (page) => { await card(page).locator(".option").first().evaluate((one: HTMLElement) => { one.click(); }); } },
+};
+/** Answers one question after another so, of which each second one is followed by another: where the keyboard is then. */
+async function answersBy({ page, pc, open }: Way, device: "pc" | "phone"): Promise<void> {
+  pc.gone("question:q1");
+  pc.put(asks("a0", "Which of 0?", "This", "That"));
+  await open();
+  const went: Record<string, boolean[]> = {};
+  let n = 0;
+  for (const [hand, { answer }] of Object.entries(HANDS)) for (const follows of [true, false]) {
+    if (await card(page).count() === 0) pc.put(asks(`a${n}`, `Which of ${n}?`, "This", "That"));
+    await see(card(page).getByText(`Which of ${n}?`));
+    // nobody has read it before that
+    await Bun.sleep(900);
+    await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur(); });
+    await answer(page);
+    await until(() => pc.typed.length === n + 1);
+    pc.gone(`question:a${n}`);
+    if (follows) pc.put(asks(`a${n + 1}`, `Which of ${n + 1}?`, "This", "That"));
+    await gone(card(page).getByText(`Which of ${n}?`));
+    await Bun.sleep(200);
+    (went[hand] ??= []).push(await box(page).evaluate((field) => document.activeElement === field));
+    n++;
+  }
+  deepEqual(went, Object.fromEntries(Object.entries(HANDS).map(([hand, { goesOn }]) => [hand, [goesOn[device], goesOn[device]]])));
+}
+
 export const CARD_WAYS: Ways = {
+  "who answers a card by the mouse or a key goes on in the message box, whatever comes next (#475)": { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk(way) {
+    await answersBy(way, "pc");
+    // who has gone elsewhere by the time it is over stays there
+    const { page, pc } = way;
+    pc.put(asks("last", "Which at last?", "This", "That"));
+    await see(card(page).getByText("Which at last?"));
+    await Bun.sleep(900);
+    await HANDS["mouse"]!.answer(page);
+    const elsewhere = page.getByRole("button", { name: "More", exact: true }).first();
+    await elsewhere.focus();
+    pc.gone("question:last");
+    await gone(card(page));
+    await Bun.sleep(200);
+    deepEqual(await elsewhere.evaluate((one) => document.activeElement === one), true);
+  } },
+  "on a phone too, with a mouse or a keyboard at it, and never by a finger, for which its own keyboard would come up (#475)": { device: ANDROID, async walk(way) { await answersBy(way, "phone"); } },
+
   "what Ovis writes itself on the card of an agent is in the language of whoever reads it, and what the agent says stays as it is (#1979)": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     deepEqual(OWN.map(({ id }) => id).sort(), ["claude", "devin", "gemini", "omo", "omp"]);
