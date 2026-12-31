@@ -262,13 +262,14 @@ export const records: Records = {
     return Promise.resolve(readStore(path, (store) => store.query(`SELECT 1 FROM ${sessionsIn(store)} WHERE id = ? AND parent_id = ?`).get(task, record.slice(cut + 1))) ? `${path}#${task}` : null);
   },
   family(record) {
-    const cut = record.lastIndexOf("#"), path = record.slice(0, cut), id = record.slice(cut + 1);
+    const cut = record.lastIndexOf("#"), path = record.slice(0, cut);
     return Promise.resolve(readStore(path, (store) => {
-      const table = sessionsIn(store), child = store.query(`SELECT 1 FROM ${table} WHERE id = ? AND parent_id IS NOT NULL`).get(id);
-      // one that was begun by another shows only what it asks itself (`descendantSessionIDs`)
-      const all = child ? [] : store.query<{ id: string }, [string]>(`WITH RECURSIVE family(id) AS (VALUES (?) UNION SELECT one.id FROM ${table} AS one JOIN family ON one.parent_id = family.id) SELECT id FROM family`).all(id);
-      // each call is written down before its tool begins, in an answer that is not over before that
-      return all.filter((one) => one.id !== id && saidIn(store, one.id, (rows) => rows(0, Infinity, 3).some(({ value }) => value["type"] === "assistant" && !value["time"]?.completed))).map((one) => `${path}#${one.id}`);
+      const table = sessionsIn(store), answers = isFirst(store) ? "message WHERE json_extract(data, '$.role') = 'assistant' AND session_id = family.id ORDER BY time_created DESC, id DESC" : "session_message WHERE type = 'assistant' AND session_id = family.id ORDER BY seq DESC";
+      // One that was begun by another shows only what it asks itself (`descendantSessionIDs`). Each call is written down before its tool begins, in an answer that is not over before that, and behind which other rows may stand
+      return store.query<{ id: string }, [string]>(`
+        WITH RECURSIVE family(id) AS (SELECT id FROM ${table} WHERE id = ?1 AND parent_id IS NULL UNION SELECT one.id FROM ${table} AS one JOIN family ON one.parent_id = family.id)
+        SELECT id FROM family WHERE id <> ?1 AND (SELECT json_extract(data, '$.time.completed') IS NULL FROM ${answers} LIMIT 1)
+      `).all(record.slice(cut + 1)).map(({ id }) => `${path}#${id}`);
     }));
   },
   ran: (record) => Promise.resolve(conversation(record, (rows) => {
