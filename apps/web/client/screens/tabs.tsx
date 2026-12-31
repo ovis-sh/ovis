@@ -19,7 +19,7 @@ import { Mark, SMALL, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import { lastAgent } from "../last-agent.ts";
 import { isLocked, lock, lockedBy, useLocks } from "../locks.ts";
 import type { PcView } from "../pc.ts";
-import { agentsFace, beginsIn, linkTo, linkToNew, orderOf, paneOf, pcOf, tabsOf } from "../pcs.ts";
+import { agentsFace, beginsIn, isGraph, linkTo, linkToNew, orderOf, paneOf, pcOf, tabsOf } from "../pcs.ts";
 import { place, placings } from "../placing.ts";
 import { standOf } from "../read.ts";
 import { countOf } from "../run.ts";
@@ -391,7 +391,7 @@ export function Strip({ pcs, pc, away, workspace, pane, read, layout, asks }: { 
         onPointerOver={({ pointerType, currentTarget, target }) => { if (!currentTarget.contains(target as Node)) return; byFinger.current = pointerType !== "mouse"; if (!byFinger.current) setFinger(false); }}
         onClickCapture={() => setFinger(byFinger.current)} className="flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none] max-wide:px-safe-3">
         {tabs.map(({ tab, on, panes, front, agent, pinned, label, sign }, index) => {
-          const key = `tab:${tab.id}`, named = layout.naming === key, /** Its sign and how it stands, and no more. */ small = pinned && !named, /** Those that it counts: one in which the plugin omo-herdr-dag draws the jobs of an OmO beside it only for who is in that. */ its = panes.filter((one) => one === front || one.agent || !one.title.startsWith("DAG · ")), locked = panes.find((one) => isLocked(pc, one));
+          const key = `tab:${tab.id}`, named = layout.naming === key, /** Its sign and how it stands, and no more. */ small = pinned && !named, /** Those that it counts: one with the graph of an OmO only for who is in it. */ its = panes.filter((one) => one === front || !isGraph(one)), locked = panes.find((one) => isLocked(pc, one));
           const choices: Choice[] = [
             ...narrow && panes.length > 1 ? panes.map((one, at): Choice => ({ id: one.id, icon: SquareTerminal, label: one.title, hint: `${at + 1}/${panes.length}`, href: linkTo(pc, one.id), replace: true })) : [],
             ...layout.may ? [

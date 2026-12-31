@@ -9,8 +9,8 @@ Object.defineProperty(navigator, "language", { value: "en", configurable: true }
 const { stripPcs } = await import("./strip-groups.ts");
 
 /** A pane as omo-herdr-dag calls the one that it opens beside an OmO, `DAG · ` and the first signs of a conversation, and others that only sound like it. */
-const graph = fc.stringMatching(/^[0-9a-f]{8}$/).map((id) => ({ title: `DAG · ${id}`, agent: null })), title = fc.constantFrom("OmO DAG", "DAG notes", "DAG", "shop", "");
-const pane = fc.oneof(graph, title.map((title) => ({ title, agent: null })), fc.oneof(title, fc.constant("DAG · research")).map((title) => ({ title, agent: { id: "omo", name: "OmO" } })));
+const graph = fc.stringMatching(/^[0-9a-f]{8}$/).map((id) => ({ title: `DAG · ${id}`, agent: null })), title = fc.constantFrom("DAG · notes", "DAG · research", "DAG · 01a10998 of the shop", "See DAG · 01a10998", "OmO DAG", "shop", "");
+const pane = fc.oneof(graph, title.map((title) => ({ title, agent: null })), fc.oneof(title, graph.map(({ title }) => title)).map((title) => ({ title, agent: { id: "omo", name: "OmO" } })));
 const isGraph = ({ title, agent }: { title: string; agent: object | null }): boolean => agent === null && /^DAG · [0-9a-f]{8}$/.test(title);
 
 test("the folded strip has each pane, but for one behind another in which OmO's graph is drawn, as long as nobody is in that, and leaves out no workspace (#447)", () => {
@@ -23,6 +23,8 @@ test("the folded strip has each pane, but for one behind another in which OmO's 
     expect(stripPcs([pc], chosen).flatMap(({ projects }) => projects.flatMap(({ items }) => items.map(({ key }) => key)))).toEqual(workspaces.flatMap((panes, w) => panes.flatMap((one, p) => isGraph(one) && p > 0 && `|${name(w, p)}` !== chosen ? [] : [`|${name(w, p)}`])));
   }), { examples: [
     [[[{ title: "Order", agent: { id: "omo", name: "OmO" } }, { title: "DAG · 01a10998", agent: null }]], 0, 0],
+    // somebody calls a terminal of theirs nearly the same
+    [[[{ title: "shop", agent: null }, { title: "DAG · notes", agent: null }]], 0, 0],
     // each OmO is closed by now
     [[[{ title: "DAG · 01a10998", agent: null }, { title: "DAG · 5b0c77de", agent: null }], [{ title: "shop", agent: null }]], 1, 0],
   ] });

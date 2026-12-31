@@ -3423,6 +3423,9 @@ export const TERMINAL_WAYS: Ways = {
     await until(async () => await count.innerText() === "3/3");
     await open(TERMINAL);
     await until(async () => await count.count() === 1 && await count.innerText() === "1/2");
+    // and so is one that somebody only calls nearly the same
+    pc.change("graph", { title: "DAG · notes" });
+    await until(async () => await count.innerText() === "1/3");
   } },
 
   "over several panes the switch in the bar changes the one somebody is in, and is one sign where the bar is tight": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
