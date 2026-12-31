@@ -65,6 +65,7 @@ import { moveLockPath } from "./services/machines/runtime-move-lock.ts";
 import { bridgePins } from "./herdr-core/pin-label.ts";
 import { herdrCoreFacts, rediscoverHc } from "./herdr-core/discovery.ts";
 import { HC_RELEASE, hcInstallTarget, installHc } from "./herdr-core/install.ts";
+import { giveOvisCommand } from "./services/ovis-command.ts";
 import { userHome } from "../../packages/protocol/user-home.ts";
 import { LOCAL_MACHINE, paneStorageId, type RuntimeFallback } from "../../packages/protocol/machines.ts";
 import { lastPressOf, sharedPreferencesBody } from "../../packages/protocol/preferences.ts";
@@ -107,6 +108,7 @@ import { powerSource } from "./platform/power-source.ts";
 import { CLIProxyService } from "./services/usage/cliproxy.ts";
 import { CLIProxyRoutes } from "./routes/cliproxy-routes.ts";
 import { UsageLoginService } from "./services/usage/usage-login.ts";
+import { systemUsageContext } from "./services/usage/usage-system.ts";
 import { UsageAccountList } from "./services/usage/usage-account-list.ts";
 import { homedir } from "node:os";
 import { installAgentSkills } from "./services/agent-skills.ts";
@@ -165,6 +167,7 @@ const BUN_BODY_CEILING = 64 * 1024 * 1024;
 
 export function herdrCoreInstaller(): HcInstaller {
   return {
+    command: () => giveOvisCommand(),
     offer: () => hcInstallTarget() !== null && herdrCoreFacts()?.version === null ? { version: HC_RELEASE.version } : null,
     install: async () => {
       const installed = await installHc({ home: userHome() });
@@ -436,7 +439,9 @@ export function createServer(
   const herdrSidebar = new HerdrSidebarConfig(options.herdrConfigPath ?? herdrConfigPath());
   const cliProxy = options.cliProxy ?? new CLIProxyService(stateDir);
   const cliProxyRoutes = new CLIProxyRoutes(cliProxy);
-  const usageLogin = options.usageLogin ?? new UsageLoginService();
+  // A sign-in immediately after "Check again" must use the PATH the catalog just refreshed.
+  const agentDetector = options.agentDetector ?? new AgentDetector({ locate: catalogLocator({ probe: null }) });
+  const usageLogin = options.usageLogin ?? new UsageLoginService(undefined, undefined, systemUsageContext(agentDetector));
   usageLogin.persistTo(stateDir);
   const usage = options.usage ?? new UsageService(undefined, undefined, (refresh, skipped) => cliProxy.report(refresh, skipped));
   const usageAccounts = new UsageAccountList(stateDir, usage, () => cliProxy.hiddenChanged());
@@ -532,7 +537,6 @@ export function createServer(
   const serveOnly = options.tailscaleServeOnly ?? process.env["OVIS_TAILSCALE_SERVE_ONLY"] === "1";
 
   const shellAgents = options.shellAgents ?? new ShellAgentLocator({ probe: null });
-  const agentDetector = options.agentDetector ?? new AgentDetector({ locate: catalogLocator({ probe: null }) });
   // the side questions' copies a run before this one could not throw away, found with the CLI that made them (side-question.ts)
   void startSideQuestions(join(stateDir, "side-questions.json"), catalogLocate(agentDetector));
   const catalogPlatformHere = catalogPlatform(process.platform);
@@ -782,7 +786,7 @@ export function createServer(
       awake: awake?.status,
       lost: core.lostAt,
       onEnded: core.onEnded,
-      ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit)) } : {},
+      ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit), () => preferences.get().settings) } : {},
       finish: (pane) => core.workers.alertOf(pane),
       starter: (pane) => core.started.starterOf(pane),
       tasks: nextTasks(core.delegations),

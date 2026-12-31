@@ -82,7 +82,8 @@ releases it on Google Play. Create the GitHub environment `android-release`, res
   permissions) with release rights for this app
 
 With the repository variable `STORE_RELEASE_ANDROID` set to `on`, every Release run calls it for its tag once the
-shell is attached, on the production track. By hand:
+shell is attached, on the production track. It writes the release notes and nothing else: where the pictures or the
+texts here have changed (sections 3 and 4), put them into Play Console before the release. By hand:
 
 ```bash
 gh workflow run android-play.yml --ref main -f tag=v0.5.17                     # internal testing
@@ -158,8 +159,8 @@ Grow users > Store presence > Main store listing. Default language: English (Uni
 >
 > How it works:
 > - Install Ovis on your PC (ovis.sh) and open it there.
-> - In the app, scan the pairing QR code from Settings > PCs & devices > Add a connection on the
->   PC, or type its address.
+> - In the app, scan the pairing QR code from Settings > PCs & devices > Connect on the PC, or type
+>   its address.
 > - The app connects only to your own PC: over Tailscale or your own network, or, once you turn it
 >   on on the PC, through the Ovis relay, end-to-end encrypted.
 >
@@ -175,9 +176,10 @@ Grow users > Store presence > Main store listing. Default language: English (Uni
 | Feature graphic | `feature-graphic.png` | 1024 x 500, no transparency |
 | Phone screenshots | `screenshots/phone-*.png` | 2 to 8, 1080 x 1920 here (9:16) |
 
-The screenshots are the app's own connect screen and its bundled demo, taken in an Android 16
-emulator; no real PC or session is in them. The connect screens in them predate the hosted Connect a PC
-screen and its look: take them again from a current build before the next upload.
+The screenshots show the screens of 0.6, taken in an Android 16 emulator on 2026-12-31 from a build of main
+at `37c7532d`; no real PC or session is in them. 1 is the first screen, Connect a PC; 2 a chat of the bundled
+demo, with a finished answer, the file it changed and the agent's question; 3 the demo's list of workspaces
+and agents. The bar with Demo and Exit is the demo's own.
 
 **Store settings:** category Tools; contact email: yours (Play shows it publicly); website
 `https://ovis.sh`; privacy policy `https://ovis.sh/privacy/`.
@@ -187,7 +189,7 @@ screen and its look: take them again from a current build before the next upload
 | Section | Answer |
 |---|---|
 | Privacy policy | `https://ovis.sh/privacy/` |
-| App access | "All or some functionality is restricted". Instructions (500 characters at most), to send with the next upload (the ones sent with 1.0.6 name a "Direct" tab that is gone): *On the first screen, Connect a PC, tap the SSH tab, then Add by address, type demo and tap Connect (offline: type demo in the address field). The offline demo runs the full app with sample agents and terminals: chat, approvals, terminal, workspaces, Settings. No login, payment, network, QR code or PC is needed. Signing in is optional. Live use pairs with the user's own computer running Ovis (QR code, address, the encrypted relay, or SSH; private keys stay on the phone). No paid content.* No login details. |
+| App access | "All or some functionality is restricted". Instructions (500 characters at most), to send with the next upload (the ones sent with 1.0.6 name a "Direct" tab that is gone): *On the first screen, Connect a PC, tap Address · Link (the last button), type demo in the field and tap Connect. Without internet the steps are the same. The offline demo runs the full app with sample agents and terminals: chat, approvals, terminal, workspaces, Settings. No login, payment, network, QR code or PC is needed. Signing in is optional. Live use pairs with the user's own computer running Ovis (QR code, address, the relay or SSH; private keys stay on the phone). No paid content.* No login details. |
 | Ads | No, the app has no ads |
 | Content rating | Category "All other app types" (utility). Every question No: no violence, sexual content, profanity, drugs, gambling; no user-to-user chat or sharing between users; no location sharing; no digital purchases. Expected rating: Everyone / PEGI 3 |
 | Target audience | 18 and over only (a developer tool; the privacy policy says it is not for children) |
@@ -231,9 +233,8 @@ accesses" that data, and Ovis shows it, so it does not apply. Three routes leave
   - The phone's relay key goes to the PC in place of a cookie, under Device or other IDs.
 - **On to the developer, from the PC**: the Ovis server on the PC sends anonymous usage counts to
   the developer's telemetry Worker (`apps/host/services/telemetry.ts`, `apps/telemetry/worker.ts`). The client the
-  phone opens tells the PC its settings (`TelemetryNotice` in
-  `apps/web/src/components/TelemetryControls.tsx`), and the PC puts the settings of the last browser or
-  phone that told it into those counts. Details below the table.
+  phone opens tells the PC, by fixed names alone, which of its controls were used and shown and which of its
+  settings were changed (`apps/web/client/count.tsx`), and the PC puts that into those counts. Details below the table.
 - **To the developer's account service, from the phone**: only once the user signs in (signing
   in is optional), the app signs in with `account.ovis.sh` (`docs/account.md`), which keeps a random
   account ID and, for each sign-in method added, a one-way hash of that provider's ID for the user
@@ -244,7 +245,7 @@ accesses" that data, and Ovis shows it, so it does not apply. Three routes leave
   key; and, for a join or link-page request, the device's name and public key and the country and
   city Cloudflare saw it come from, deleted within about a day. The device and PC names the user
   types and the system a device reports (such as iOS or Linux) are labels for the approval card,
-  not personal info or a device identifier, so they add no data type. The app offers **Delete account** (Devices > Account), which erases them at
+  not personal info or a device identifier, so they add no data type. The app offers **Delete account** (first screen > Manage account), which erases them at
   once; `https://ovis.sh/privacy/#account` says how.
 - **To the developer's push relay, from the phone**: once alerts are turned on, the app registers
   its FCM push token with `push.ovis.sh` (`apps/push-relay/`), which keeps it to forward the PC's
@@ -257,7 +258,7 @@ Answers:
   address on a home network is allowed; over Tailscale, `https` and the Ovis relay it is
   encrypted; the usage counts go to the developer over `https`).
 - *Do you provide a way for users to request that their data is deleted?* **Yes**: Delete account
-  in the app (Devices > Account) erases the account and everything the account service keeps under
+  in the app (first screen > Manage account) erases the account and everything the account service keeps under
   it; the delete-account URL Play asks for is `https://ovis.sh/privacy/#account`. What goes to the
   PC is kept on the user's own computer, and the usage counts hold no account or contact to find
   a person by.
@@ -270,15 +271,15 @@ Answers:
 | Audio > Music files, Other audio files | audio files the user attaches in the composer | optional, user-initiated | App functionality |
 | Files and docs | files the user attaches in the composer, and files opened in the file viewer | optional, user-initiated | App functionality |
 | App activity > Other user-generated content | what is typed into terminals | required | App functionality |
-| App activity > App interactions | the app settings the user chose (theme, font sizes, language, alert options and the like), the kinds of screen the app was opened on and how they reached the PC, how many prompt answers were sent and alerts delivered and tapped, and how often the app's buttons were used each day, whether by button, menu, shortcut or palette, which of these controls were shown, and how often features were used, by the user and by agents on the PC (counts as ranges and a list of fixed names, never what was typed), the kinds of screen and the button and feature counts separately for the new Ovis screens and the old ones, how often the user switched between the two, and which settings were changed and whether they were kept (as fixed words), in the PC's usage counts to the developer | optional (can be turned off) | Analytics |
+| App activity > App interactions | which settings were changed and whether they were kept (as fixed words), the kinds of screen the app was opened on and how they reached the PC, how many prompt answers were sent and alerts delivered and tapped, how often the app's buttons, menus, fields and shortcuts were used each day and which of them were shown, and how often features were used by agents on the PC (counts as ranges and a list of fixed names, never what was typed), in the PC's usage counts to the developer | optional (can be turned off) | Analytics |
 | Device or other IDs | the sign-in cookie a PC gives the phone when it is paired, or for a PC paired through the Ovis relay the public half of the key the phone makes for it (to the PC); that PC's relay ID, in the requests to the developer's `relay.ovis.sh` (or `relay-ap.ovis.sh`) and `app.ovis.sh` that open it; the random ID the PC makes for its usage counts (to the developer); the phone's FCM push token, kept by the developer's push relay to forward the PC's encrypted alerts, only once alerts are turned on; once signed in, the push subscription each device registers with the developer's account service and the relay ID and public key of each PC added | required (cookie); optional (ID, push token, account service) | App functionality (cookie, push token, account service); Account management (account service); Analytics (ID) |
 | Personal info > User IDs | the random account ID the developer's account service makes when the user signs in, and a one-way hash of the sign-in provider's ID for the user (GitHub, Google or Apple) | optional (only when signed in) | App functionality, Account management |
 | Personal info > Email address | a keyed fingerprint (HMAC) of the email address GitHub or Google reports as verified, kept by the developer's account service only to tell a person signing in with a new method that an account made with another provider may exist; the address itself is not stored | optional (only when signed in with GitHub or Google) | App functionality, Account management |
 | Location > Approximate location | the country (two letters) the developer's receiver reads from the address the usage counts come from; once signed in, the country and city the developer's account service keeps with a join or link-page request for about a day, so an approval shows roughly where it came from; the address is never stored | optional (counts can be turned off; signing in is optional) | Analytics (counts); App functionality, Account management (account service) |
 | App info and performance > Diagnostics | connection traces the page reports to the PC for troubleshooting | required | Analytics |
 
-The composer's attachment picker takes any file (`apps/web/src/components/Composer.tsx`,
-`uploadPaneImage` in `apps/web/src/lib/api.ts`), so every file-like type above is listed as optional and
+The composer's attachment picker takes any file (`apps/web/client/composer.tsx`,
+`apps/web/client/upload.ts`), so every file-like type above is listed as optional and
 user-initiated: nothing is sent unless the user picks it. None of it is "shared": the PC is the
 user's own, and the developer's receiver, push relay, Ovis relay, account service (`account.ovis.sh`) and
 `app.ovis.sh` run on
@@ -287,7 +288,7 @@ provider), and FCM carries the encrypted alerts, as service providers.
 
 **The usage counts** are on by default (opt-out): the switch is under Settings > About > Anonymous
 usage counts, in the PC's browser and in the app alike, and the PC's owner can also block them with
-`OVIS_TELEMETRY=0` or `DO_NOT_TRACK=1`. Nothing goes out before the client has shown its one-line
+`OVIS_TELEMETRY=0` or `DO_NOT_TRACK=1`. Nothing goes out before the client has shown its
 notice. They never include pane names, paths, terminal content, code or messages. What they hold
 is in [the guide](../../../docs/guide.md#anonymous-usage-counts); `https://ovis.sh/privacy/` (and
 `/ko/privacy/`) says the same.
@@ -317,10 +318,9 @@ phone's loopback. What Play's review needs to hear:
   Personal info > User IDs (collected, not shared, sent only to the user's own PC, required for
   the SSH way only). Add "the public key of the phone's SSH key, kept by the user's own PC" to
   the Device or other IDs row when this ships.
-- **App access**: the instructions (section 4) name SSH among the ways to pair and say the
-  private keys stay on the phone (the public key goes to the PC's `authorized_keys`); the demo
-  shows the same app without a PC (the field holds 500 characters, so there is no room for more).
-  Do not hand Google a login to a real machine.
+- **App access**: the instructions (section 4) name SSH among the ways to pair and say the private keys stay on the
+  phone (the public key goes to the PC's `authorized_keys`); the demo shows the same app without a PC. Do not hand
+  Google a login to a real machine.
 - **Policy**: an SSH client is allowed (Device and Network Abuse covers apps that interfere
   with other apps or networks, which this does not); the app reaches only the address the user
   types, on the port the user types.

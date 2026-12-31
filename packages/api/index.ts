@@ -5,7 +5,7 @@ import { isAbsolute, join } from "node:path";
 import type { Context } from "../wire/context.ts";
 import { PAGE_HOST, pageHeaders } from "../wire/page.ts";
 import { Find, type Found, type Lined, Lines } from "../wire/old-lines.ts";
-import { Again, type Agents, type AgentUpdates, AlertDevice, type AlertKey, AllowsChange, Answer, COLLIE, CollieAbout, ConversationChange, AsideQuestion, type Awake, type Begun, type Branches, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type Handed, type HeldPages, isCollie, Late, Later as Wish, type Load, LockChange, Look, Message, ModelChange, NewCollie, type Models, MOST_BYTES, Mute, Numbered, type NamedFiles, Now, type OtherPc, OWN_ANSWERS, OWN_CHROME, type Pane, type Pc, type Piece, type Pin, PinChange, type PutAway, type PutAways, type Receipt, RunAgentUpdate, Seen, Stop, type Stopped, TakeBack, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing, type Workspace } from "../wire/v1.ts";
+import { Again, type Agents, type AgentUpdates, AlertDevice, type AlertKey, AllowsChange, Answer, COLLIE, CollieAbout, ConversationChange, AsideQuestion, type Awake, type Begun, type Branches, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Event, type Failure, type Finds, type Handed, type HeldPages, isCollie, Late, Later as Wish, type Load, LockChange, Look, Message, ModelChange, NewCollie, type Models, MOST_BYTES, Mute, Numbered, type NamedFiles, Now, type OtherPc, OWN_ANSWERS, OWN_CHROME, type Pane, type Pc, type Piece, type Pin, PinChange, type PutAway, type PutAways, type Receipt, RunAgentUpdate, Seen, Stop, type Stopped, TakeBack, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing, type Workspace } from "../wire/v1.ts";
 import { carried } from "./carried.ts";
 import { branches, changes, patch, type Compared } from "./changes.ts";
 import { cutsOf, mayClose, mayEnd, refusesEnd, UNREAD } from "./closing.ts";
@@ -440,7 +440,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   async function changeOnce(asked: unknown, request: Request, access: AbortSignal, until: Until | undefined): Promise<Response | null> {
     // the workspace or the tab is there, also where no agent could be started in it
     let made: string | null = null;
-    const counted: Runtime = { ...inOrder, async change(wanted, signal) { const pane = made = await inTurn(wanted, signal, wanted.do === "put" || wanted.do === "own_tab" ? request.signal : undefined), use = BY_CHANGE[wanted.do]; if (use) counts?.used(request, [use]); return pane; } };
+    const counted: Runtime = { ...inOrder, async change(wanted, signal) { const pane = made = await inTurn(wanted, signal, wanted.do === "put" || wanted.do === "own_tab" ? request.signal : undefined); counts?.used(request, [BY_CHANGE[wanted.do]]); return pane; } };
     try {
       const wanted = Change.safeParse(asked);
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
@@ -666,7 +666,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   async function count(request: Request, drives: boolean): Promise<Response> {
     const told = Told.safeParse(await request.json().catch(() => null));
     if (!told.success) return failure(400, "invalid", "This is nothing to count");
-    const { used = [], shown, since, seen, off, opened } = told.data;
+    const { used = [], shown, since, seen, off, opened, settings } = told.data;
     // the word of a page that has not heard yet that somebody turned the counts off: the answer says so, and it is told again
     const stale = since !== undefined && since !== counts?.now().since;
     if (off && !drives) return failure(403, "read_only", "This device can only watch");
@@ -675,6 +675,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (off) counts?.off(); else if (seen !== undefined) counts?.told(seen); else if (since !== undefined && !stale) counts?.used(request, used.filter(isPressed), shown);
     }
     if (opened !== undefined && !stale) counts?.opened(request, opened);
+    if (drives && opened !== undefined && settings && since !== undefined && !stale) counts?.settings(opened, settings);
     const { untold, since: now } = counts?.now() ?? { untold: false, since: null };
     return Response.json({ untold: untold && drives, since: drives ? now : null } satisfies Counting);
   }
@@ -937,7 +938,7 @@ function events(list: List, until: Until | undefined, types: boolean, limits: { 
     // asked again for each: who reads slowly is not told of accounts that were turned off meanwhile
     const say = (event: Event): string => {
       const told = limits.shown() ? event : without(event);
-      return line(told.type === "all" && !types ? { ...told, watch: true } : told);
+      return line(types ? told : watched(told));
     };
     const far = new Map<Far, () => void>();
     const followAll = (): void => {
@@ -971,6 +972,17 @@ function events(list: List, until: Until | undefined, types: boolean, limits: { 
 function without(event: Event): Event {
   if (event.type === "away") return event;
   return event.type === "all" ? { ...event, entities: event.entities.filter(({ kind }) => kind !== "limit") } : { ...event, put: event.put.filter(({ kind }) => kind !== "limit"), gone: event.gone.filter((key) => !key.startsWith("limit:")) };
+}
+
+/** The same for who may only look, which it says. Without the pull requests: what the sign-in of a PC at GitHub sees is for who may type there, as the answers of /api/workspace/pr are. */
+function watched(event: Event): Event {
+  if (event.type === "away") return event;
+  const bare = (entity: Entity): Entity => {
+    if (entity.kind !== "workspace") return entity;
+    const { pulls: _pulls, base: _base, ...workspace } = entity;
+    return workspace;
+  };
+  return event.type === "all" ? { ...event, entities: event.entities.map(bare), watch: true } : { ...event, put: event.put.map(bare) };
 }
 
 const line = (event: Event | Written): string => `data: ${JSON.stringify(event)}\n\n`;

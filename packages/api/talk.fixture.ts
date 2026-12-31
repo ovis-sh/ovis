@@ -1,4 +1,5 @@
 import { setSystemTime, spyOn } from "bun:test";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
 import type { Answer } from "../wire/v1.ts";
 import { Chats } from "./chats.ts";
@@ -15,7 +16,7 @@ export function pane(agent: string, screen: (typed: number) => string, state: (t
   const typed: Input[] = [], written: string[] = [];
   const none = (): never => { throw new Error("Nobody asks for this"); };
   const runtime: Runtime = {
-    kind: "herdr", ...takes.knows && { knows: async (_: string, key: string) => takes.knows!(key) }, ...takes.there !== undefined && { elsewhere: "desk" }, read: takes.term ? async () => { const term = takes.term!(); if (term === null) throw new Error("herdr is not there"); return { panes: [{ id: "p", term }] } as unknown as Awaited<ReturnType<Runtime["read"]>>; } : none, history: history ? async () => history(typed.length) : none, running: async () => ({ folder: takes.there ?? takes.folder ?? "/none", processes: [{ pid: NOBODY, argv: [takes.runs ?? agent] }], session: null }), open: none, change: none, watched: none, seen: none, screen: async () => { const shown = screen(typed.length); await Bun.sleep(takes.look); return shown; },
+    kind: "herdr", ...takes.knows && { knows: async (_: string, key: string) => takes.knows!(key) }, ...takes.there !== undefined && { elsewhere: "desk" }, read: takes.term ? async () => { const term = takes.term!(); if (term === null) throw new Error("herdr is not there"); return { panes: [{ id: "p", term }] } as unknown as Awaited<ReturnType<Runtime["read"]>>; } : none, history: history ? async (_: string, lines: number) => history(typed.length).split("\n").slice(-lines).join("\n") : none, running: async () => ({ folder: takes.there ?? takes.folder ?? "/none", processes: [{ pid: NOBODY, argv: [takes.runs ?? agent] }], session: null }), open: none, change: none, watched: none, seen: none, screen: async () => { const shown = screen(typed.length); await Bun.sleep(takes.look); return shown; },
     state: async () => ({ agent, status: "idle", mark: "1", since: null, ...state(typed.length) }), type: async (_, input, access) => { takes.waits?.(); await Bun.sleep(takes.key); access?.throwIfAborted(); typed.push(input); },
   };
   const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns(), (pane) => { written.push(pane); });
@@ -27,10 +28,13 @@ export function pane(agent: string, screen: (typed: number) => string, state: (t
   };
 }
 export const recorded = (name: string): Promise<string> => Bun.file(join(import.meta.dir, "../agents", name)).text();
-/** No time passes in it but what it waits, and that is over at once. `times` as long, for one that waits for something that never comes. */
+const { sleep } = Bun, own = new AsyncLocalStorage<true>();
+/**
+ * No time passes in it but what it waits, and that is over at once. `times` as long, for one that waits for something that never comes. What another
+ * test has left going sleeps as ever: a loop of that would never let go here, as its time to end is months away on this clock.
+ */
 export async function inNoTime<T>(act: () => Promise<T>, times = 30): Promise<T> {
-  let now = 1_790_000_000_000;
-  using _ = spyOn(Bun, "sleep").mockImplementation(async (ms) => { setSystemTime(now += times * Number(ms)); });
-  setSystemTime(now);
-  try { return await act(); } finally { setSystemTime(); }
+  using _ = spyOn(Bun, "sleep").mockImplementation(async (ms) => { if (own.getStore()) setSystemTime(Date.now() + times * Number(ms)); else await sleep(ms); });
+  setSystemTime(1_790_000_000_000);
+  try { return await own.run(true, act); } finally { setSystemTime(); }
 }

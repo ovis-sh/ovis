@@ -127,7 +127,7 @@ export const Workspace = z.object({
   detached: z.optional(z.literal(true)),
   /** The branch that the open pull request of its own branch is to go into. */
   base: z.optional(z.string()),
-  /** Its branch's pull requests and those its agents spoke of last, the one that most needs somebody first. Of an open one the state tells what it waits for: `failing` checks, `changes` that were asked for, `pending` checks, or nothing. */
+  /** Its branch's pull requests and those its agents spoke of last, the one that most needs somebody first. Of an open one the state tells what it waits for: `failing` checks, `changes` that were asked for, `pending` checks, or nothing. A device that may only look is told of none, nor of `base`. */
   pulls: z.optional(z.array(z.object({ number: z.number(), url: z.string(), title: z.string(), state: word(["failing", "changes", "pending", "open", "draft", "merged", "closed", "other"], "other") }))),
 });
 export type Workspace = z.infer<typeof Workspace>;
@@ -194,7 +194,7 @@ export const Pane = z.object({
   chat: z.optional(z.string()),
   /** When its status became what it is, where that is known. */
   since: z.optional(time),
-  /** So many questions it asks in words of its own while it is `working`, and goes on without: somebody may want to look. A message answers them. */
+  /** So many questions it asks in words of its own while it is `working`, and goes on without, also once its turn is over: somebody may want to look. A message answers them. */
   asks: z.optional(z.number()),
   /** The last words of an agent at rest, one line. */
   said: z.optional(z.string()),
@@ -266,18 +266,22 @@ export const Question = z.object({
   browser: z.optional(z.string()),
   /** Which one it is of several that are asked together, such as `1/2`. */
   place: z.optional(z.string()),
+  /** Which words of it are Ovis's and none of its agent, in English (ours.ts): whoever draws it has its own for them. */
+  ours: z.optional(z.array(z.string())),
   /** It comes behind the last of those: its one option sends the answers, which `about` tells, also where some have none. */
   sends: z.optional(z.literal(true)),
   /** It is out of sight, as somebody has scrolled up in the terminal, and its one option brings it back there. The words are Ovis's: whoever draws it has its own for them. */
   away: z.optional(z.literal(true)),
-  /** Empty together with `write: false`: this dialog cannot be read, and is answered key by key where `screen` is told, else in the terminal. */
-  options: z.array(z.object({ id, label: z.string(), detail: z.nullable(z.string()) })),
+  /** Empty together with `write: false`: this dialog cannot be read, and is answered key by key where `screen` is told, else in the terminal. One whose `detail` comes only while the terminal's pointer is on it has another `id` then: that is given by whoever has read it. `away`: a part of that is out of sight, so it is given in the terminal alone. */
+  options: z.array(z.object({ id, label: z.string(), detail: z.nullable(z.string()), away: z.optional(z.literal(true)) })),
   /** More than one option may be chosen. */
   many: z.boolean(),
   /** An answer in one's own words is possible. */
   write: z.boolean(),
   /** One may go on without an answer: with neither an option nor words. Where a PC does not say so, one may not. */
   optional: z.optional(z.literal(true)),
+  /** Its answer is kept by Ovis, and goes to its program together with the one to the last of them. */
+  kept: z.optional(z.literal(true)),
   /** The agent asks it in words of its own, its `text` is Markdown, and no answer allows it anything. `about` is then a word on it, as which of how many it is. */
   prose: z.optional(z.literal(true)),
   /** It asks whether the agent may use this tool of its own, by its name there. The words are Ovis's, and so are the two answers, `yes` and `no`: whoever draws it has its own for them. */
@@ -297,7 +301,8 @@ export type Question = z.infer<typeof Question>;
 
 /**
  * What is used of one account's allowance, as its program says it. An account that a hub or another PC has too is known
- * by the same id everywhere. GET /v1/limits has them read again now, and answers when that is done.
+ * by the same id everywhere. GET /v1/limits has them read again now, and answers when that is done. The list does not wait
+ * for that: it tells of each as soon as it is read.
  */
 export const Limit = z.object({
   kind: z.literal("limit"),

@@ -194,8 +194,9 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
     }
     // where nothing is beside it a wide window goes on with what was looked at before that, in one step: what is only shown around the tab stays as it is
     const beside = besideOf(gone.pc, pc!, gone.pane), before = beside === undefined && !narrow ? lastLooked(views, true, true, isShown) : undefined, next = (beside === undefined ? before ?? `${HOME}/` : linkTo(pc!, beside)).slice(HOME.length);
-    // under the list of a phone it is only another one that waits there
-    if (!here || beside === undefined) remember(LAST, beside === undefined ? null : next);
+    // under the list of a phone it is only another one that waits there: with none the list would take the whole screen, and nothing would close it
+    const under = beside === undefined && narrow ? lastLooked(views, false, false)?.slice(HOME.length) ?? null : beside === undefined ? null : next;
+    if (!here || beside === undefined) remember(LAST, under);
     if (!here) { stood.current = undefined; return again((n) => n + 1); }
     const mine = gone.mine ?? (ended !== undefined && ended.box === document.activeElement && performance.now() - ended.at < ENDS_MS);
     if (mine) led.at = performance.now();
@@ -278,7 +279,7 @@ const focus = (box: HTMLElement | null): void => box?.focus();
 
 /** The list of a phone, over the pane: a drawer, or before that has come only a box, which stays one until it is closed. */
 function Over({ open, under, onClose, children }: { open: boolean; /** The settings or new work lie over it: what closes something closes them. */ under: boolean; /** Without it nothing is open below: it stays, and takes all the width. */ onClose: (() => void) | undefined; children: ReactNode }) {
-  const alone = !onClose, come = useSheet(), [sheet, setSheet] = useState(come), [whole, setWhole] = useState(alone), width = whole ? "w-full" : "w-75 max-w-[80vw]";
+  const alone = !onClose, come = useSheet(), [sheet, setSheet] = useState(come), [whole, setWhole] = useState(alone), width = whole ? "w-full" : "w-75 max-w-[80vw] border-r border-hair";
   // on its way out it stays as wide as it was, and then something is open below it
   if (open && whole !== alone) setWhole(alone);
   // never while somebody looks at the list: what is under the finger would be made anew

@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronRight, Ellipsis, Laptop, Link2, LoaderCircle, Plus, QrCode, UserRound, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, Ellipsis, Laptop, Link2, LoaderCircle, Plus, QrCode, SquareTerminal, UserRound, X } from "lucide-react";
 import { type FormEvent, type ReactNode, StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useAsks, wantSignIn } from "./asks.ts";
@@ -49,6 +49,7 @@ export interface Entrance {
   /** Each leads on, or says why not. `as` is the sign-in that the card named, or null for none. `waits` hears that the PC cannot tell yet whether it lets this device in, and is asked again and again for some minutes. */
   readonly visit: (id: string, signal: AbortSignal, waits: () => void) => Promise<Ended>; readonly pair: (as: string | null, signal: AbortSignal) => Promise<Ended>; readonly open: (text: string, signal: AbortSignal, waits: () => void) => Promise<Ended>;
   /** The page of this app in the store of its phone. */ readonly store?: string;
+  /** Leads to the app's own screen that adds a PC over SSH. */ readonly ssh?: () => Promise<Ended>;
   /** Reads a QR code by the app's own camera. */ readonly scan?: (says: string) => Promise<string | null>;
 }
 
@@ -195,6 +196,7 @@ function First({ to }: { to: Entrance }) {
         {why && said}
         <button type="submit" className={`${BTN_PRIMARY} min-h-11!`} disabled={busy !== null}>{busy === "open" && <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />}{w.open}</button>
         <p className={NOTE}>{w.where}</p>
+        {to.ssh && <button type="button" className={`${BTN} min-h-11!`} disabled={busy !== null} onClick={() => void run("ssh", () => to.ssh!())}><SquareTerminal size={16} className="text-dim" aria-hidden="true" />{w.ssh}</button>}
       </form>
     </Window>}
     {sheet === "signIn" && !who && <Window title={accountWords.signIn} onClose={() => setSheet(null)}><div className="px-5 pt-1 pb-5">{signIn}</div></Window>}
@@ -225,7 +227,7 @@ function First({ to }: { to: Entrance }) {
     <ul className="flex flex-col gap-1.5 rounded-xl bg-well p-2 shadow-sunk">{pcs.map(({ id, name, tail, byAddress, forget }) => { const whole = tail ? `${name} · ${tail}` : name, isHere = id === to.here; return <li key={id} className={`flex items-center rounded-lg border bg-frame shadow-edge ${isHere ? "border-accent/50" : "border-hair"}`}>
       <div className="relative min-w-0 flex-1"><button type="button" className="flex min-h-15 w-full items-center gap-3 rounded-lg pr-24 pl-4 text-left font-medium text-strong hover:bg-hover disabled:opacity-50" aria-current={isHere || undefined} disabled={busy !== null} onClick={() => visits(id)}><Laptop size={17} className="flex-none text-dim" aria-hidden="true" /><span className="min-w-0 truncate">{name}</span>{tail && <span className="flex-none text-dim"> · {tail}</span>}</button>
         <span role="status" className="pointer-events-none absolute inset-y-0 right-8 flex items-center gap-1.5 text-xs text-dim">{busy === id ? t.connection.connecting : on.has(id) && <><i aria-hidden="true" className={`size-2 rounded-full ${on.get(id) ? "bg-done" : "border border-dim"}`} />{on.get(id) ? w.on : w.off}</>}</span><ChevronRight size={16} className="pointer-events-none absolute inset-y-0 right-2.5 my-auto text-faint" aria-hidden="true" /></div>
-      {forget && <span className="flex-none border-l border-hair p-1"><More label={w.actions(whole)} head={<span className="font-sans">{whole}</span>} trigger={<Ellipsis size={17} aria-hidden="true" />} choices={[{ icon: X, label: w.forget, ends: true, off: busy !== null, act: () => setForgets({ name: whole, forget, byAddress, busy: false }) }]} /></span>}
+      {forget && <span className="flex-none border-l border-hair p-1"><More label={w.actions(whole)} head={<span className="font-sans">{whole}</span>} trigger={<Ellipsis size={17} aria-hidden="true" />} choices={[{ icon: X, label: w.forget, uses: null, ends: true, off: busy !== null, act: () => setForgets({ name: whole, forget, byAddress, busy: false }) }]} /></span>}
     </li>; })}</ul>
     {(renews || none === "shut") && signIn}
     <div className="sticky bottom-0 mt-auto flex gap-2 pt-2 pb-1"><button type="button" className={`${BTN} min-h-13! flex-1`} aria-haspopup="dialog" disabled={busy !== null} onClick={() => opens("open")}><Plus size={17} aria-hidden="true" />{w.add}</button>

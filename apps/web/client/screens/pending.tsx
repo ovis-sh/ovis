@@ -12,6 +12,7 @@ import { Arrivals, type Pending } from "../pending.ts";
 import { isOpen, keep, keeps, onOpen, show } from "../pending-open.ts";
 import type { ReadMarks } from "../read.ts";
 import { runOf } from "../run.ts";
+import { awayAt, shows, use } from "../used.ts";
 import { age, language } from "../words.ts";
 import { nameOf } from "../workspaces.ts";
 import { Behind, ROW, SMALL } from "./rows.tsx";
@@ -65,11 +66,11 @@ const useOpen = (): boolean => useSyncExternalStore(onOpen, isOpen);
 export function Toggle({ phone = false }: { phone?: boolean }): ReactNode {
   const open = useOpen(), { length } = useRows();
   if (useNarrow() !== phone) return null;
-  return <button type="button" data-pending className={`${TOOL} aria-pressed:bg-hover`} aria-label={WORDS.now(length)} title={WORDS.pending} aria-pressed={open} onClick={({ currentTarget }) => { if (open) return close(); show(true); requestAnimationFrame(() => { if (!currentTarget.isConnected) toButton(); }); }}><ListTodo size={16} />
+  return <button type="button" data-pending data-own="" {...open ? shows("pending_open") : use("pending_open")} className={`${TOOL} aria-pressed:bg-hover`} aria-label={WORDS.now(length)} title={WORDS.pending} aria-pressed={open} onClick={({ currentTarget }) => { if (open) return close(); show(true); requestAnimationFrame(() => { if (!currentTarget.isConnected) toButton(); }); }}><ListTodo size={16} />
     {length > 0 && <b aria-hidden className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-accent px-1 text-center text-xs/4 font-semibold text-bg">{length}</b>}</button>;
 }
 /** The same in the menu of the pane, where its head has no room for the button. */
-export const choice = (): Choice => ({ icon: ListTodo, label: WORDS.pending, hint: String(all.length || ""), act: () => show(!isOpen()) });
+export const choice = (): Choice => ({ icon: ListTodo, label: WORDS.pending, uses: isOpen() ? null : "pending_open", hint: String(all.length || ""), act: () => show(!isOpen()) });
 
 /** Beside the page, or over it. `bare`: no pane, box or file is on the screen, whose head has the button. `covers` is told when it hides what is under it. */
 export function Side({ pcs, bare, covers, ...told }: Given & { pcs: Pcs; bare: boolean; covers: (all: boolean) => void }): ReactNode {
@@ -110,9 +111,9 @@ function Column({ bare, ...told }: Given & { bare: boolean }): ReactNode {
   });
   const room = (): number => box.current!.offsetWidth + box.current!.parentElement!.querySelector<HTMLElement>("[data-page]")!.offsetWidth;
   return <>
-    {!over && <Edge way="across" label={WORDS.width} size={null} least={ROOM} most={(room) => room - LEAST} resize={(page) => resize(page === null ? null : room() - page)}
+    {!over && <Edge uses="pending_resize" way="across" label={WORDS.width} size={null} least={ROOM} most={(room) => room - LEAST} resize={(page) => resize(page === null ? null : room() - page)}
       className="relative z-10 w-0 flex-none cursor-col-resize outline-none before:absolute before:inset-y-0 before:-left-1 before:w-2 after:absolute after:inset-y-0 after:-left-px after:w-px hover:after:bg-line-strong focus-visible:after:bg-accent active:after:bg-accent" />}
-    <aside ref={box} aria-label={WORDS.pending} style={{ width: size ?? USUAL }} className={`flex max-w-full flex-none flex-col border-l border-hair bg-chrome pt-safe text-sm ${over ? "fixed inset-y-0 right-0 z-20 shadow-drawer" : ""}`}>
+    <aside ref={box} aria-label={WORDS.pending} style={{ width: size ?? USUAL }} className={`flex max-w-full flex-none flex-col border-l border-hair bg-chrome pt-safe text-sm ${over ? "fixed inset-y-0 right-0 z-20 shadow-drawer" : /* over the end of the status bar, which goes on past a narrow page */ "relative"}`}>
       <header className="flex flex-none items-center gap-2 pr-1.5 pl-4 wide:h-10.25"><h2 className="min-w-0 flex-1 truncate font-semibold text-strong">{WORDS.pending} <Count /></h2>
         {bare ? <Toggle /> : <button type="button" className={`${TOOL} text-dim`} aria-label={WORDS.close} title={WORDS.close} onClick={close}><X size={16} /></button>}</header>
       <Rows {...told} chose={over ? close : undefined} />
@@ -163,7 +164,7 @@ function Rows({ read, news, outbox, chose }: Given & { chose: (() => void) | und
         if (!event.metaKey && !event.ctrlKey && !event.shiftKey) chose?.();
       };
       const isLooked = keeping && kind === "done" && looked.get(key) === finishOf(one);
-      return <li key={key} className="flex items-center"><a href={href} onClick={press} data-over={isOver || undefined} data-looked={isLooked || undefined} className={`${ROW} min-w-0 flex-1 py-1.5 hover:bg-row-hover touch:min-h-11 ${isOver ? "opacity-60" : ""}`}>
+      return <li key={key} {...awayAt(pc.address)} className="flex items-center"><a {...use("pending_agent")} href={href} onClick={press} data-over={isOver || undefined} data-looked={isLooked || undefined} className={`${ROW} min-w-0 flex-1 py-1.5 hover:bg-row-hover touch:min-h-11 ${isOver ? "opacity-60" : ""}`}>
         <Mark agent={pane.agent} size={16} />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2"><b className={`title min-w-0 truncate leading-5 ${isLooked ? "text-dim" : "font-medium text-text"}`}>{pane.title}</b><Behind lit={false}>{[starter && WORDS.from(starter.title), nameOf(workspace), pc.id !== null && pc.name].filter(Boolean).join(" · ")}</Behind>
@@ -173,10 +174,10 @@ function Rows({ read, news, outbox, chose }: Given & { chose: (() => void) | und
         </span>
       </a>
         {/* a question is done with by its answer, and a failure once its agent goes on: nothing here can say that of them. Nor of one that finished again under the pointer */}
-        {kind === "done" && !isOver && finishOf(stood) === finishOf(one) && <button type="button" className={`${SMALL_TOOL} text-dim`} aria-label={WORDS.done(pane.title)} title={WORDS.done(pane.title)} onClick={(event) => end(event, one)}><X size={14} /></button>}</li>;
+        {kind === "done" && !isOver && finishOf(stood) === finishOf(one) && <button type="button" {...use("pending_done")} className={`${SMALL_TOOL} text-dim`} aria-label={WORDS.done(pane.title)} title={WORDS.done(pane.title)} onClick={(event) => end(event, one)}><X size={14} /></button>}</li>;
     })}
   </ul>}
-    <label className="flex flex-none items-center gap-2 border-t border-hair px-4 py-2 text-dim touch:min-h-11"><input ref={kept} type="checkbox" className="accent-accent" checked={keeping} onChange={({ target }) => keep(target.checked)} />{WORDS.keep}</label>
+    <label className="flex flex-none items-center gap-2 border-t border-hair px-4 py-2 text-dim touch:min-h-11"><input ref={kept} type="checkbox" {...use("pending_keep")} className="accent-accent" checked={keeping} onChange={({ target }) => keep(target.checked)} />{WORDS.keep}</label>
   </>;
 }
 

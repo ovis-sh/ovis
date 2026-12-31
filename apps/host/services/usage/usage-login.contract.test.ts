@@ -237,7 +237,9 @@ it("binds prompt, code and cancel to the paired device even after another driver
     const response = await post("", owner, { provider: "claude", name: "owner-private", follow: true });
     expect(response.status).toBe(200);
     const { login_id: login } = await response.json() as { login_id: string };
-    const ownerBrowser = `${owner}; ${(response.headers.get("set-cookie") ?? "").split(";")[0]}`;
+    const kept = (response.headers.get("set-cookie") ?? "").split(";")[0]!;
+    // beside one of the same name that another page of this host planted
+    const ownerBrowser = `${owner}; ${kept}; ${kept.split("=")[0]}=planted`;
     const file = await fetch(`${base}/api/fs/file?path=${encodeURIComponent(join(stateDir, "usage-logins.json"))}`, { headers: headers(other) });
     expect(file.status).toBe(403);
     const saved = readFileSync(join(stateDir, "usage-logins.json"), "utf8");
@@ -934,6 +936,42 @@ it("reports an unavailable CLI instead of opening a dead sign-in tab", async () 
   }));
   expect(response.status).toBe(409);
   expect((await response.json()).error.code).toBe("cli_unavailable");
+});
+
+it.skipIf(process.platform === "win32")("uses the newly installed CLI's PATH for both browser and terminal sign-in (#8729)", async () => {
+  const home = mkdtempSync(join(root, "later-"));
+  const found = join(home, "found");
+  mkdirSync(found);
+  // The interpreter is only on the new PATH, as with Node installed by nvm.
+  writeFileSync(join(found, "runs-it"), '#!/bin/sh\nexec /bin/sh "$@"\n', { mode: 0o755 });
+  writeFileSync(join(found, "claude"), `#!/usr/bin/env runs-it
+if [ "$2" = --help ]; then echo login; exit 0; fi
+printf '%s\\n' "$*" "$PATH" "\${TEST_LOGIN_SECRET-none}" > "$HOME/ran"
+: > "$HOME/finished"
+`, { mode: 0o755 });
+  const path = [found, "/usr/bin", "/bin"].join(":");
+  const asked: string[] = [];
+  const local = new UsageLoginService(home, { PATH: "", TEST_LOGIN_SECRET: "fixture-secret" }, { ...ctx, home, find: async (command) => {
+    asked.push(command);
+    return command === "claude" ? { executable: join(found, "claude"), path } : null;
+  } });
+  const login = (body: object) => local.handle(new Request("http://localhost/api/usage/login", { method: "POST", body: JSON.stringify(body) }), undefined, "owner");
+  const response = await login({ provider: "claude", default: true, follow: true });
+  expect(response.status).toBe(200);
+  const { login_id: id } = await response.json() as { login_id: string };
+  await loginEvent(local.settled(id));
+  expect(readFileSync(join(home, "ran"), "utf8")).toBe(`auth login\n${path}\nnone\n`);
+  const listed: { providers: { id: string; installed: boolean }[] } = await (await local.handle(new Request("http://localhost/api/usage/login?providers=claude,codex"))).json();
+  expect(listed.providers.map(({ id, installed }) => [id, installed])).toEqual([["claude", true], ["codex", false]]);
+  expect((await (await login({ provider: "codex", default: true, follow: true })).json()).error.code).toBe("cli_unavailable");
+  expect(asked).toEqual(["claude", "claude", "codex", "codex"]);
+
+  rmSync(join(home, "finished"));
+  const inTab = await login({ provider: "claude", default: true });
+  expect(inTab.status).toBe(200);
+  openedPanes.push((await inTab.json() as UsageLoginStarted).pane_id);
+  await fileWritten(join(home, "finished"), "terminal sign-in");
+  expect(readFileSync(join(home, "ran"), "utf8").split("\n")[0]).toBe("auth login");
 });
 
 it("omits device auth when the installed Grok help does not list it", async () => {

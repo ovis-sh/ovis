@@ -3,7 +3,7 @@ import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, use
 import { flushSync } from "react-dom";
 import { plain } from "../../../packages/wire/plain.ts";
 import { OWN_CHROME } from "../../../packages/wire/v1-first.ts";
-import { askedIn, FRESH_MS, saidOf, useRead, wordsOf } from "./card.tsx";
+import { aboutOf, askedIn, FRESH_MS, saidOf, useRead, wordsOf } from "./card.tsx";
 import { Drawing } from "./chat/drawing.tsx";
 import { Held } from "./held.tsx";
 import { BROWSER } from "./box/open.ts";
@@ -15,7 +15,7 @@ import { Mark, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { linkTo, showsPages, workspacesOf } from "./pcs.ts";
 import { say } from "./spoken.tsx";
-import { shows, used, wasShown } from "./used.ts";
+import { awayAt, shows, use, used, wasShown } from "./used.ts";
 import { HOME, isOwn } from "./way.ts";
 import { show } from "./pending-open.ts";
 import { t } from "./card-words.ts";
@@ -82,11 +82,11 @@ function One({ item, sent, news, outbox, place, pc, many, others, leads }: {
   const Head = href === undefined ? "div" : "a";
   const button = "flex min-h-8.5 flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-sm font-semibold aria-disabled:opacity-50 touch:min-h-11";
   const answer = (id: string, label: string, look: string): ReactNode =>
-    <button type="button" className={`${button} ${look}`} aria-disabled={fresh || out !== undefined} aria-pressed={out === id} onClick={() => give(id)}>{out === id && isOpen(sent!) && <LoaderCircle size={14} className="animate-spin" />}{label}</button>;
+    <button type="button" {...use("note_answer")} className={`${button} ${look}`} aria-disabled={fresh || out !== undefined} aria-pressed={out === id} onClick={() => give(id)}>{out === id && isOpen(sent!) && <LoaderCircle size={14} className="animate-spin" />}{label}</button>;
   return (
     // a press takes the focus from nobody: who types goes on, and a word that is being composed stays whole
     <section ref={box} aria-label={t.news} className={`note touch-none bg-bg text-text rounded-2xl ${form === "all" ? "p-3" : "px-3 py-1"}`} onMouseDown={(event) => event.preventDefault()}
-      {...isOwn(address) && shows("in_app_alert")} {...begins} onPointerDownCapture={(event) => { from.current = event.clientY; swiped.current = false; setHeld(true); begins.onPointerDownCapture(event); }}
+      {...awayAt(address)} {...shows("in_app_alert")} {...begins} onPointerDownCapture={(event) => { from.current = event.clientY; swiped.current = false; setHeld(true); begins.onPointerDownCapture(event); }}
       onPointerMove={(event) => { if (event.buttons > 0 && event.clientY - from.current < -SWIPE_PX) swiped.current = true; }}
       onPointerUp={() => { if (swiped.current && isMeant()) news.drop(key); }}
       // a key's click has no `detail`, and no swipe before it
@@ -97,7 +97,7 @@ function One({ item, sent, news, outbox, place, pc, many, others, leads }: {
           <span className="min-w-0 flex-1"><b className="block truncate text-sm font-semibold text-strong">{item.pane ? item.pane.title : pc?.name || "Ovis"}</b>
             <small className="flex items-center gap-1 text-xs text-dim"><Sign size={12} className={`flex-none ${tone}`} /><span className={`${item.pane ? "flex-none" : "truncate"} ${tone}`}>{what}</span><span className="truncate">{where}</span></small></span>
         </Head>
-        {others > 0 && (leads ? <button type="button" className="grid min-h-11 flex-none place-items-center" onClick={() => show(true)}><span className="rounded-full bg-raised px-2 text-xs/5 text-dim hover:text-strong">{t.others(others)}</span></button>
+        {others > 0 && (leads ? <button type="button" data-own="" {...use("note_others")} className="grid min-h-11 flex-none place-items-center" onClick={() => show(true)}><span className="rounded-full bg-raised px-2 text-xs/5 text-dim hover:text-strong">{t.others(others)}</span></button>
           : <span className="flex-none rounded-full bg-raised px-2 text-xs/5 text-dim">{t.others(others)}</span>)}
         <button type="button" className={`${TOOL} text-dim`} aria-label={t.dismiss} onClick={() => news.drop(key)}><X size={16} /></button>
       </header>
@@ -105,7 +105,7 @@ function One({ item, sent, news, outbox, place, pc, many, others, leads }: {
         <div className={`mt-1 max-h-44 overflow-hidden ${whole ? "" : "[mask-image:linear-gradient(#000_70%,transparent)]"}`}><div ref={words} className="flex flex-col gap-2 px-1 pb-1">
           <p className="text-sm whitespace-pre-wrap">{!question ? `“${pane!.handed!.reason}”` : (question.prose ? question.text.replace(/`([^`]*)`|\*\*/g, "$1") : wordsOf(question)) || (pc?.watch || question.screen ? t.unreadable : t.answerInTerminal)}</p>
           {!question && !page && !pc?.watch && <p className="text-xs text-dim">{t.atComputer}</p>}
-          {question?.about && <pre className="rounded-md bg-raised px-2.5 py-2 text-xs/normal break-words whitespace-pre-wrap text-strong"><Drawing text={question.about} /></pre>}
+          {question?.about && <pre className="rounded-md bg-raised px-2.5 py-2 text-xs/normal break-words whitespace-pre-wrap text-strong"><Drawing text={aboutOf(question)!} /></pre>}
           {question?.tool === OWN_CHROME && question.topic && <p className="text-xs text-dim">{named(question.browser, (keep) => t.ownChrome(keep(question.topic!), question.anew))}</p>}
         </div></div>
         <div className="mt-2 flex gap-2">

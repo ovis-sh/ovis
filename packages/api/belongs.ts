@@ -1,5 +1,7 @@
+import type { Asked } from "../agents/agent.ts";
 import { legible } from "../agents/legible.ts";
 import { literalIn } from "../agents/work.ts";
+import type { Asks } from "../wire/asks.ts";
 
 /** Of a line only its letters and digits: a terminal wraps, marks and colours it, and leaves out what Markdown says with signs, or draws `a^2` as `a²`. */
 const bare = (line: string): string => line.normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "");
@@ -223,7 +225,7 @@ function drawnOf(given: Readonly<Record<string, unknown>>): string[][] {
   const lines: string[] = [], flat = JSON.stringify(given, (_, value: unknown) => { if (typeof value !== "string") return value; lines.push(...value.split(/\r?\n/)); return value.replace(/\s+/g, " "); });
   const all = [lines, lines.map((line) => line.replace(KEY, "")), lines.map((line) => Bun.stripANSI(line.slice(line.lastIndexOf("\r") + 1)))];
   // a line may begin as the program's own name of a detail does, which `part` is without, also behind a sign that no terminal draws
-  return [...all, ...all.map((lines) => lines.map((line) => line.replace(/\p{Cc}/gu, "").replace(/^[A-Z][\w -]{0,30}: ?/, ""))), [flat]].map((all) => all.map(bare));
+  return [...all, ...all.map((lines) => lines.map((line) => line.replace(/\p{Cc}/gu, "").replace(/^[A-Z][\w -]{0,30}: ?/, ""))), [flat], [Bun.stripANSI(flat)]].map((all) => all.map(bare));
 }
 /**
  * The same of a dialog that names its tool, `calls` being all of that one, and has nothing else in `part`: then the shortest row tells too. One row that is not cut has a whole line, or two where the first
@@ -251,11 +253,35 @@ function changesIn(name: string, { patchText, path, filePath = path, ...rest }: 
 }
 /**
  * Whether a call changes this file, whose change alone a dialog draws, and others too (`isMore`). It has a line of that change at least (`isThere`), however that is laid out: in two columns, or with
- * lines around it that no call has. Two paths may be of one file however many of its folders each has.
+ * lines around it that no call has; where nothing of it is drawn the file alone tells. Two paths may be of one file however many of its folders each has.
  */
 export function changeOf({ name, given }: { name: string; given: Readonly<Record<string, unknown>> }, file: string, drawn: string): { isMore: boolean; isThere: boolean } | undefined {
   const own = bare(file), all = changesIn(name, given), one = all.find(({ files }) => files.map(bare).some((other) => own.endsWith(other) || other.endsWith(own)));
   if (!one) return undefined;
   const rows = bare(drawn), lines = one.lines.filter(Boolean), long = lines.filter((line) => line.length > 3);
-  return { isMore: all.length > 1 || one.files.length > 1, isThere: lines.length === 0 || (long.length > 0 ? long : lines).some((line) => rows.includes(line)) };
+  return { isMore: all.length > 1 || one.files.length > 1, isThere: !rows || lines.length === 0 || (long.length > 0 ? long : lines).some((line) => rows.includes(line)) };
+}
+
+const FENCE = /^\s*(?:`{3,}|~{3,}).*$/gm, dotted = (text: string): string => text.split("…").map(bare).join("…");
+/** What a terminal may draw of Markdown, by its letters: of a link its words alone, or where it leads too, and of a block of code its language, or not. */
+const drawings = (text: string): string[] => [text, text.replace(FENCE, "")].flatMap((one) => [one.replace(LINK, (all, words?: string) => words ?? all), one.replace(LINK, (all, words: string | undefined, to: string) => words === undefined ? all : words === to ? to : `${words} ${to}`)]).map(dotted);
+/** Whether `shown` may be what a terminal draws of `whole`: all of it, or where dots stand at an end what is before or behind these. Others are of whoever wrote it. */
+function draws(shown: string, whole: string): boolean {
+  const all = dotted(shown), above = all.startsWith("…"), below = all.endsWith("…"), part = all.slice(above ? 1 : 0, below ? -1 : undefined);
+  return drawings(whole).some((one) => one === all || (above && below ? one.includes(part) : above ? one.endsWith(part) : below && one.startsWith(part)));
+}
+
+const PICK = " (Recommended)", /** The answer for other words that omp has behind those of the agent. */ OTHER = /^Other(?: \(|: )/;
+/**
+ * A question of which a dialog shows only a part, in the words of the call that `asks` it, and its answers whole. null where it
+ * is not that one: something else is shown, or other answers are.
+ */
+export function wholeOf({ text, options }: Asked, { question, options: answers, recommended }: Asks): Pick<Asked, "text" | "options"> | null {
+  const whole = answers.map(({ label, description, preview }) => ({ label, detail: [description.trim(), preview.replace(FENCE, "").trim()].filter(Boolean).join(" │ ") }));
+  const isIt = draws(text, question) && options.length === whole.length + Number(OTHER.test(options[whole.length]?.label ?? ""))
+    && whole.every(({ label, detail }, at) => { const shown = options[at]!; return [label, label + PICK].some((own) => draws(shown.label, own)) && draws(shown.detail ?? "", detail); });
+  return !isIt ? null : { text: question, options: options.map((option, at) => {
+    const { label, detail } = whole[at] ?? option;
+    return { ...option, ...option.label.endsWith("…") && { label: at === recommended ? label + PICK : label }, ...option.detail?.endsWith("…") && { detail } };
+  }) };
 }

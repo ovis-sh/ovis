@@ -8,7 +8,8 @@ import { type Counts, delivered } from "./counts.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
 import type { Input, Runtime, State } from "./runtime.ts";
-import { type Held, sameLine, Talk } from "./talk.ts";
+import { type Held, sameLine } from "./holds.ts";
+import { Talk } from "./talk.ts";
 import { Turns } from "./turns.ts";
 import { NOBODY, pane, recorded } from "./talk.fixture.ts";
 
@@ -170,7 +171,8 @@ it("presses no Enter where a dialog came up in place of the line, also one that 
 it("sends a message of so many lines that nothing but them is on the screen, and calls it delivered though its turn is over at once", async () => {
   const idle = await recorded("codex/recordings/0.179.0-input-idle.ansi");
   const lines = Array.from({ length: 60 }, (_, at) => `line ${at + 1} of 60`);
-  const { message, typed } = pane("codex", (after) => after === 1 ? `${lines.slice(-39).join("\n")}\n${"─".repeat(80)}` : idle, (after) => ({ mark: after > 1 ? "3" : "1" }));
+  // and the terminal has no more of them stored
+  const shown = (after: number): string => after === 1 ? `${lines.slice(-39).join("\n")}\n${"─".repeat(80)}` : idle, { message, typed } = pane("codex", shown, (after) => ({ mark: after > 1 ? "3" : "1" }), shown);
   expect(await message(lines.join("\n"))).toBe("delivered");
   expect(typed.at(-1)).toEqual({ key: "enter" });
 }, 60_000);
@@ -323,6 +325,23 @@ it.skipIf(process.platform === "win32")("calls a change of the model done only b
       await asks.look();
       expect([comes, await asks.change({ model: "claude-sonnet-5-6" }), looks, asks.typed]).toMatchObject([comes, { result: "unclear" }, comes, [{ text: "/model claude-sonnet-5-6" }]]);
     }
+    // what a stop gave back gives way to it, unless somebody goes on with that as the records are read
+    for (const more of ["", " and more"]) {
+      const stop = crypto.randomUUID(), to = { model: "claude-sonnet-5-6", stop };
+      let words = "", enters = 0, seen = 0, isRead = false;
+      using _left = spyOn(Chats.prototype, "hasLeft").mockImplementation(async () => { if (isRead) [words, isRead] = [words + more, false]; return false; });
+      const { talk, look, change, typed } = pane("claude", () => {
+        for (const input of typed.slice(seen)) { const key = "key" in input ? input.key : ""; if (/enter|esc/.test(key)) enters++; words = "text" in input ? words + input.text : key === "esc" ? "The first one" : ""; }
+        seen = typed.length;
+        return `${enters ? "❯ The first one\n" : ""}${line(words)}`;
+      }, () => ({ status: enters === 1 ? "working" : "idle", mark: String(1 + enters) }), () => enters > 2 ? before + before : before);
+      expect((await talk.message("p", { request: crypto.randomUUID(), text: "The first one", files: [], conversation: null })).result).toBe("delivered");
+      expect(await talk.stop("p", { request: stop })).toMatchObject({ result: "delivered", back: [{ text: "The first one" }] });
+      const went = typed.length;
+      await look();
+      isRead = true;
+      expect([more, await change(to), typed.length > went, words]).toMatchObject(more ? [more, { result: "refused", why: "draft" }, false, "The first one and more"] : [more, { result: "delivered" }, true, ""]);
+    }
   } finally { process.env["PATH"] = path; rmSync(folder, { recursive: true }); }
 }, 20_000);
 
@@ -346,7 +365,7 @@ it("knows a message again that the agent draws without its signs, or shows the f
   expect(await sends("pi", inPi, "Look here\nand there", " Follow-up: Look here\n ↳ Alt+Up to edit all queued messages\n")).toBe("delivered");
   // Pi's line shows its last rows only, and Codex the first three of what waits, as they were typed
   const list = `Fix these files:\n${["a", "b", "c", "d"].map((name) => `- src/server/${name}.ts`).join("\n")}`, code = `왜 안 돼?\n\`\`\`js\n${"  use((x) => {\n".repeat(6)}\`\`\``;
-  expect(await sends("pi", (words) => inPi(words.split("\n").slice(-7).join("\n")), code, ` Follow-up: 왜 안 돼?\n ↳ Alt+Up to edit all queued messages\n`)).toBe("delivered");
+  expect(await sends("pi", (words) => inPi(words.split("\n").slice(-7).join("\n")).replace(/─{14}(?=.*\n {2}use)/, "─── ↑ 2 more ─"), code, ` Follow-up: 왜 안 돼?\n ↳ Alt+Up to edit all queued messages\n`)).toBe("delivered");
   expect(await sends("codex", (words) => words ? codex!.replace("Ask Codex to do anything", `\x1b[0m${words}`) : codex!, list, `  ↳ ${list.split("\n").slice(0, 3).join("\n    ")}\n    …\n`)).toBe("delivered");
   // what is gone from the line and nowhere else is not known to be taken
   expect(await sends("claude", inClaude, "Use `add`", "")).toBe("unclear");
@@ -615,7 +634,7 @@ it("does not take an AGY footer for a paste when focus moves to the task tray", 
 it("keeps the end-of-screen check when a long AGY paste covers the prompt", async () => {
   const rule = "─".repeat(40), idle = [rule, ">", rule, "? for shortcuts"].join("\n");
   const text = "Long line of words ".repeat(24) + "visible end of the message";
-  const { message, typed } = pane("agy", n => n === 1 ? text.slice(-120) : idle, n => ({ mark: n > 1 ? "2" : "1" }));
+  const shown = (n: number) => n === 1 ? text.slice(-120) : idle, { message, typed } = pane("agy", shown, n => ({ mark: n > 1 ? "2" : "1" }), shown);
   expect(await message(text)).toBe("delivered");
   expect(typed).toEqual([{ text }, { key: "enter" }]);
 });
