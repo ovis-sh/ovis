@@ -6,6 +6,8 @@ import type { Input, Runtime } from "./runtime.ts";
 
 /** A word that may be the name of a skill: a list of an agent's own opens only where one begins, and closes at a blank. That of a folder has no slash. */
 const NAMED = /(?<!\S)@([^\s\\/]+)(?!\S)/g;
+/** Code in a message, where a word like that is one of its own: a block down to its other fence, or to the end without one, and what stands between backticks in one paragraph. With more than three of those nobody writes any, and each number of them is looked for by itself. */
+const BLOCK = /^[ \t>*+\-\d.)]*(`{3,}(?!.*`)|~{3,})[^]*?(?:^[ \t>]*\1[`~]*[ \t]*$|(?![^]))/gm, INLINE = /(?<!`)(`{1,3})(?!`)(?:(?!\n\s*\n)[^])*?(?<!`)\1(?!`)/g;
 /** How a row ends that may be nothing but the paths of pictures and the like: a paste with no other word a program takes for those files themselves. */
 const FILE = /\.(?:avif|gif|jpe?g|m4v|mov|mp4|pdf|png|svg|webp)["']*[^\S\n]*$/im;
 /** With so few letters no program folds a row. */
@@ -14,7 +16,7 @@ const SHORT = 75;
 const ROWS = 10;
 
 /** The names in these words that may be those of skills, and where they stand. */
-const named = (words: string): RegExpExecArray[] => Array.from(words.matchAll(NAMED));
+const named = (words: string): RegExpExecArray[] => Array.from(words.replace(BLOCK, (code) => "\n".repeat(code.length)).replace(INLINE, (code) => "`".repeat(code.length)).matchAll(NAMED));
 /** Whether these words may name a skill that this agent takes only from a list of its own: which ones it has is certain once it runs. */
 export const mayName = (words: string, agent: Agent | undefined): boolean => agent?.picks !== undefined && named(words).length > 0;
 /** A Mac may keep the name of a folder in other letters than somebody writes it in, though both read the same. */

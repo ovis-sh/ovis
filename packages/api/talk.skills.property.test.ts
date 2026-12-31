@@ -80,6 +80,8 @@ const PLAIN = ["Fix the login", "hi", "환불 버튼을 누르면", "ログイ�
 /** So many of these letters: OpenCode has a sign for more than 150 in a row, and for more than two rows. */
 const long = (letters: number): string => "환불되는 문제가 있어요. Fix it. ".repeat(30).slice(0, letters).trim();
 const words = fc.oneof({ weight: 6, arbitrary: fc.constantFrom(...PLAIN) }, { weight: 1, arbitrary: fc.integer({ min: 100, max: 700 }).map(long) }, { weight: 1, arbitrary: fc.array(fc.constantFrom(...PLAIN, ""), { minLength: 3, maxLength: 9 }).map((rows) => `Now\n${rows.join("\n")}\nat last`) });
+/** Code with that name in it, which is no skill there. */
+const CODE: ((name: string) => string)[] = [(name) => `\`\`\`java\npublic interface Shop {\n  @${name}\n\n  void sell();\n}\n\`\`\``, (name) => `~~~~\n@${name}\n~~~\n@${name}\n~~~~`, (name) => `> \`\`\`\n> npx skills add @${name}\n> \`\`\``, (name) => `1. \`\`\`\n   @${name}\n   \`\`\``, (name) => `\`npx skills add @${name} -y\``, (name) => `Write \`\`a \` @${name}\nb\`\``];
 /** As a Mac keeps the name of a folder. Whoever writes it writes whole syllables. */
 const DECOMPOSED = "결제-배포".normalize("NFD");
 const LONG = `${"very-".repeat(12)}long`, name = fc.oneof(fc.constantFrom("effect", "effect-two", "review", "a", "skill", "배포", "Write_Tests", "3d", "verification-before-completion", LONG, DECOMPOSED), fc.stringMatching(/^[a-z\d]{1,9}(?:[-_.][a-z\d]{1,9}){0,4}$/));
@@ -88,12 +90,12 @@ const view: fc.Arbitrary<View> = fc.record({ columns: fc.integer({ min: 40, max:
 const like = fc.constantFrom<((name: string) => Row)[]>((name) => ({ name, kind: "agent", about: "The same name" }), (name) => ({ name: `${name}-two`, kind: "skill" }), (name) => ({ name: `my-${name}`, kind: "skill", about: "Ends with it  skill" }), (name) => ({ name: `${name}.ts` }), (name) => ({ name: `docs/${name}` }), (name) => ({ name: `the-${name}`, kind: "reference", about: "/home/me/shop" }));
 /** A message, the list for it, and the skills that it names, as their folders are called. */
 interface Said { text: string; rows: Row[]; skills: string[] }
-interface Piece { text: string; skill?: string }
-/** With one to three skills in it, some of them more than once; and the list in any order, each row there from some look on. */
+interface Piece { text: string; skill?: string; isCode?: boolean }
+/** With one to three skills in it, some of them more than once, also in code, which has rows of its own; and the list in any order, each row there from some look on. */
 const message: fc.Arbitrary<Said> = fc.uniqueArray(name, { minLength: 1, maxLength: 3 }).chain((names) => {
   const skill = (name: string): Piece => ({ text: `@${name.normalize("NFC")}`, skill: name }), any = fc.constantFrom(...names);
   return fc.record({
-    parts: fc.array(fc.oneof({ weight: 4, arbitrary: words.map((text): Piece => ({ text })) }, { weight: 2, arbitrary: any.map(skill) }), { maxLength: 5 }).chain((more) => { const all = [...names.map(skill), ...more]; return fc.shuffledSubarray(all, { minLength: all.length }); }),
+    parts: fc.array(fc.oneof({ weight: 4, arbitrary: words.map((text): Piece => ({ text })) }, { weight: 2, arbitrary: any.map(skill) }, { weight: 1, arbitrary: fc.tuple(fc.constantFrom(...CODE), any).map(([code, name]): Piece => ({ text: code(name.normalize("NFC")), isCode: true })) }), { maxLength: 5 }).chain((more) => { const all = [...names.map(skill), ...more]; return fc.shuffledSubarray(all, { minLength: all.length }); }),
     between: fc.constantFrom(" ", "\n", "\n\n", "  ", " \n", "\n".repeat(9)),
     rows: fc.array(fc.tuple(any, like, fc.nat(3)), { maxLength: 6 }).chain((others) => {
       const all: Row[] = [...names.map((name): Row => ({ name, kind: "skill", about: "What it is for: this, and that" })), ...others.map(([name, row, after]) => ({ ...row(name), after }))];
@@ -102,7 +104,7 @@ const message: fc.Arbitrary<Said> = fc.uniqueArray(name, { minLength: 1, maxLeng
     }),
   });
 }).map(({ parts, between, rows }) => ({
-  text: parts.map(({ text }) => text).join(between), rows, skills: [...new Set(parts.flatMap(({ skill }) => skill ?? []))],
+  text: parts.map(({ text, isCode }, at) => (at === 0 ? "" : (isCode || parts[at - 1]!.isCode) && !between.includes("\n") ? "\n" : between) + text).join(""), rows, skills: [...new Set(parts.flatMap(({ skill }) => skill ?? []))],
 }));
 /** One of these, with a list that has no more than the recordings. */
 const said = (text: string, skills = ["effect"], more: Row[] = []): Said => ({ text, rows: [...more, ...RECORDED], skills });
@@ -110,7 +112,8 @@ const said = (text: string, skills = ["effect"], more: Row[] = []): Said => ({ t
 /** Pictures that go along, one of them by a path with blanks in it. */
 const SHOTS = ["/home/me/shop/.ovis/0a1b2c3d-shot.png", "/home/me/My Shop/the shot.png"], files = fc.oneof({ weight: 3, arbitrary: fc.constant([]) }, { weight: 1, arbitrary: fc.subarray(SHOTS) });
 const WIDE: View = { columns: 100, rows: 24, look: "2.0.32" }, NARROW: View = { columns: 40, rows: 24, look: "2.4.3" };
-it("sends a message so that OpenCode 2 has each skill it names from its own list, and all other words row by row as they are, whatever else that list has, in whatever order and however late (#3174, #1991, #2185)", async () => {
+const SHOP = "```java\npublic interface Shop {\n  @effect\n  void sell();\n}\n```";
+it("sends a message so that OpenCode 2 has each skill it names from its own list, but none that stands in code, and all other words row by row as they are, whatever else that list has, in whatever order and however late (#3174, #1991, #2185)", async () => {
   await fc.assert(fc.asyncProperty(message, files, view, fc.nat(2), fc.nat(4), async ({ text, rows, skills }, files, view, behind, slow) => {
     const { result, sent, keys } = await sends(text, view, rows, { files, behind, slow });
     expect([result, sent]).toEqual([{ result: "delivered" }, [{ text: rowsOf([text, ...files].join("\n")), skills, others: [] }]]);
@@ -135,6 +138,8 @@ it("sends a message so that OpenCode 2 has each skill it names from its own list
     [said("ask @nobody\n@effect\n\n1\n2\n3"), [], WIDE, 0, 4],
     // nothing in the last words is a letter, or in the first, and they come late, or are folded
     [said("Is this right @effect ?"), [], WIDE, 0, 4], [said("@effect 👍"), [], WIDE, 0, 4], [said("👍 @effect"), [], WIDE, 0, 7], [said("@effect\n+\n?\n+"), [], NARROW, 0, 4], [said("by @effect \u200b"), [], WIDE, 0, 0],
+    // the name is one of the code's own words, also where that has no end; one backtick makes no code
+    [said(`Fix this:\n${SHOP}\n\nby @effect-two`, ["effect-two"]), [], WIDE, 0, 0], [said("Run `npx skills add @effect -y` by @effect-two", ["effect-two"]), [], WIDE, 0, 0], [said("Look, it`s @effect\n```\n@effect-two"), [], WIDE, 0, 0],
     // nothing but the path of a picture is left behind it, or stands before it
     [said("@effect mockup.png"), [], WIDE, 0, 0], [said("my shots/the last.jpeg @effect"), [], NARROW, 0, 0], [said("@effect"), SHOTS, NARROW, 0, 0],
   ] });
