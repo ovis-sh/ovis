@@ -37,7 +37,10 @@ interface Opened { browser: Browser; page: (is: (url: URL) => boolean, ms?: numb
 async function open(program: string): Promise<Opened> {
   const words = [program, `--remote-debugging-port=${PORT}`, "--lang=en-US", ...process.platform === "linux" ? ["--no-sandbox"] : []];
   const app = Bun.spawn(process.platform === "linux" && !process.env["DISPLAY"] ? ["xvfb-run", "-a", ...words] : words, { stdin: "ignore", stdout: "inherit", stderr: "inherit", env: { ...process.env, OVIS_TELEMETRY: "0", OVIS_UPDATES: "0" } });
-  const browser = await until("the app has a window", () => chromium.connectOverCDP(`http://127.0.0.1:${PORT}`, { timeout: 5_000 }).catch(() => null));
+  const browser = await until("the app has a window", () => {
+    if (app.exitCode !== null) throw new Error("NOT: the app stays open. Another one of it may run already");
+    return chromium.connectOverCDP(`http://127.0.0.1:${PORT}`, { timeout: 5_000 }).catch(() => null);
+  });
   const all = (): Page[] => browser.contexts().flatMap((context) => context.pages());
   return {
     browser,
@@ -100,9 +103,9 @@ async function takes(program: string): Promise<void> {
 }
 
 async function gone(): Promise<void> {
-  check(installedIn(places) === null, "no Ovis is installed any more");
-  check(!existsSync(join(places.ovis, "releases")), "none of its programs is left");
-  check(startsAtSignIn(places) === "no", "nothing starts it at sign-in");
+  // the removal of Windows goes on for a while from a copy of itself
+  await until("Ovis is gone", () => installedIn(places) === null && !existsSync(join(places.ovis, "releases")) && startsAtSignIn(places) === "no", 90_000);
+  check(true, "no Ovis is installed any more, none of its programs is left, and nothing starts it at sign-in");
   check(existsSync(join(places.settings, "env")), "its settings stay");
 }
 

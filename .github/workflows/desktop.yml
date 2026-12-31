@@ -179,17 +179,16 @@ jobs:
         run: |
           home="$(cygpath "$LOCALAPPDATA")/Programs/ovis-desktop"
           app="$(cygpath -w "$home/Ovis.exe")"
-          ./dist/Ovis-win-x64.exe /S
+          # `//S` arrives as /S: this bash would make a path of that
+          ./dist/Ovis-win-x64.exe //S
           bun scripts/e2e.ts first "$app"
-          "$home/Uninstall Ovis.exe" /S
-          # it goes on from a copy of itself
-          for _ in $(seq 1 90); do [ -e "$home/Ovis.exe" ] || break; sleep 1; done
+          "$home/Uninstall Ovis.exe" //S
           bun scripts/e2e.ts gone
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/former.exe" "$FORMER/Ovis-win-x64.exe"
-          "$(cygpath "$RUNNER_TEMP")/former.exe" /S
+          "$(cygpath "$RUNNER_TEMP")/former.exe" //S
           bun scripts/e2e.ts left "$app"
           # as the former app's own updater starts it
-          ./dist/Ovis-win-x64.exe --updated /S
+          ./dist/Ovis-win-x64.exe --updated //S
           bun scripts/e2e.ts takes "$app"
       - name: What the app and Ovis said
         if: failure()
