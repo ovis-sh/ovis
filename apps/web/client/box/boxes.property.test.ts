@@ -12,11 +12,13 @@ const pc = { id: null, address: "", name: "PC", connection: "live", brief: false
 
 /** Whether a finger is what this device is pressed with: a field that gets the keyboard brings up one on the screen then. */
 const finger = { matches: false, addEventListener() {}, removeEventListener() {} };
+/** What the PC says of a file, where that is of matter. */
+let says: (() => Promise<Response>) | undefined;
 const stands: Record<string, unknown> = {
   ...Object.fromEntries((["document", "navigator", "localStorage", "sessionStorage", "location", "history", "screen", "CSS", "Node", "Element", "HTMLElement", "HTMLInputElement", "HTMLTextAreaElement", "HTMLIFrameElement", "SVGElement", "ResizeObserver", "MutationObserver", "IntersectionObserver", "DOMRect"] as const).map((name) => [name, page[name]])),
   window: page, matchMedia: (asks: string) => asks === "(pointer: coarse)" ? finger : page.matchMedia(asks), getComputedStyle: page.getComputedStyle.bind(page), requestAnimationFrame: () => 0, cancelAnimationFrame() {}, IS_REACT_ACT_ENVIRONMENT: true,
   // what is in a file is of no matter here. An agent leaves out folders, and the PC finds which file its name stands for
-  fetch: async (url: string) => Response.json({ error: { code: "not_found", message: "There is no such file", ...url.includes("named=") && { files: [`${pane.folder}/README.md`] } } }, { status: 404 }),
+  fetch: async (url: string) => await says?.() ?? Response.json({ error: { code: "not_found", message: "There is no such file", ...url.includes("named=") && { files: [`${pane.folder}/README.md`] } } }, { status: 404 }),
 };
 let had: (readonly [string, PropertyDescriptor | undefined])[] = [], root: Root, boxes: typeof import("./boxes.tsx"), put: typeof import("./change.ts").change, inPlace: () => readonly { id: number; at: string }[];
 const all = page.HTMLElement.prototype as unknown as { focus: (this: HTMLElement, how?: FocusOptions) => void }, { focus } = all;
@@ -133,4 +135,27 @@ test("whoever closes what they opened beside a pane has the keyboard where they 
     // while another one stands there: opened by nobody who had the keyboard, and out of a file that is closed by then
     ["a computer", [opens(README, "the terminal", "the mouse in Safari"), opens("changes", "link 0"), behind]], ["a computer", [opens(README, "link 0"), opens("changes", "a tab"), opens("file/main.ts", "link 1"), behind, behind]],
   ] });
+});
+
+/** What can stand at a path: each is drawn by a part of its own, with a head of its own. */
+const CONTENTS: Record<string, () => Response> = {
+  "a text": () => new Response("Words\n", { headers: { "content-type": "text/plain", etag: '"1"', allow: "GET, PUT" } }), "a text nobody may change": () => new Response("Words\n", { headers: { "content-type": "text/plain", etag: '"1"' } }),
+  "a picture": () => new Response("", { headers: { "content-type": "image/png", etag: '"1"' } }), "nothing it can show": () => new Response("", { headers: { "content-type": "application/zip", etag: '"1"' } }),
+  "a folder": () => Response.json({ path: `${pane.folder}/README.md`, entries: [{ name: "main.ts", folder: false, size: 1 }] }, { headers: { etag: '"1"' } }), "nothing": () => Response.json({ error: { code: "not_found", message: "There is no such file" } }, { status: 404 }),
+};
+test("whoever has come to a button over what they opened has the keyboard there still once the PC has said what that is (#NEW)", async () => {
+  const wordsOf = (one: Element): string => one.getAttribute("aria-label") ?? one.textContent, open = (thing: string): Promise<void> => act(async () => { boxes.openBy(document.getElementById("link 0")!, pc, HOME, { pane: "pay", at: thing }, new Set(), false, true); });
+  await fc.assert(fc.asyncProperty(fc.constantFrom(...Object.keys(CONTENTS)), fc.subarray(["file/main.ts", "changes"]), fc.nat({ max: 7 }), async (what, others, nth) => {
+    says = undefined;
+    await act(async () => { put(HOME, () => []); boxes.reopen(HOME, () => false); });
+    for (const one of others) await open(one);
+    const comes = Promise.withResolvers<void>();
+    says = async () => { await comes.promise; return CONTENTS[what]!(); };
+    await open("file/README.md");
+    const buttons = front()!.querySelectorAll<HTMLElement>("header button"), on = buttons[nth % buttons.length]!, words = wordsOf(on);
+    on.focus();
+    await act(async () => { comes.resolve(); for (let turn = 0; turn < 40; turn++) await Promise.resolve(); });
+    expect([nobody() ? "nowhere" : wordsOf(at()!), front()!.contains(at())]).toEqual([words, true]);
+  }), { numRuns: 60, examples: Object.keys(CONTENTS).map((what): [string, string[], number] => [what, [], 1]) });
+  says = undefined;
 });
