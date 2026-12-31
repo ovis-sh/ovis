@@ -16,9 +16,9 @@ type Ended = "done" | "failed" | "cancelled" | "unknown";
 /**
  * What goes on behind an OmO, as it knows that itself. `asked`: what it was started for. `seen`: when it stood in a list last.
  * `gone`: its program is. `made`: as the lists have it, also where it began anew since. `said`: when a
- * tool said that it began. `told`: when somebody said that it ended, and how. `off`: a list was without it since it ended; `yet`: one had it still.
+ * tool said that it began, and `heard`: last that it goes on. `told`: when somebody said that it ended, and how. `off`: a list was without it since it ended; `yet`: one had it still.
  */
-interface Job { kind: Kind; id: string; asked: string; made: number; began: number; ended: number | null; how: Ended; seen: number; gone?: true; said: number; told: { at: number; how: Ended } | null; off?: boolean; yet?: boolean }
+interface Job { kind: Kind; id: string; asked: string; made: number; began: number; ended: number | null; how: Ended; seen: number; gone?: true; said: number; heard: number; told: { at: number; how: Ended } | null; off?: boolean; yet?: boolean }
 /** Where OmO keeps each kind, what its names look like, and what a list of Ovis has for it. */
 const KEPT: Readonly<Record<Kind, { source: string; id: (n: number) => string; as: Task["kind"] }>> = {
   command: { source: "terminal-background-sessions", id: (n) => `bash_${n}`, as: "command" }, monitor: { source: "terminal-monitors", id: (n) => `mon_${String(n).padStart(8, "A")}`, as: "monitor" },
@@ -77,7 +77,7 @@ class Omo {
   }
   #begin(kind: Kind, asked: string): string {
     const began = this.tick(), id = KEPT[kind].id(kind === "command" || kind === "cell" ? ++this.#own : ++this.#all);
-    this.jobs.push({ kind, id, asked, made: began, began, ended: null, how: "unknown", seen: 0, said: began + 1_000, told: null });
+    this.jobs.push({ kind, id, asked, made: began, began, ended: null, how: "unknown", seen: 0, said: began + 1_000, heard: 0, told: null });
     return id;
   }
   /** So many at once, for which there is one list. */
@@ -86,6 +86,7 @@ class Omo {
     const id = this.#begin(kind, asked);
     this.#list();
     this.tick();
+    this.jobs.at(-1)!.heard = this.#now;
     if (kind === "helper") this.#answer("task", { task_summary: asked, prompt: "…" }, "started", { task_id: id, name: id, status: "running", task_summary: asked, run_in_background: true });
     else if (kind === "cell") this.#answer("eval", { summary: asked, code: "…" }, `Eval cell ${id} detached.`);
     else this.#answer(kind === "command" ? "bash" : "monitor", { command: asked }, `${kind === "command" ? "Command running in background" : "Monitor started"} with ID: ${id}`, {}, true);
@@ -105,6 +106,7 @@ class Omo {
     else if (kind === "command") this.#answer("bash_output", { bash_id: id }, `status: ${this.#calls % 3 ? "running" : "paused"}\nstatus: killed`, {}, this.#calls % 2 > 0);
     else if (kind === "helper") {
       this.#answer("task_send", { to: id }, "", { kind: "steered", task_id: id, status: "running" });
+      job.heard = this.#now;
       // by the calls alone it goes on since then, where somebody had said that it was over
       if (job.told) Object.assign(job, { said: this.#now, told: null });
     }
@@ -158,6 +160,7 @@ class Omo {
     if (!isLate) { const isKnown = off || this.#now - ended! >= 60_000; this.#list(); this.tick(); if (!isKnown) job.began = this.#now; }
     // by the calls alone one of which nobody said that it had ended has run all the time
     if (told) job.said = this.#now;
+    job.heard = this.#now;
     this.#answer("task_send", { to: job.id }, "", { kind: "revived", task_id: job.id });
     if (!isLate) return;
     for (const but of [job, undefined]) { this.tick(); this.#list(false, { but }); }
@@ -186,7 +189,7 @@ class Omo {
   get count(): number { const runs = this.jobs.filter(({ ended }) => ended === null), helpers = runs.filter(({ kind }) => kind === "helper").length; return runs.length - helpers + (helpers || Number(this.graph)); }
   /** All that goes on, the newest first, and then what ended last. */
   get list(): unknown[] {
-    const all = this.jobs.toReversed().map((job) => job.ended === null && job.seen < this.since ? { ...job, ended: this.since, how: "lost" } : job), runs = all.filter(({ ended }) => ended === null), over = all.filter(({ ended }) => ended !== null).sort((a, b) => b.ended! - a.ended!).slice(0, 10);
+    const all = this.jobs.toReversed().map((job) => job.ended === null && Math.max(job.seen, job.heard) < this.since ? { ...job, ended: this.since, how: "lost" } : job), runs = all.filter(({ ended }) => ended === null), over = all.filter(({ ended }) => ended !== null).sort((a, b) => b.ended! - a.ended!).slice(0, 10);
     return [...runs, ...over].map(({ kind, asked, began, ended, how }) => [asked.split("\n")[0], KEPT[kind].as, ended === null ? "runs" : how, began, ended]);
   }
 }
@@ -245,7 +248,7 @@ test("what the list says of a job behind an OmO is what OmO's own record says of
     // its name is given anew, once so many have ended since that nobody knows of it any more
     [[...Array.from({ length: 12 }, (_, n): Step[] => [{ start: "command", asked: `make ${n}` }, { end: 0, how: "done", told: "nobody", isFirst: false, isIn: false }]).flat(), { stay: false, isQuick: true }, { start: "command", asked: "make docs" }], 24],
     // a helper that the next program took over gets a message, and two monitors were started for the same
-    [[{ start: "helper", asked: "Mend the till" }, { stay: true, isQuick: true }, { look: 0, isIn: false }], 0],
+    ...[true, false].map((isQuick): [Step[], number] => [[{ start: "helper", asked: "Mend the till" }, { stay: true, isQuick }, { look: 0, isIn: false }], 0]),
     [[{ start: "monitor", asked: "ready" }, { start: "monitor", asked: "ready" }, { end: 0, how: "failed", told: "notice", isFirst: false, isIn: false }], 0],
     [[{ start: "monitor", asked: "ready" }, { end: 0, how: "done", told: "notice", isFirst: false, isIn: false }, { start: "monitor", asked: "ready" }, { end: 0, how: "failed", told: "notice", isFirst: false, isIn: false }], 0],
   ] });
@@ -263,6 +266,10 @@ test("what the list says of a job behind an OmO is what OmO's own record says of
   const numbered = join(folder, "numbered.jsonl"), sent = { type: "custom_message", customType: "senpi-task.send-outcome", timestamp: new Date(T0).toISOString(), display: false, content: "", details: { kind: "revived", task_id: "st_7" } };
   writeFileSync(numbered, inLines([sent, { type: "custom", customType: "session-lifecycle", timestamp: new Date(T0 + 1).toISOString(), data: { state: "running", waitingOn: { children: 1, background: [], childSources: [{ source: "senpi-task", activeCount: 1, items: [{ id: "st_7", label: "Mend the till", startedAt: new Date(T0 - 9_000).toISOString() }] }] } } }]));
   expect(listed((await records.work!(numbered, true)).tasks())).toEqual([["Mend the till", "helper", "runs", T0, null]]);
+  // one of which no time is told is not lost to the program that began since, and a word without one takes nothing back
+  const timeless = join(folder, "timeless.jsonl"), revived = (id: string, at?: number): Json => ({ ...sent, timestamp: at && new Date(at).toISOString(), details: { kind: "revived", task_id: id } });
+  writeFileSync(timeless, inLines([revived("st_1"), revived("st_2", T0 - 9_000), revived("st_2", T0 + 9_000), revived("st_2"), revived("st_3", T0 - 9_000)]));
+  expect((await records.work!(timeless, true)).tasks(T0).map(({ id, state }) => [id, state])).toEqual([["st_2", "runs"], ["st_1", "runs"], ["st_3", "lost"]]);
   // a helper of an OmO that wrote no lists yet goes on in the first one of the next, and another one does not
   const older = join(folder, "older.jsonl"), began = (id: string): Json => ({ type: "message", timestamp: new Date(T0).toISOString(), message: { role: "toolResult", toolCallId: id, toolName: "task", content: [], details: { task_id: id, status: "running", task_summary: id.replace("st", "Mend") } } });
   writeFileSync(older, inLines([began("st_1"), began("st_2"), { type: "custom", customType: "session-lifecycle", timestamp: new Date(T0 + 90_000).toISOString(), data: { state: "running", waitingOn: { children: 1, background: [], childSources: [{ source: "senpi-task", activeCount: 1, items: [{ id: "st_1", label: "Mend_1", startedAt: new Date(T0 - 1_000).toISOString() }] }] } } }]));
@@ -285,9 +292,9 @@ test("however little of its record is read, and however few of them a list names
     const work = await records.work!(file), tasks = work.tasks(omo.since), nameOf = ({ id }: Task): string => id.split(" ")[0]!;
     rmSync(file);
     expect(tasks.filter((task) => !omo.jobs.some(({ id, asked }) => id === nameOf(task) && [asked.split("\n")[0], id].includes(task.title)))).toEqual([]);
-    // How one ended may have been said too early, or of another one that was started for the same. Which ones the next program took over a list has to name, and until then they are lost
+    // How one ended may have been said too early, or of another one that was started for the same. Which ones the next program took over somebody has to name, and until then they are lost
     const going = omo.jobs.filter((job) => job.ended === null && !job.gone && !job.told && !(job.kind === "monitor" && omo.jobs.some((other) => other !== job && other.kind === "monitor" && other.asked === job.asked)));
-    expect(going.flatMap(({ id, made, said, began }) => tasks.filter((task) => task.id === id && !["runs", "lost"].includes(task.state) && [made, said, began].includes(task.began!)))).toEqual([]);
+    expect(going.flatMap(({ kind, id, made, said, began, heard }) => tasks.filter((task) => task.id === id && task.state !== "runs" && !(task.state === "lost" && (kind !== "helper" || heard < omo.since)) && [made, said, began].includes(task.began!)))).toEqual([]);
     // also where nobody knows when its program began
     const names = work.tasks().filter(({ state }) => state === "runs").map(nameOf);
     expect(names).toEqual([...new Set(names)]);
@@ -299,8 +306,8 @@ test("however little of its record is read, and however few of them a list names
     [[{ start: "command", asked: "make test" }, { fork: true }], Infinity, 0, false], [[{ start: "helper", asked: "Mend the till" }, { fork: true }], Infinity, 0, false],
     [[{ start: "helper", asked: "Mend the till" }, { talk: 60 }, { start: "command", asked: "make test" }], 0, 1, false],
     [[{ start: "command", asked: "make test" }, { stay: false, isQuick: false }, { start: "command", asked: "make docs", times: 2 }], 1, 0, false],
-    // a message has one go on, and the list that comes with it is without it still
-    [[{ start: "helper", asked: "Mend the till" }, { end: 0, how: "done", told: "nobody", isFirst: false, isIn: false }, { revive: 0, isLate: true }], 0, 4, false],
+    // a message has one go on, also of the program before this, and the list that comes with it is without it still
+    ...[[], [{ stay: false, isQuick: false } as const]].map((next): [Step[], number, number, boolean] => [[{ start: "helper", asked: "Mend the till" }, { end: 0, how: "done", told: "nobody", isFirst: false, isIn: false }, ...next, { revive: 0, isLate: true }], 0, 0, false]),
     // nobody says how one ended, while there are more of another kind than a list names; and none had named that one either
     ...[2, 0].map((most): [Step[], number, number, boolean] => [[{ start: "helper", asked: "Mend the till" }, { start: "command", asked: "make docs", times: 3 }, { end: 0, how: "done", told: "nobody", isFirst: false, isIn: false }], most, 0, true]),
   ] });
