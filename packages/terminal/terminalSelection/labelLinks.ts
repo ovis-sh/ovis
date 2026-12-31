@@ -8,7 +8,7 @@ import type { ILink, ILinkProvider } from "./types.ts";
  * is beside them in the message too: the same words elsewhere are no link, and neither is code in another colour.
  */
 
-const LINK = /(?<!!)\[((?:[^[\]\\\n]|\\.){1,300})\]\((https?:\/\/(?:[^\s()<>]|\([^\s()<>]*\))+)(?:[ \t]+"[^"\n]*")?\)/gi;
+const LINK = /\[((?:[^[\]\\\n]|\\.){1,300})\]\((https?:\/\/(?:[^\s()<>]|\([^\s()<>]*\))+)(?:[ \t]+"[^"\n]*")?\)/gi;
 /** Rows that the words of one link are looked for in, above and below. */
 const MOST_ROWS = 3;
 /** Letters beside a link that are compared. */
@@ -30,6 +30,8 @@ function linksIn(said: readonly string[]): Map<string, Said[]> {
     // other links in the line show their words alone
     const shown = (part: string): string => letters(part.replace(LINK, "$1"));
     for (const { 0: { length }, 1: label, 2: uri, index } of line.matchAll(LINK)) {
+      // a picture
+      if (line[index - 1] === "!") continue;
       const key = words(label!), one = { uri: uri!, before: shown(line.slice(0, index)), after: shown(line.slice(index + length)) };
       if (key) links.set(key, [...links.get(key) ?? [], one]);
     }
