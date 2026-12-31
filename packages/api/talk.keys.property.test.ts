@@ -194,8 +194,8 @@ it("has OpenCode carry out what is sent as a command wherever it has that, also 
       // whoever names no conversation has nobody look whether that was left, nor right before the key
       if (happens && conversation === undefined) return;
       if (happens) return expect([version, name, did === undefined || did === "done" || did === "goes on", did !== undefined || result !== "delivered"]).toEqual([version, name, true, true]);
-      // at work it takes only those of its server, all at once. What it does not have or cannot do stays in the line as it was sent, for whoever did that to see
-      const isQueued = status === "working", isShut = !isFirst && name.includes("/"), isWritten = hasRow && !doesAtOnce && name !== "cd" && (isShut || late < Infinity);
+      // at work its second version takes only those of its server, all at once, and its first one all by Enter, where Ovis knows that it is that. What it does not have or cannot do stays in the line as it was sent, for whoever did that to see
+      const isQueued = status === "working" && !(isFirst && saysVersion && !isElsewhere), isShut = !isFirst && name.includes("/"), isWritten = hasRow && !doesAtOnce && name !== "cd" && (isShut || late < Infinity);
       const can = isQueued ? isServed && !isFirst && (more !== "" || !isOwnMeant) : more !== "" || (name === SKILL && isFirst ? saysVersion && !isElsewhere : doesAtOnce || isWritten || goesOn);
       expect([version, name, result, did, line.trim()]).toEqual([version, name, ...can ? ["delivered", goesOn ? "goes on" : "done", ""] : ["unclear", undefined, `/${name}${more && ` ${more}`}`]]);
     }), { numRuns: 120, examples: [...["1.2.27", "2.4.5"].flatMap((version) => TOLD.map((name, at): [string, string, string, string, string, boolean, Drawing, Happens | null, string | null, null | undefined] => [version, name, " ", "", "idle", false, { late: at % 3, all: at % 2, lag: at % 4, blinks: at % 2 === 1 }, null, "clear", at % 2 ? null : undefined])), ["2.4.5", "models", "", "", "idle", false, { late: Infinity, all: 0, lag: 2, blinks: false }, null, null, null], ["2.4.5", "init", "", "", "working", true, { late: 0, all: 0, lag: 1, blinks: true }, null, null, null],
@@ -205,3 +205,18 @@ it("has OpenCode carry out what is sent as a command wherever it has that, also 
       ...([["init", "leaves", 0], ["status", "leaves", 1], ["status", "asks", 6], ["status", "edits", 2], ["init", "leaves", 1], ["models", "asks", 3], ["models", "asks", 5], ["init", "asks", 9], ["init", "asks", 11], ["models", "closes", 0], ["models", "closes", 3], ["models", "closes", 5], ["agents", "closes", 6, "working"], ["review", "edits", 0], ["shop:deploy", "edits", 4]] as const).map(([name, what, after, status = "idle"]): [string, string, string, string, string, boolean, Drawing, Happens, null, null] => ["2.4.5", name, "", "", status, false, { late: 0, all: 0, lag: 0, blinks: false }, { what, after }, null, null])] });
   } finally { for (const name of names) if (before[name] === undefined) delete process.env[name]; else process.env[name] = before[name]; }
 }, 60_000);
+
+it.skipIf(process.platform === "win32")("keeps a message for later in an OpenCode at work by the key that its version has: Enter in the first one, which has no other for that (#NEW)", async () => {
+  const bin = join(root, "versions"), path = process.env["PATH"], [ENTER, SECOND] = [["enter"], ["ctrl+x", "enter"]], KEYS: Readonly<Record<string, string[]>> = { "0.15.31": ENTER, "1.2.27": ENTER, "1.19.6": ENTER, "2.0.0": SECOND, "2.7.0": SECOND, unknown: SECOND };
+  for (const version of Object.keys(KEYS)) { mkdirSync(join(bin, version), { recursive: true }); writeFileSync(join(bin, version, "opencode"), `#!/bin/sh\necho ${version}\n`, { mode: 0o755 }); }
+  const drawing = DRAWINGS.find(({ agent }) => agent === "opencode")!, view = { columns: 100, rows: 40, over: ["Fix the login"] };
+  try {
+    await fc.assert(fc.asyncProperty(fc.constantFrom(...Object.keys(KEYS)), fc.constantFrom("And this too", "Look at src/a.ts\nand at src/b.ts", "나중에 이것도"), fc.constantFrom("idle", "working"), fc.boolean(), async (version, text, status, isElsewhere) => {
+      process.env["PATH"] = `${join(bin, version)}${delimiter}${path}`;
+      const went = (): boolean => typed.some((input) => "key" in input && input.key === "enter");
+      const { talk, typed } = pane("opencode", () => { const [words] = typed; return went() ? drawn(drawing, { ...view, over: [...view.over, ...text.split("\n")] }) : drawn(drawing, view, words && "text" in words ? { paste: words.text } : undefined); }, () => ({ status: went() ? "working" : status as "idle", mark: went() && status === "idle" ? "2" : "1" }), undefined, { key: 0, look: 0, /* a runtime knows each key by itself */ knows: (key) => /^(?:ctrl\+x|enter)$/.test(key), ...isElsewhere && { there: "/srv/shop" } });
+      const { result } = await inNoTime(() => talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null }));
+      expect([version, result, typed.map((input) => "key" in input ? input.key : "words")]).toEqual([version, "delivered", ["words", ...status === "idle" ? ENTER : isElsewhere ? SECOND : KEYS[version]!]]);
+    }), { numRuns: 60, examples: [["1.2.27", "And this too", "working", false], ["1.2.27", "And this too", "working", true], ["2.7.0", "And this too", "working", false], ["unknown", "And this too", "working", false]] });
+  } finally { process.env["PATH"] = path; }
+}, 30_000);

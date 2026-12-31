@@ -580,7 +580,8 @@ export class Talk {
   async #sendsBy(pane: string, { state, agent }: Look, command: boolean): Promise<string | undefined> {
     const queues = state.status === "working" && !(command && agent?.queuesWords) && agent?.queueKey || "enter";
     if (typeof queues === "string") return queues;
-    for (const key of await queues(await this.runtime.running(pane), this.runtime.elsewhere !== undefined)) if (await this.runtime.knows?.(pane, key) ?? true) return key;
+    const knows = async (key: string): Promise<boolean> => await this.runtime.knows?.(pane, key) ?? true;
+    for (const keys of await queues(await this.runtime.running(pane), this.runtime.elsewhere !== undefined)) if ((await Promise.all(keys.split(" ").map(knows))).every(Boolean)) return keys;
     return undefined;
   }
 
