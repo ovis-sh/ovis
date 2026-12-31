@@ -8,6 +8,7 @@ it("knows its own command from pi's, however it was installed", () => {
     ["node", "--enable-source-maps", `${modules}/omo-ai/bin/omo.js`],
     ["C:\\Users\\a\\.bun\\bin\\omo.exe"],
     ["/home/a/.bun/bin/bun", `${modules}/@code-yeongyu/senpi/dist/bundle/cli.js`, "--extension", `${modules}/omo-ai/plugin`],
+    ["node", "/usr/local/bin/senpi", "--extension", `${modules}/omo-ai/plugin`],
   ]) expect([command, who(command)]).toEqual([command, "omo"]);
   for (const command of [["pi"], ["pi", "omo"], ["node", "/usr/lib/node_modules/@earendil-works/pi/dist/cli.js"]]) expect([command, who(command)]).toEqual([command, "pi"]);
   expect(who([])).toBeNull();

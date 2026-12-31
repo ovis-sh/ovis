@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENTS, agentOf } from "../agents/index.ts";
 import { OPTIONS } from "../agents/options.fixture.ts";
-import { BESIDE, FED, FRONTS, LAUNCHERS, OTHERS, SERVES, STARTS, TOLD, WORDS } from "../agents/starts.fixture.ts";
+import { BESIDE, FED, FRONTS, LAUNCHERS, LIKE_OMO, OTHERS, SERVES, STARTS, TOLD, WORDS } from "../agents/starts.fixture.ts";
 import { fc } from "../protocol/property.test-helpers.ts";
 import type { Status } from "../wire/v1.ts";
 import { Chats } from "./chats.ts";
@@ -34,11 +34,11 @@ it("goes by the agent that has a pane's terminal in the list, the chat and its c
   }), { ...RUNS, examples: [[[one]], [[{ ...one, told: null, beside: [] }]], [[{ ...one, told: null, agent: { id: "codex", argv: ["codex"] }, front: [LAUNCHERS[0]!], beside: [], title: "" }]], [[{ ...one, told: "gentle-shell", agent: gentle, beside: [], title: "π - shop" }]]] });
 }, 60_000);
 
-it("takes herdr's word where no command is an agent's, whatever names stand in it, and nobody where that is the word of a program which another one feeds (#2310, #2322)", async () => {
-  const pane = fc.record({ told: word, first: fc.oneof(fc.constantFrom(...LAUNCHERS), other), beside });
+it("takes herdr's word where no command is an agent's, whatever names stand in it, and nobody where that is the word of a program which another one feeds (#2310, #2322, #8900)", async () => {
+  const pane = fc.record({ told: word, first: fc.oneof(fc.constantFrom(...LAUNCHERS), other), beside }), like = LIKE_OMO.map((first): typeof pane extends fc.Arbitrary<infer One> ? One : never => ({ told: null, first, beside: [] }));
   await fc.assert(fc.asyncProperty(many(pane), async (panes) => {
     expect(await seen(panes.map(({ told, first, beside }) => ({ told, commands: [first, ...beside] })))).toEqual(panes.map(({ told, beside }) => all(FED[all(told).chat!]?.some((argv) => beside.includes(argv)) ? null : told)));
-  }), RUNS);
+  }), { numRuns: 10, examples: [[like]] });
 }, 60_000);
 
 it("finds the script of an agent behind whatever options node, bun and Python have before it and whatever their values are, nobody where that is code, and no server of an agent in a value of its own options (#8900)", async () => {

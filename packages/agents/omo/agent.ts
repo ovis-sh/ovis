@@ -5,11 +5,12 @@ import { models, runs as ran } from "./models.ts";
 import { topic } from "../pi/agent.ts";
 import { UNSEEN } from "../pi/records.ts";
 import { queued } from "../pi/screen.ts";
+import { commandIn } from "../program.ts";
 import { records } from "./records.ts";
 import { activity, fails, input, press, question, unsaid, written } from "./screen.ts";
 
-/** What OmO puts into the engine that it shares with pi. */
-const isIt = (argv: readonly string[]): boolean => argv.some((word, at) => argv[at - 1] === "--extension" && /[\\/]omo-ai[\\/]/.test(word));
+/** The engine that OmO shares with pi, by what OmO puts into it. */
+const isIt = (argv: readonly string[]): boolean => { const { path, own } = commandIn(argv); return /(?:^|\/)senpi(?:\/|$)/.test(path) && own.some((word, at) => own[at - 1] === "--extension" && word.includes("/omo-ai/")); };
 
 export const omo: Agent = {
   id: "omo", name: "OmO", program: /\/omo-ai\//, isIt, builtOn: "pi", alsoCalled: "claude", ownTitle: /^OmO - /,
