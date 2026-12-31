@@ -8,11 +8,10 @@ const KEEPERS = { "terminal-background-sessions": "command", "terminal-monitors"
 function listed({ sessionId, waitingOn, restoring }: Json, at: number | null): Told[] {
   const { background, childSources = [] }: Json = waitingOn ?? {};
   if (restoring || !Array.isArray(background)) return [];
-  const lists = Object.entries(KEEPERS).map(([of, kind]) => {
+  return [{ type: "listed", by: sessionId, at, lists: Object.entries(KEEPERS).map(([of, kind]) => {
     const { items = [], activeCount = 0 }: Json = [...background, ...childSources].find(({ source }) => source === of) ?? {};
-    return { of, isWhole: items.length === activeCount, tasks: (items as Json[]).map(({ id, label, startedAt }) => ({ of, id: String(id), title: String(label ?? id).split("\n")[0]!, began: Date.parse(startedAt) || null, kind })) };
-  });
-  return [{ type: "listed", by: sessionId, at, whole: lists.flatMap(({ of, isWhole }) => isWhole ? [of] : []), tasks: lists.flatMap(({ tasks }) => tasks) }];
+    return { of, kind, isWhole: items.length === activeCount, tasks: (items as Json[]).map(({ id, label, startedAt }) => ({ id: String(id), title: String(label ?? id).split("\n")[0]!, began: Date.parse(startedAt) || null })) };
+  }) }];
 }
 
 /** By OmO's words for it: `completed (exit code 0)`, `exited_3`, `signal_SIGTERM`, `was killed at the 600s hard limit`. An earlier one was `completed` with any code. */
@@ -33,7 +32,7 @@ function monitored(line: Json, at: number | null): Told[] {
 export function jobsIn(line: Json): Told[] {
   const at = timeOf(line), { type, customType, data, message }: Json = line, text = textOf(line["content"]);
   const over = (pattern: RegExp): Told[] => { const [, background, words] = pattern.exec(text) ?? []; return background ? [{ type: "ended", background, at, how: how(words!) }] : []; };
-  if (type === "session") return [{ type: "own", id: line["id"] }];
+  if (type === "session") return [{ type: "own", id: line["id"], at }];
   if (type === "custom") return customType === "session-lifecycle" && data ? listed(data, at) : [];
   if (type === "custom_message") return customType === "senpi-terminal:notification" ? over(/^(?:<system-reminder>)?Background terminal session (\S+) finished: (.*)/)
     : customType === "senpi-codemode:notification" ? over(/^(?:<system-reminder>)?Detached eval cell (\S+) \(\w+\) (.*)/) : customType === "senpi-monitor:notification" ? monitored(line, at) : [];

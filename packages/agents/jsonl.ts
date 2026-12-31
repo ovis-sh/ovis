@@ -56,10 +56,10 @@ export type Told =
   | { type: "ended"; background: string | null; called?: Pick<Task, "title" | "kind">; at?: number | null; how?: Over; /** Only a timer that rang: one that comes back goes on. */ rang?: true }
   /** All that goes on behind it, and what of it is over, as that stands then. What it does not name goes on no more, and nobody says how it ended. */
   | { type: "tasks"; at: number | null; tasks: Pick<Task, "id" | "title" | "state" | "began" | "ended" | "kind">[] }
-  /** The conversation that the record is of. It may begin with a copy of another one. */
-  | { type: "own"; id: string }
-  /** All that goes on behind the conversation `by`, each in one of the lists `of` its program's own. What stood in one of these before and does not any more has ended, where that list is `whole`, and nobody says how. */
-  | { type: "listed"; by: string | undefined; at: number | null; whole: readonly string[]; tasks: { of: string; id: string; title: string; began: number | null; kind: Task["kind"] }[] }
+  /** The conversation that the record is of and when it began, as its first line says. A copy of another one may stand behind that, with the times of then. */
+  | { type: "own"; id: string; at: number | null }
+  /** All that goes on behind the conversation `by`, in the lists `of` its program's own. What stood in one of these before and does not any more has ended, where that one names all, and nobody says how. */
+  | { type: "listed"; by: string | undefined; at: number | null; lists: { of: string; kind: Task["kind"]; isWhole: boolean; tasks: Pick<Task, "id" | "title" | "began">[] }[] }
   /** All of its plan. */
   | { type: "plan"; at: number | null; steps: Pick<Step, "title" | "state">[] }
   /** What it goes on for by itself, or only how it stands with that; null where that was taken back. */
@@ -417,7 +417,13 @@ function goesBack({ work, ran }: Followed, here: Place | null): void {
 const FOLLOWED = 200;
 /** What a record tells from where its last turn began, if that is not too far back. `far`: whoever follows it reads all of it, a piece at a time. */
 async function started(linesIn: (from: number, to: number) => Promise<readonly Line[]>, size: number, tell: (line: Json) => Told[], steers: boolean, far: boolean): Promise<Followed> {
-  if (far) { const end = Math.max(0, size - LONG); return { work: new Work(end === 0, steers), end, size, far, ran: new Map() }; }
+  /** `whole`: it is told all from the first line on. Whoever begins further down has to know as well whose record it is. */
+  const begin = async (whole: boolean): Promise<Work> => {
+    const work = new Work(whole, steers), [first] = whole ? [] : await linesIn(0, Math.min(size, WINDOW / 16));
+    for (const item of first ? tell(first.value) : []) if (item.type === "own") work.take(item);
+    return work;
+  };
+  if (far) { const end = Math.max(0, size - LONG); return { work: await begin(end === 0), end, size, far, ran: new Map() }; }
   let told: Told[] = [], end: number | undefined, start = size;
   for (let window = WINDOW, to = size; start > Math.max(0, size - LONG) && !begunIn(told, steers); window = Math.min(window * 4, WIDE)) {
     start = Math.max(0, start - window);
@@ -427,7 +433,7 @@ async function started(linesIn: (from: number, to: number) => Promise<readonly L
     // the line in whose midst this began comes whole with the next ones
     to = lines[0]?.at ?? to;
   }
-  const work = new Work(start === 0, steers);
+  const work = await begin(start === 0);
   for (const item of told) work.take(item);
   return { work, end: end ?? start, size, far, ran: new Map() };
 }

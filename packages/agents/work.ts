@@ -16,7 +16,7 @@ export interface GoesOn {
 
 /** So many steps of a plan are kept, and so many things that have ended; and of so many others it is known that they have. */
 const STEPS = 100, ENDED = 10, ENDS = 1_000;
-/** So long after its end something may still stand in the list that its program keeps of what goes on. */
+/** So long the list that a program keeps of what goes on may be behind: it has something still that is over, or has not yet what goes on. */
 const BEHIND_MS = 60_000;
 
 type Call = Extract<Told, { type: "call" }>;
@@ -51,9 +51,8 @@ export class Work {
   runs: Runs | undefined;
   /** Each time that something was told to have ended of which nothing here told before, and how: it may be known elsewhere. */
   readonly ends = new Map<string, { at: number; how: Exclude<Task["state"], "runs"> }[]>();
-  /** The conversation it is of, where the record says that, and whether that has told all that goes on. */
-  #own: string | undefined;
-  #hasList = false;
+  /** The conversation it is of, where the record says that. */
+  #own: Extract<Told, { type: "own" }> | undefined;
   /** Who else works for it, as they stood when it was last asked for. Each says itself when it goes on, so none stands in what this record tells. */
   workers: readonly Worker[] = [];
   /** Not all that they wrote could be read just now, so that nobody can say that none is at work. */
@@ -125,10 +124,10 @@ export class Work {
       this.#calls.set(item.call, { title: summaryOf(item), at: item.at, name: item.name, about: item.about, apart: item.apart, until: item.until, stops: item.stops });
     } else if (item.type === "over") this.#over = true;
     else if (item.type === "answer") this.#answered(item);
-    else if (item.type === "began") { if (!item.by || this.#calls.get(item.by.call)?.name === item.by.name) for (const { id, title, ...kind } of item.tasks) this.#began(id, title, item.at, kind); }
+    else if (item.type === "began") { if (!item.by || this.#calls.get(item.by.call)?.name === item.by.name) for (const { id, title, ...kind } of item.tasks) if ((item.at ?? Infinity) < (this.#own?.at ?? 0)) this.#about(id, title); else this.#began(id, title, item.at, kind); }
     else if (item.type === "tasks") this.#stand(item.tasks);
     else if (item.type === "ended") for (const id of item.background === null ? [...this.#tasks.keys()] : [item.background]) this.#ended(id, item);
-    else if (item.type === "own") this.#own = item.id;
+    else if (item.type === "own") this.#own = item;
     else if (item.type === "listed") this.#listed(item);
     else if (item.type === "goal") this.goal = typeof item.goal !== "string" ? item.goal ?? undefined : this.goal && { ...this.goal, state: item.goal };
     else if (item.type === "runs") this.runs = { ...this.runs, ...item.runs };
@@ -245,16 +244,17 @@ export class Work {
   }
 
   /** What goes on in the conversation that this was copied from, and behind it, is none of this one's. */
-  #isOthers(by: string | undefined): boolean { return by !== undefined && this.#own !== undefined && by !== this.#own; }
+  #isOthers(by: string | undefined): boolean { return by !== undefined && this.#own !== undefined && by !== this.#own.id; }
 
-  #listed({ by, at, whole, tasks }: Extract<Told, { type: "listed" }>): void {
+  #listed({ by, at, lists }: Extract<Told, { type: "listed" }>): void {
     if (this.#isOthers(by)) return;
-    // what was only said to have begun before its first list, and is not in that, is of another one, or of a program before this
+    const tasks = lists.flatMap(({ of, kind, tasks }) => tasks.map((task) => ({ of, kind, ...task })));
     for (const task of [...this.#tasks.values()]) {
-      const { id, state, list } = task;
-      if (state === "runs" && (list ? whole.includes(list.of) : !this.#hasList) && !tasks.some((one) => one.id === id && one.began === (list ?? one).began)) this.#close(task, toldOf(task) ?? { state: "unknown", ended: at });
+      const { id, kind, state, began, list } = task, one = tasks.find((one) => one.id === id);
+      // another one goes by its name by now, or none does in a list that has all of its kind. One that is only said to have begun may have come after that
+      const isOut = one ? list && list.began !== one.began : lists.every(({ of, kind: its, isWhole }) => isWhole || (list ? of !== list.of : its !== kind)) && (list || (at ?? 0) - (began ?? 0) >= BEHIND_MS);
+      if (state === "runs" && isOut) this.#close(task, toldOf(task) ?? { state: "unknown", ended: at });
     }
-    this.#hasList = true;
     for (const { of, id, title, began, kind } of tasks.toSorted((a, b) => (a.began ?? 0) - (b.began ?? 0))) {
       const known = this.#tasks.get(id), last = known?.list && known.list.began !== began ? `${id} ${known.list.began}` : null;
       // the next program may call something else by the same name

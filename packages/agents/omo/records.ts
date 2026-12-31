@@ -23,7 +23,7 @@ function own(line: Json): Told[] {
       ]);
     }
     // it goes on by a message
-    case "senpi-task.send-outcome": return line["details"]?.kind === "revived" ? [{ type: "began", at: timeOf(line), tasks: [{ id: line["details"].task_id, title: line["details"].task_id }] }] : [];
+    case "senpi-task.send-outcome": return line["details"]?.kind === "revived" ? [{ type: "began", at: timeOf(line), tasks: [{ id: line["details"].task_id, title: line["details"].task_id, kind: "helper" }] }] : [];
     case "extension-user-message": return answered(line, line["content"]) ?? tell(line);
   }
   const { role, toolName, details }: Json = line["message"] ?? {};
