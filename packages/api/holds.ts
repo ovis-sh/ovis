@@ -90,6 +90,27 @@ export function holds(line: string, words: string, paths: readonly string[] = []
   return isAll(typed, words) || (folds(typed, words) ?? (pictured(typed, words, paths) || !isWhole && of(words).endsWith(of(typed)) && begins(typed, words) && (typed.split("\n").length >= ENDS || letters(typed).length >= MANY)));
 }
 
+/** Whether a sign is that of a picture, also where a row ends in it, at a blank or within a word. */
+const isPictures = (sign: string): boolean => [" ", ""].some((blank) => !sign.replace(/\s*\n\s*/g, blank).replace(PICTURE, ""));
+/** All that may stand in a line for one paste: its words, one of these signs where it is long, or so many of them for pictures where it is nothing but their paths. */
+function drawnFor(paste: string, signs: readonly string[], paths: readonly string[]): string[] {
+  let rest = paste, many = 0;
+  for (const path of [...paths, ...paste.split(/\s+/).filter((word) => PATH.test(word))]) if (rest.includes(path)) { rest = rest.replace(path, " "); many++; }
+  const pictures = many === 0 || rest.trim() ? [] : signs.filter(isPictures);
+  return [paste, ...signs.filter((sign) => folds(sign, paste)), ...pictures.map((_, at) => pictures.slice(at, at + many)).filter(({ length }) => length === many).map((those) => those.join(" "))];
+}
+/** The line of an agent that takes a skill from a list has room for so many rows at least, the empty ones around its words among them: with fewer all of it is in sight. */
+const ROOM = 8;
+/** What `holds` tells, of words that went in one after the other, as these pastes. */
+export function holdsAll(line: string, pastes: readonly string[], paths: readonly string[] = []): boolean {
+  const typed = line.trim(), signs = typed.match(/\[[^[\]]+\]/g) ?? [], isCut = line.split("\n").length >= ROOM;
+  // from the end, as the last ones are those in sight. `behind`: what stands there of the pastes behind these, as it is drawn
+  const ends = (seen: string, here: string, left: readonly string[], behind: string): boolean => left.length === 0 ? isAll(seen, behind)
+    : [...new Map(drawnFor(left.at(-1)!, signs, paths).map((one) => [letters(one), one]))].some(([own, one]) => here.endsWith(own) ? ends(seen, here.slice(0, here.length - own.length), left.slice(0, -1), `${one} ${behind}`) : isCut && own.endsWith(here) && begins(seen, `${one} ${behind}`));
+  // the first row in sight may begin within a sign
+  return [typed, ...isCut ? [typed.replace(/^[^[\]]*\]/, "")] : []].some((seen) => ends(seen, letters(seen), pastes, ""));
+}
+
 /** The letters of these rows, each with how it looks: "" for the terminal's own look. */
 const drawnIn = (rows: readonly string[], of: (text: string) => string): { sign: string; look: string }[] => rows.flatMap(cells).flatMap(({ char, dim, italic, inverse, color }) =>
   of(char).split("").map((sign) => ({ sign, look: dim || italic || inverse || color ? `${dim} ${italic} ${inverse} ${color}` : "" })));
