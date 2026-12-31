@@ -30,8 +30,8 @@ const AWAY_S = 120;
 const HIDDEN = "--hidden";
 
 const env = childEnv(process.env), folder = app.getPath("userData"), logFile = join(folder, "logs", "app.log");
-const resources = app.isPackaged ? process.resourcesPath : join(app.getAppPath(), "stage"), startPage = pathToFileURL(join(app.getAppPath(), "renderer", "start.html")).href;
-const carries = carriedIn(join(resources, "carried"));
+const own = join(app.getAppPath(), "out"), icon = join(own, "icon.png"), startPage = pathToFileURL(join(app.getAppPath(), "renderer", "start.html")).href;
+const carries = carriedIn(join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), "stage"), "carried"));
 const words = (): Words => wordsIn(languageOf(app.getLocale()));
 
 function log(line: string): void {
@@ -44,7 +44,7 @@ function log(line: string): void {
 }
 
 const pages = new Pages(words);
-const webPreferences: WebPreferences = { preload: join(app.getAppPath(), "out", "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false,
+const webPreferences: WebPreferences = { preload: join(own, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false,
   // what Chromium asks Google for on the other systems comes with a Mac
   spellcheck: process.platform === "darwin" };
 /** A window that a page opens beside its own has nothing of the app. */
@@ -59,10 +59,10 @@ let ovis: { readonly url: string; readonly here: boolean } | null = null;
 let wanted: string | null = null;
 
 const sign = new Sign({
-  folder: app.isPackaged ? process.resourcesPath : join(app.getAppPath(), "assets"), words, look: webPreferences, open: () => show(), quits: () => quits, log, items: trayItems,
+  folder: own, words, look: webPreferences, open: () => show(), quits: () => quits, log, items: trayItems,
   made: (window) => { pages.keep(window.webContents, beside); window.webContents.on("dom-ready", () => { window.webContents.send("ovis:update", updates.ready); }); },
 });
-const alerts = new Alerts(join(resources, app.isPackaged ? "icon.png" : join("..", "assets", "icon-only.png")), (open) => show(open));
+const alerts = new Alerts(icon, (open) => show(open));
 const signIn = new SignIn((page) => pages.outside(page), () => words().back);
 const updates = new Updates(env, log, (version) => { sign.window?.webContents.send("ovis:update", version); sign.renew(); if (version !== null && !sign.window) void alerts.show({ tag: "update", title: words().updateReady(version), text: words().updateNote, open: "/", silent: true }); }, () => { quits = true; });
 const start = new Start(placesOf(env), folder, carries, env, {
@@ -113,7 +113,7 @@ function create(): BrowserWindow {
   const window = new BrowserWindow({
     ...before.x !== undefined && before.y !== undefined && { x: before.x, y: before.y }, width: before.width, height: before.height, minWidth: MIN_WINDOW_WIDTH, minHeight: MIN_WINDOW_HEIGHT,
     title: "Ovis", show: false, backgroundColor: color ?? background(), autoHideMenuBar: true, webPreferences,
-    ...process.platform === "darwin" ? { titleBarStyle: "hidden" as const, trafficLightPosition: { x: 10, y: 8 } } : { icon: join(resources, app.isPackaged ? "icon.png" : join("..", "assets", "icon-only.png")) },
+    ...process.platform === "darwin" ? { titleBarStyle: "hidden" as const, trafficLightPosition: { x: 10, y: 8 } } : { icon },
   });
   // hidden so far, it stays so: an Alt alone would show it and take the keys that follow, which are a terminal's
   window.setAutoHideMenuBar(false);

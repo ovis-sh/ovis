@@ -17,6 +17,8 @@ import { hostTarget, serverPlatform } from "./runtimes.ts";
 import { thirdPartyLicenses } from "./third-party.ts";
 
 const here = resolve(import.meta.dir, ".."), repo = resolve(here, "..", "..");
+/** The sheep, as the client has it too. */
+const brand = join(repo, "apps", "web", "brand");
 const target = hostTarget(), windows = target === "win32-x64", cache = join(here, ".cache", target), stage = join(here, "stage"), out = join(here, "out");
 const version = (): string => (JSON.parse(readFileSync(join(repo, "package.json"), "utf8")) as { version: string }).version;
 
@@ -55,11 +57,12 @@ async function bundle(): Promise<void> {
   await run(["bun", "build", "src/start-page.ts", "--target=browser", "--format=iife", "--outdir=out"], here);
   const { names, text } = thirdPartyLicenses(JSON.parse(readFileSync(meta, "utf8")), here, ["electron-updater"]);
   writeFileSync(join(out, "THIRD_PARTY_LICENSES.txt"), text);
-  await Bun.write(join(here, "renderer", "sheep.png"), await Bun.file(join(here, "assets", "icon-only.png")).image().resize(168, 168).png({ compressionLevel: 9 }).bytes());
+  await Bun.write(join(out, "sheep.png"), await Bun.file(join(brand, "icon-only.png")).image().resize(168, 168).png({ compressionLevel: 9 }).bytes());
+  for (const [name, from] of [["icon.png", join(brand, "icon-only.png")], ["icon-mono-light.png", join(brand, "icon-mono-light.png")], ["icon-mono-dark.png", join(here, "assets", "icon-mono-dark.png")]] as const) copyFileSync(from, join(out, name));
   console.log(`The app's own code has ${names.length} packages in it.`);
 }
 
-const sized = async (size: number): Promise<Uint8Array> => new Uint8Array(await Bun.file(join(here, "assets", "icon-only.png")).image().resize(size, size).png().bytes());
+const sized = async (size: number): Promise<Uint8Array> => new Uint8Array(await Bun.file(join(brand, "icon-only.png")).image().resize(size, size).png().bytes());
 /** An .ico of PNGs. electron-builder makes one itself, by a tool that takes minutes for it under Bun's node. */
 async function windowsIcon(): Promise<void> {
   const sizes = [16, 24, 32, 48, 64, 128, 256], images = await Promise.all(sizes.map(sized)), header = Buffer.alloc(6 + 16 * sizes.length);

@@ -21,13 +21,7 @@ extraResources:
   - from: stage
     to: .
     filter: ['*.md', 'LICENSE']
-  - from: assets/icon-only.png
-    to: icon.png
-  - from: assets/icon-mono-light.png
-    to: icon-mono-light.png
-  - from: assets/icon-mono-dark.png
-    to: icon-mono-dark.png
-icon: assets/icon-only.png
+icon: ../web/brand/icon-only.png
 # ovis://open?… shows a pane (src/links.ts). A Mac and Linux read it here; on Windows the app says so itself as it starts
 protocols:
   - name: Ovis

@@ -14,7 +14,7 @@ function make<K extends keyof HTMLElementTagNameMap>(tag: K, given: Partial<HTML
 const press = (what: Press) => (): void => { for (const button of page.querySelectorAll("button")) button.disabled = true; bridge.press(what); };
 const button = (label: string, what: Press, className = ""): HTMLButtonElement => make("button", { type: "button", className, textContent: label, onclick: press(what) });
 const choice = (name: string, note: string, onclick: () => void): HTMLButtonElement => make("button", { type: "button", className: "choice", onclick }, make("b", {}, name), make("small", {}, note));
-const sheep = (): HTMLImageElement => make("img", { className: "sheep", src: "sheep.png", alt: "", width: 56, height: 56 });
+const sheep = (): HTMLImageElement => make("img", { className: "sheep", src: "../out/sheep.png", alt: "", width: 56, height: 56 });
 
 function draw({ language, view }: Shown): void {
   const words = wordsIn(language).start;
