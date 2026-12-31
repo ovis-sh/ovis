@@ -46,7 +46,7 @@ test("OpenCode's permission card has each line of the command as it is run, or s
   ] });
 });
 
-test("what OpenCode would allow for good is allowed from a card only where the whole list of it stands there, and always where that has room, however many there are and however high its box is (#NEW)", () => {
+test("what OpenCode would allow for good is allowed from a card only where the whole list of it stands there, and always where that has room, however many there are and however high its box is (#8957)", () => {
   // three words of a command, each as it is written, which may be a text of several lines; or folders, by names that may have line breaks too
   const breaks = fc.nat({ max: 60 }).map((many) => "\n".repeat(many)), command = fc.array(fc.oneof({ weight: 9, arbitrary: word }, { weight: 1, arbitrary: breaks.map((breaks) => `"x${breaks}y"`) }), { minLength: 1, maxLength: 3 }).map((words) => `${words.join(" ")} *`);
   const folder = fc.tuple(word, fc.oneof(fc.constant(""), breaks)).map(([name, breaks]) => `../x${breaks}${name}/*`), FOLDER = "Access external directory ~/x", lists = { minLength: 1, maxLength: 10 };
@@ -66,7 +66,7 @@ test("what OpenCode would allow for good is allowed from a card only where the w
   ] });
 });
 
-test("OpenCode's permission card says whose request it is where another conversation asks, and all else as for its own (#NEW)", () => {
+test("OpenCode's permission card says whose request it is where another conversation asks, and all else as for its own (#8957)", () => {
   const from = fc.array(word, { minLength: 1, maxLength: 8 }).map((words) => words.join(" ")), save = fc.constantFrom(null, "edit", ["ls *", "rm *"]);
   fc.assert(fc.property(title, command, from, save, fc.nat({ max: 2 }), pane, (title, command, from, save, at, pane) => {
     const read = (from?: string) => opencode.question!(asks(title, title ? command : `$ ${command}`, pane, at % labelsOf({ save }).length, { save, from }).screen) || null, own = read(), asked = read(from);
@@ -78,7 +78,7 @@ test("OpenCode's permission card says whose request it is where another conversa
   }), { examples: [["", "ls -la", "main session", ["ls *"], 0, { columns: 119, rows: 40 }], ["", "ls -la", "Fix the login of the shop", ["ls *"], 1, { columns: 46, rows: 40 }]] });
 });
 
-test("where OpenCode asks why something is rejected, words that somebody writes there are read in any pane, and nobody hands them in but whoever gave them (#NEW)", () => {
+test("where OpenCode asks why something is rejected, words that somebody writes there are read in any pane, and nobody hands them in but whoever gave them (#8957)", () => {
   const words = fc.array(fc.array(fc.string({ unit: fc.constantFrom("a", "e", "한", "/", "."), minLength: 1, maxLength: 9 }).map((word) => `x${word}`), { minLength: 1, maxLength: 7 }).map((all) => all.join(" ")), { minLength: 1, maxLength: 3 }).map((lines) => lines.join("\n"));
   fc.assert(fc.property(words, fc.integer({ min: 44, max: 170 }), (words, columns) => {
     const empty = asksWhy({ columns, rows: 24 }), written = asksWhy({ columns, rows: 24 }, words), give = (screen: string, text: string | null) => opencode.press!(screen, { options: text === null ? ["1"] : [], text });

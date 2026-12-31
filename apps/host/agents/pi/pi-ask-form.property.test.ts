@@ -31,7 +31,7 @@ const isTaken = (questions: readonly PiAskQuestion[], answers: Record<string, Pi
 });
 const recordedForm = { title: recorded.started.title, questions: recorded.started.questions as PiAskQuestion[] };
 
-it("asks each question of pi-ask's form on a card with all that it says, whatever the runtime calls its agent, and brings pi-ask what was answered there without a key, together with the last answer as each card before that says (#2218, #NEW)", async () => {
+it("asks each question of pi-ask's form on a card with all that it says, whatever the runtime calls its agent, and brings pi-ask what was answered there without a key, together with the last answer as each card before that says (#2218, #8957)", async () => {
   await withPiAsk(async (pane) => {
     let status: State["status"] = "idle", forms = 0;
     const typed: Input[] = [], none = (): never => { throw new Error("Nobody asks for this"); };

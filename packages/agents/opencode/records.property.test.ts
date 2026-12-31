@@ -131,7 +131,7 @@ it("shows all that OpenCode wrote down, by its kind and in its order, with the p
   ] });
 });
 
-it("names each conversation that came of this one, however far down, while the last answer in it is written, whatever stands behind that (#NEW)", async () => {
+it("names each conversation that came of this one, however far down, while the last answer in it is written, whatever stands behind that (#8957)", async () => {
   // which of those before it began it, if one did, whether each of its answers is over, and how many rows of other kinds came since
   const one = fc.record({ by: fc.nat({ max: 8 }), answers: fc.array(fc.boolean(), { maxLength: 2 }), since: fc.nat({ max: 5 }) });
   await fc.assert(fc.asyncProperty(fc.constantFrom<Version>("1", "2", "2.4"), fc.array(one, { minLength: 1, maxLength: 8 }), async (version, all) => {

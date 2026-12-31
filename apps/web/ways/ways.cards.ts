@@ -97,7 +97,7 @@ export const CARD_WAYS: Ways = {
     }
   } },
 
-  "an answer that may allow more than its card shows is given in the terminal alone, and says so: a press on it does nothing, and the others stay (#NEW)": { async walk({ page, pc, open }) {
+  "an answer that may allow more than its card shows is given in the terminal alone, and says so: a press on it does nothing, and the others stay (#8957)": { async walk({ page, pc, open }) {
     const more = " It may allow more than you see here. Answer it in the terminal.", list = "This will always allow the following patterns for this project.\n- git fetch *\n- npm ci *\n…";
     pc.gone("question:q1");
     pc.put({ kind: "question", id: "q2", pane: "pay", asked: Date.now() - 60_000, text: "Permission required", about: "git fetch && npm ci && rm -rf dist", many: false, write: false, ours: [more], options: [{ id: "1", label: "Allow once", detail: null }, { id: "2 x", label: "Always allow", detail: `${list}${more}`, away: true }, { id: "3", label: "Reject", detail: null }] });

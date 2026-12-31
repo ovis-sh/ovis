@@ -103,7 +103,7 @@ test("the whole command in a card is that of the very call that asks, whatever e
   ] });
 });
 
-test("the card of a command that ran before is none for the next one, though omp shows only the beginning of that, and its record has it a moment later than its screen (#NEW)", async () => {
+test("the card of a command that ran before is none for the next one, though omp shows only the beginning of that, and its record has it a moment later than its screen (#8957)", async () => {
   const known = fc.constantFrom<("before" | "now")[]>(["before"], ["before", "now"], ["now"], []);
   await fc.assert(fc.asyncProperty(command, command, known, fc.constantFrom<Version>("18", "19"), async (before, now, known, version) => {
     // where they begin alike too, nobody can tell them apart before the record has it

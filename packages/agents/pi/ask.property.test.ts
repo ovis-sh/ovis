@@ -16,7 +16,7 @@ interface Step { skips: boolean; high: number; moved: number; typed: string; bac
 const step: fc.Arbitrary<Step> = fc.record({ skips: fc.nat({ max: 4 }).map((n) => n === 0), high: fc.oneof(fc.constant(99), fc.integer({ min: 14, max: 40 })), moved: fc.oneof(fc.constant(0), fc.nat({ max: 5 })), typed: fc.constantFrom("", "", "yy", "\nyy", "\n\nbut yy"), back: fc.boolean(), picks: fc.uniqueArray(fc.nat({ max: 3 }), { minLength: 1, maxLength: 3 }), own: fc.option(fc.oneof(words(3), words(16, 8)), { nil: null, freq: 2 }) });
 const flat = (text: string): string => text.replace(/\s+/g, " ").trim(), letters = (text: string): string => text.replace(/[^\p{L}\p{N}]+/gu, "");
 
-test("of several questions that rpiv asks each says which one it is, what it was answered with and how to go back, what a low pane leaves out is told as missing, and in the end each has the answer that was given last (#1714, #NEW)", () => {
+test("of several questions that rpiv asks each says which one it is, what it was answered with and how to go back, what a low pane leaves out is told as missing, and in the end each has the answer that was given last (#1714, #8957)", () => {
   fc.assert(fc.property(fc.array(ask, { minLength: 1, maxLength: 4 }), fc.array(step, { maxLength: 9 }), fc.integer({ min: 44, max: 130 }), fc.constantFrom<Theme>("dark", "system"), (asks, steps, columns, theme) => {
     const app = new Rpiv(asks, columns, theme), last = new Map<number, Given>(), several = asks.length > 1, isWhole = Bun.stringWidth(app.tabs) <= columns;
     // after these somebody answers whatever is asked, up to the end

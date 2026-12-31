@@ -119,7 +119,7 @@ test("the card of a question that omp cuts has all that its agent wrote, with ea
   } finally { rmSync(folder, { recursive: true, force: true }); }
 });
 
-test("a question of rpiv's has all of its words on the card where the record has them, or says that some are missing, and is answered from there in a low pane too while its answers stay in sight (#NEW)", async () => {
+test("a question of rpiv's has all of its words on the card where the record has them, or says that some are missing, and is answered from there in a low pane too while its answers stay in sight (#8957)", async () => {
   const folder = mkdtempSync(join(tmpdir(), "rpiv-")), said = "Please ask me about the shop.", flat = (text: string): string => text.replace(/\s+/g, " ").trim();
   let now = Date.UTC(2026, 11, 1), record = "", files = 0;
   using _slept = spyOn(Bun, "sleep").mockImplementation(async (ms) => { setSystemTime(now += 4 * Number(ms)); });

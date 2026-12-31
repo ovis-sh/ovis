@@ -48,7 +48,7 @@ const readings = (all: readonly Named[], words: readonly string[]): string[][] =
   return all.some((one) => one.root === root) ? readings(all, words.slice(i + 1)).map((rest) => [root, ...rest]) : [];
 });
 
-test("of several answers somebody may type some by their names, with commas or blanks between them, and it is none of them where these words read in two ways (#2220, #2320, #NEW)", () => {
+test("of several answers somebody may type some by their names, with commas or blanks between them, and it is none of them where these words read in two ways (#2220, #2320, #8957)", () => {
   fc.assert(fc.property(asked, fc.array(fc.nat(), { minLength: 1, maxLength: 3 }), fc.constantFrom(", ", ",", " ", "\n"), ([all], which, between) => {
     const typed = which.map((at) => all[at % all.length]!), words = typed.flatMap(({ root }) => root.split(" "));
     // one that has a comma is no list

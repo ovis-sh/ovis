@@ -26,7 +26,7 @@ function formDrawn({ title, names, at, rows, keys }: { title: string | null; nam
   ].join("\n");
 }
 
-it("takes no form of pi-ask's for words that somebody wrote in pi's line, whatever it asks and however little room it has (#NEW)", () => {
+it("takes no form of pi-ask's for words that somebody wrote in pi's line, whatever it asks and however little room it has (#8957)", () => {
   fc.assert(fc.property(fc.record({
     title: fc.option(words), names: fc.array(fc.record({ name: words, given: fc.boolean() }), { minLength: 1, maxLength: 6 }), at: fc.nat(6),
     // the question, its answers and what is under them, a note that is being written, or the answers to look at once more

@@ -59,7 +59,7 @@ type Begun = "now" | "before" | "nowhere" | "within";
 const one = (kind: Kind, more: Partial<Wish> = {}): Wish => ({ kind, words: "xa", lines: 0, files: 1, chains: 0, names: false, who: "main", saves: true, again: false, ...more }), WIDE: Pane = { columns: 120, rows: 40, fills: false }, MOVES: Event = { does: "moves", to: 1 }, ANSWERS: Event = { does: "answers", to: 0 };
 const SHOWS = "Shows first what that allows";
 
-test("whatever comes between two looks, another call, another conversation or a pointer that covers what is asked, a card has all of the request that waits now or says what it may lack, and an answer goes only to the very request whose words stood on it (#4515, #NEW)", async () => {
+test("whatever comes between two looks, another call, another conversation or a pointer that covers what is asked, a card has all of the request that waits now or says what it may lack, and an answer goes only to the very request whose words stood on it (#4515, #8957)", async () => {
   const folder = mkdtempSync(join(tmpdir(), "meant-")), said = "Please weigh the parcels.";
   let now = Date.UTC(2026, 11, 1), record = "", stores = 0;
   using _slept = spyOn(Bun, "sleep").mockImplementation(async (ms) => { setSystemTime(now += 4 * Number(ms)); });
@@ -177,7 +177,7 @@ const approvals = new Map(recordings().flatMap(({ agent, file }) => {
   return asked && !asked.prose && asksToAllow(asked) ? [[`${agent.id}: ${basename(file)}`, { agent: agent.id, rows: screen.split("\n") }] as const] : [];
 }));
 
-test("what a card says of an approval stands on the screen now, and is not kept from the approval that stood there before, however low the pane is by then (#NEW)", async () => {
+test("what a card says of an approval stands on the screen now, and is not kept from the approval that stood there before, however low the pane is by then (#8957)", async () => {
   const pair = fc.constantFrom(...approvals.keys()).chain((one) => fc.tuple(fc.constant(one), fc.constantFrom(...[...approvals.keys()].filter((name) => approvals.get(name)!.agent === approvals.get(one)!.agent))));
   try {
     await fc.assert(fc.asyncProperty(pair, fc.integer({ min: 4, max: 30 }), async ([before, after], high) => {
