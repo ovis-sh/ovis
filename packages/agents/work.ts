@@ -26,8 +26,8 @@ const ASKS = /^(?:ask(?:_?user)?(?:_?question)?|question(?:naire)?|clarify|reque
 /** What a tool starts, by the names the agents give theirs. */
 const KINDS = [["helper", /^(?:agent|task|subagent|spawn_agent|invoke_subagent)$/i], ["monitor", /^monitor$/i], ["workflow", /^workflow$/i], ["command", /bash|shell|exec|command|terminal/i]] as const;
 export const kindOf = (tool: string): Pick<Task, "kind"> => { const kind = KINDS.find(([, names]) => names.test(tool))?.[0]; return kind ? { kind } : {}; };
-/** In a script of Codex's: a piece of text, a number or a word, with no sign in it that would have to be read otherwise than `inputOf` does. */
-const LITERAL = String.raw`(?:"[^"\\]*(?:\\[nt"'\\/][^"\\]*)*"|'[^'\\]*(?:\\[nt"'\\/][^'\\]*)*'|-?[\d.]+|true|false)`;
+/** In a script of Codex's: a piece of text, a number or a word, with no sign in it that would have to be read otherwise than its record does. */
+const SIGN = String.raw`\\(?:[nrt"'\\/]|u[\da-fA-F]{4}|x[\da-fA-F]{2})`, LITERAL = String.raw`(?:"[^"\\]*(?:${SIGN}[^"\\]*)*"|'[^'\\]*(?:${SIGN}[^'\\]*)*'|-?[\d.]+|true|false)`;
 const COMMAND_ALONE = new RegExp(String.raw`^\s*(?:(?:const|let|var)\s+(\w+)\s*=\s*|text\(\s*)?await\s+tools\.exec_command\(\s*\{(?:\s*["']?\w+["']?\s*:\s*${LITERAL}\s*,?)*\s*\}\s*\)\s*\)?\s*;?(?:\s*text\(\s*\1(?:\.\w+)?\s*\)\s*;?)*\s*$`);
 /** Who else may ask in the terminal while a call of this tool has no answer: a helper, or what a program calls, of which no record tells. One command in a program is the call itself. */
 export const asksWithin = (tool: string, given: Json): "helper" | "program" | undefined => /agent|^(?:task|delegate_task|workflow)$/i.test(tool) ? "helper"

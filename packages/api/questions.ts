@@ -1,6 +1,7 @@
 import type { Agent, Asked, Screen } from "../agents/agent.ts";
 import { agentOf, sameQuestion } from "../agents/index.ts";
 import { type Cell, cells, UNREADABLE } from "../agents/screen.ts";
+import { asksToAllow } from "../wire/plain.ts";
 import type { Question, Status } from "../wire/v1.ts";
 import type { Chats } from "./chats.ts";
 import { legibly } from "./legible.ts";
@@ -141,9 +142,9 @@ export class Questions {
       const stands = last && (last.mark === state.mark || (Date.now() < last.until && goesOn(last, state, any)));
       // with its answers cut short it is still the question of the last look, whole as it was. Where anything else may be cut, another one can read the same so far
       const said = shown && saidIn(shown), same = shown && said && stands && (shown.cut ? last.asked.cut || isShort(shown) : !last.asked.cut) && (sameQuestion(last.asked, shown) || (shown.command !== undefined && goesOnly(last.said, said))), told = same ? { ...last.asked, back: shown.back, given: shown.given, left: shown.left } : shown;
-      let whole: { text: string; changed: boolean } | null = null;
-      if (told && (told.cut || told.plan)) {
-        whole = await this.chats.whole(pane, told.about ?? "", told.plan).catch(() => null);
+      let whole: Awaited<ReturnType<Chats["whole"]>> = null;
+      if (told && (told.cut || told.plan || told.called || (!told.prose && asksToAllow(told)))) {
+        whole = await this.chats.whole(pane, told.called?.part ?? told.command ?? told.about ?? "", told).catch(() => null);
         // that takes long enough for another question to come up, or for somebody to move in this one
         screen = await this.runtime.screen(pane);
         if (JSON.stringify({ ...agent?.question?.(screen), left: null }) !== JSON.stringify({ ...shown, left: null })) continue;
@@ -163,10 +164,12 @@ export class Questions {
       // it is called blocked also for a question that it goes on without
       if (!read) return { state: blocked ? { ...state, status: state.otherwise ?? "working" } : state, agent, screen, early, question: null };
       // where the line for messages is there all the same, a key would go into that: no `screen`
+      const { cut, plan, called, left: _left, writing: _writing, ...asked } = read, { command, ...rest } = asked, has = whole !== null && whole.text !== null ? whole : null;
       // nobody may answer the whole who saw only a part of it, or another whole. A plan is the same one as the terminal draws it, until somebody changes its file
-      const { cut, plan, left: _left, writing: _writing, ...asked } = read, question = this.#question(pane, { ...first, ends }, whole && (cut || whole.changed) ? { ...asked, about: whole.text } : asked), shows = this.#last.get(pane);
+      // What a program leaves out without a sign only the record tells, and where that says nothing for certain the card has what the screen shows
+      const isLost = whole?.text === null || (!has && cut), question = this.#question(pane, { ...first, ends }, has && (cut || has.changed || has.odd || (called && has.only !== (command ?? rest.about))) ? { ...rest, about: [called?.beside, has.text].filter(Boolean).join("\n") || null } : asked), shows = this.#last.get(pane);
       if (told && shows) shows.id = question.id;
-      return { state, agent, screen, question: legibly(isUnread(read) || (cut && !whole) ? { ...question, ...UNREADABLE, ...line ? {} : { screen: this.#screen(pane, question.id, screen) } } : plan && whole ? { ...question, about: whole.text, plan } : question) };
+      return { state, agent, screen, question: legibly(isUnread(read) || isLost ? { ...question, ...UNREADABLE, ...line ? {} : { screen: this.#screen(pane, question.id, screen) } } : plan && has ? { ...question, about: has.text, plan } : question) };
     }
     throw new Error(`The status of ${pane} does not rest`);
   }

@@ -56,10 +56,19 @@ function short(details: readonly string[], version: Version): string {
   }).join(" · ");
   return omits ? `${row} …` : row;
 }
-/** What it leaves out of that without a sign: 18.13 all of a line before its last carriage return and what is a key to a terminal (`sanitizeDisplayLines`), 19.9 such keys that are whole (`stripEscapes`). */
-const KEY = /\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|[\]_X^][^\x07\x1b]*(?:\x07|\x1b\\)|P[^\x1b]*\x1b\\|[\x20-\x2f]*[\x30-\x7e])/g;
-const cleaned = (text: string, version: Version): string => version === "19" ? text.replace(KEY, "").replaceAll("\t", "   ")
-  : text.split(/\r?\n/).map((line) => Bun.stripANSI(line.slice(line.lastIndexOf("\r") + 1)).replace(/[\0-\x08\x0b-\x1f\x7f-\x9f]/g, "").replaceAll("\t", "   ")).join("\n");
+/** What it leaves out of that without a sign: 18.13 all of a line before its last carriage return and each key to a terminal (`sanitizeDisplayLines`), 19.9 such keys that are whole (`stripEscapes`). What is left of others no terminal draws. */
+const KEY = /\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|[\]_X^][^\x07\x1b]*(?:\x07|\x1b\\)|P[^\x1b]*\x1b\\|[\x20-\x2f]*[\x30-\x7e])/g, UNDRAWN = /[\0-\x08\x0b-\x1f\x7f-\x9f]/g;
+const cleaned = (text: string, version: Version): string => text.split(/\r?\n/).map((line) => (version === "18" ? Bun.stripANSI(line.slice(line.lastIndexOf("\r") + 1)) : line.replace(KEY, "")).replace(UNDRAWN, "").replaceAll("\t", "   ")).join("\n");
+/** What omp says of a call whose tool has no words for that (`formatApprovalArguments`): JSON, but each line of a longer text on a row of its own. */
+export function argumentsOf(value: unknown): string {
+  const laid = (value: unknown, before: string): string => {
+    if (typeof value === "string") { const text = value.replace(/\r\n?/g, "\n").replaceAll("\t", "   "); return text.includes("\n") ? `"\n${text.split("\n").map((line) => `${before}  ${JSON.stringify(line).slice(1, -1)}`).join("\n")}\n${before}"` : JSON.stringify(text); }
+    if (value === null || typeof value !== "object") return String(value);
+    const isList = Array.isArray(value), all = Object.entries(value).map(([key, one]) => `${before}  ${isList ? "" : `${JSON.stringify(key)}: `}${laid(one, `${before}  `)}`);
+    return `${isList ? "[" : "{"}\n${all.join(",\n")}\n${before}${isList ? "]" : "}"}`;
+  };
+  return `Arguments:\n${elided(laid(value, ""))}`;
+}
 /** `details`: as a tool gives them, each with a name before it. */
 export function called(tool: string, details: readonly string[], version: Version = "18"): Call {
   const row = short(details, version);

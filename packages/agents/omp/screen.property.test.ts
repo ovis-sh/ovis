@@ -35,7 +35,8 @@ const stands = (bound: fc.Arbitrary<Bound>, pane = fc.integer({ min: 56, max: 30
 test("omp's approval card has each line of what it is to do, or says that omp left something out (#2106)", () => {
   fc.assert(fc.property(stands(fc.constant(USUAL)), (now) => {
     const { screen, isWhole } = drawn(now), asked = omp.question!(screen) || null, { call, expanded } = now;
-    expect(asked?.options.at(-1)?.label).toBe("Deny");
+    // what it shows of a call may be less than that is, also where nothing says so
+    expect([asked?.options.at(-1)?.label, asked?.called?.tool]).toEqual(["Deny", call.tool]);
     if (!isWhole) expect(asked!.cut).toBe(true);
     // a command may have dots of its own, which nobody can tell from those
     else if (!call.full.includes("…")) {

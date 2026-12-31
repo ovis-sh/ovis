@@ -9,10 +9,12 @@ const source = `// Written by Ovis: pi asks before it runs a shell command. "Run
 export default function (pi) {
   // for as long as this pi runs
   let all = false;
+  // a key to the terminal in the command, or a sign that nobody sees, stands there by its number
+  const shown = (command) => String(command).replace(/(?![\\n\\t])[\\p{Cc}\\p{Cf}]/gu, (sign) => "⟨U+" + sign.codePointAt(0).toString(16).toUpperCase().padStart(4, "0") + "⟩");
   pi.on("tool_call", async (event, ctx) => {
     // without its terminal, as in \`pi -p\`, nobody could answer
     if (all || !["bash", "powershell"].includes(event.toolName) || (ctx.mode ?? "tui") !== "tui") return undefined;
-    const answer = await ctx.ui.select("Permission required: " + event.toolName + "\\n\\nCommand: $ " + event.input.command, ["Allow once", "Allow all for this session", "Deny"], { signal: ctx.signal });
+    const answer = await ctx.ui.select("Permission required: " + event.toolName + "\\n\\nCommand: $ " + shown(event.input.command), ["Allow once", "Allow all for this session", "Deny"], { signal: ctx.signal });
     if (answer === "Allow all for this session") all = true;
     else if (answer !== "Allow once") return { block: true, reason: "The user declined this command." };
     return undefined;

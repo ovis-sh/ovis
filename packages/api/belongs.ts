@@ -194,11 +194,14 @@ export function standsIn(terminal: string): (line: string) => boolean {
 
 /** The rows of a dialog, by their letters and without the numbers of lines. The shortest ones stand everywhere. */
 const rowsOf = (part: string): string[] => part.split("\n").map((line) => bare(line.replace(/^\s*\d+\s/, ""))).filter((line) => line.length > 3);
-/** Whether `part`, a dialog's own shortened view with its headings and line numbers, is one of `whole`, of which no program draws what is a key to the terminal. */
+/** Whether `part`, a dialog's own shortened view with its headings and line numbers, is one of `whole`, of which a program leaves out what is a key to the terminal, or says which it is. */
 export function holds(whole: string, part: string): boolean {
   const lines = rowsOf(part);
-  return lines.length > 0 && [whole, Bun.stripANSI(whole)].map(bare).some((all) => lines.filter((line) => all.includes(line)).length >= lines.length * 0.8);
+  return lines.length > 0 && [whole, Bun.stripANSI(whole), legible(whole)].map(bare).some((all) => lines.filter((line) => all.includes(line)).length >= lines.length * 0.8);
 }
+
+/** Whether a program may show it otherwise than it runs, as it has a sign that nobody sees; `isCode`: also one that is written as `\u001b` there. */
+export const isOdd = (text: string, isCode = false): boolean => legible(text) !== text || (isCode && isOdd(text.replace(/\\(?:u([\da-f]{4})|x([\da-f]{2})|([^]))/gi, (_, wide?: string, two?: string, sign = "") => wide ?? two ? String.fromCharCode(parseInt((wide ?? two)!, 16)) : ({ b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", 0: "\0" })[sign as string] ?? "")));
 
 /** So many rows of a dialog may be none of the call that it asks for: `Environment: local`, or the lines of a file around the one that changes. Anybody can write the same into another call. */
 const AROUND = 4;
@@ -207,7 +210,29 @@ const AROUND = 4;
  * nobody sees: there a program may have left out more.
  */
 export function askedOf(calls: readonly string[], part: string): string | undefined {
-  const rows = rowsOf(part), mayBe = (call: string): boolean => { const all = bare(call); return rows.length <= AROUND || legible(call) !== call || rows.some((row) => all.includes(row)); };
+  const rows = rowsOf(part), mayBe = (call: string): boolean => { const all = bare(call); return rows.length <= AROUND || isOdd(call) || rows.some((row) => all.includes(row)); };
   const [one, ...others] = new Set(calls.filter(mayBe));
   return one !== undefined && others.length === 0 && holds(one, part) ? one : undefined;
+}
+
+/** A key to the terminal that is whole. */
+const KEY = /\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|[\]_X^][^\x07\x1b]*(?:\x07|\x1b\\)|P[^\x1b]*\x1b\\|[\x20-\x2f]*[\x30-\x7e])/g;
+/** The lines of what a call was given, as omp draws them: as they are, since 19 without the keys to the terminal in them, before that of each only what follows its last carriage return, or all of it as JSON on one row. */
+function drawnOf(given: Readonly<Record<string, unknown>>): string[][] {
+  const lines: string[] = [], flat = JSON.stringify(given, (_, value: unknown) => { if (typeof value !== "string") return value; lines.push(...value.split(/\r?\n/)); return value.replace(/\s+/g, " "); });
+  const all = [lines, lines.map((line) => line.replace(KEY, "")), lines.map((line) => Bun.stripANSI(line.slice(line.lastIndexOf("\r") + 1)))];
+  // a line may begin as the program's own name of a detail does, which `part` is without
+  return [...all, ...all.map((lines) => lines.map((line) => line.replace(/^[A-Z][\w -]{0,30}: ?/, ""))), [flat]].map((all) => all.map(bare));
+}
+/**
+ * The same of a dialog that names its tool, `calls` being all of that one, and has nothing else in `part`: then the shortest row tells too. One row that is not cut has a whole line, or two where the first
+ * ends in a colon.
+ */
+export function namedOf<Call extends { given: Readonly<Record<string, unknown>> }>(calls: readonly Call[], part: string, isCut: boolean): Call | undefined {
+  // some tools say nothing of what they were given
+  if (!part) return calls.length === 1 ? calls[0] : undefined;
+  const rows = part.split("\n").map(bare).filter(Boolean), [row] = rows;
+  const agrees = ({ given }: Call): boolean => row !== undefined && drawnOf(given).some((lines) => rows.length === 1 && !isCut ? lines.some((line, at) => line === row || line + (lines[at + 1] ?? "") === row) : rows.every((row) => lines.join("").includes(row)));
+  const [one, ...others] = calls.filter((call) => isOdd(JSON.stringify(call.given), true) || agrees(call));
+  return one && agrees(one) && others.every(({ given }) => JSON.stringify(given) === JSON.stringify(one.given)) ? one : undefined;
 }

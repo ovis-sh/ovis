@@ -44,6 +44,12 @@ function keyOf(drawn: string): string | null {
 const KEYS = /^(\S.*?)\/(\S.*?) choose · (\S.*?) select · (\S.*?) (?:approve(?: · (\S.*?) (?:d[a-z]*|…))?|(?:a[a-z]*)?…)/;
 /** What omp leaves out of a call: the end of a row, the rest of a long text or some parts of a command, for all of which dots stand, and each change but the first. */
 const OMITS = /…|(?:^|· )\+\d+ more ops?(?: ·|$)/;
+/** It puts the second line right behind a first one that ends in a colon. Behind a comment, or the command that does nothing, that would read as if it did not run. */
+const JOINS = /(?:^|· )(?:Command|Code): (?:.*[\s;&|(])?(?:(?:#|\/\/).*)?: \S/;
+
+/** What of its rows is of the call itself. omp names each detail, also one that the pane has no room for, puts them behind each other, says of each part of a command whether it may run, and how much it has left out. */
+const ofCall = (tool: string, rows: readonly string[]): string => rows.flatMap((row) => tool === "bash" ? [row.replace(/^Command: ?/, "").replace(/^ {2}[✓?] (.*?)(?: \([^()]*\))?$/, "$1")] : row.split(" · ").filter((one) => !/^(?:Language: .*|\+\d+ ?(?:m[\w ]*)?…?|[A-Z][\w -]*:?…)$/.test(one)).map((one) => one.replace(/^[A-Z][\w -]{0,30}: ?/, "")))
+  .filter((row) => !/^ *… \(\d+ \w+ segments?\)$/.test(row)).flatMap((row) => row.split(/\[…\d+ch(?: elided…\])?|(?:^|(?<=ch ))elided…\]|…/)).map((row) => row.trim()).filter(Boolean).join("\n");
 
 /** Whether a tool may run. */
 function approval({ title: named, parts: [body = [], keys = []], columns }: Box): Dialog | null {
@@ -61,9 +67,13 @@ function approval({ title: named, parts: [body = [], keys = []], columns }: Box)
   // what has no room of an answer may be left out without a sign
   const rows = body.slice(box < 0 ? first : box).map((line) => ({ pointer: POINTED.test(line), label: line.slice(2) })).map(({ pointer, label }) => ({ pointer, label: Bun.stringWidth(label) + 2 < columns ? label : session.startsWith(label) ? session : label.replace(/…?$/, "…") }));
   // how many more files there are in a folder that an answer is about is no part of the call
-  const before = body.slice(0, box < 0 ? first : box), cut = before.some((line) => /[█│]$/.test(line) || (OMITS.test(line) && !/^ {2}… \d+ more$/.test(line)));
-  const about = before.map((line) => line.replace(/ ?[█│]$/, "")).join("\n").replace(/^Command:\s/, "").replace(/ ?…$/, "");
-  const dialog = pointed({ text: title, about: about || null, ...cut ? { cut } : {}, many: false, write: false, options: options(rows.slice(Number(box >= 0)).map(({ label }) => label)) }, rows);
+  const before = body.slice(0, box < 0 ? first : box), cut = before.some((line) => /[█│]$/.test(line) || JOINS.test(line) || (OMITS.test(line) && !/^ {2}… \d+ more$/.test(line)));
+  // over the call stands where the tool is from, and why it asks; under it, what is in the folder that one of the answers is about
+  const said = before.map((line) => line.replace(/ ?[█│]$/, "")), from = said.findIndex((line) => !/^(?:Origin|Reason): /.test(line)), notes = said.slice(0, from < 0 ? undefined : from), rest = said.slice(notes.length);
+  const tool = title.slice("Allow tool: ".length), folder = rows.some(({ label }) => /^(?:Always )?Approve Directory: /.test(label)) ? rest.findLastIndex((line) => line.startsWith("Folder: ")) : -1, own = folder < 0 ? rest : rest.slice(0, folder);
+  const beside = [...notes, ...rest.slice(own.length)].join("\n"), part = ofCall(tool, own), isUntold = tool === "bash" && !part, called = { tool, part: part || (isUntold || own.some(Boolean) ? "…" : ""), ...beside && { beside } };
+  const words = rest.join("\n").replace(/^Command:\s/, "").replace(/ ?…$/, ""), about = [...notes, words].filter(Boolean).join("\n");
+  const dialog = pointed({ text: title, about: about || null, ...notes.length > 0 && tool === "bash" && /^Command: /.test(rest[0] ?? "") ? { command: words } : {}, called, ...cut || isUntold ? { cut: true } : {}, many: false, write: false, options: options(rows.slice(Number(box >= 0)).map(({ label }) => label)) }, rows);
   return dialog && { ...dialog, cursor: dialog.cursor - Number(box >= 0), by: { up, down, take } };
 }
 
