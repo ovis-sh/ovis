@@ -7,7 +7,7 @@ import { KEYS, type Question } from "../wire/v1.ts";
 import { Chats } from "./chats.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
-import type { Input, Runtime, State } from "./runtime.ts";
+import type { Form, Input, Runtime, State } from "./runtime.ts";
 import { Talk } from "./talk.ts";
 import { Turns } from "./turns.ts";
 
@@ -126,6 +126,43 @@ it("tells a plan as it was written, and as the terminal draws it until its recor
     writeFileSync(join(home, "a.md"), "# Another way\n\nDrop the cache for good.\n");
     expect((await new Questions(runtime, chats).look("a"))!.question!.about).toBe("# Another way\n\nDrop the cache for good.\n");
   } finally { rmSync(home, { recursive: true, force: true }); if (before === undefined) delete process.env["CLAUDE_CONFIG_DIR"]; else process.env["CLAUDE_CONFIG_DIR"] = before; }
+});
+
+it("hands an answer to the extension that asks, in the conversation it was given in alone, and tells what became of it", async () => {
+  const none = (): never => { throw new Error("Nothing is typed"); }, given: Parameters<Form["answer"]>[0][] = [];
+  let mark = "1", became: "delivered" | "gone" | "refused" | "unclear" | "fails" = "delivered";
+  const form = (): Form => ({
+    asked: { text: "Which part first?", about: null, many: false, write: true, options: [{ id: "1", label: "Server", detail: null }], back: "left" }, mark, since: 5,
+    answer: async (answer) => { given.push(answer); if (became === "fails") throw new Error("nobody answers"); return became; },
+  });
+  const runtime: Runtime = {
+    kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, history: async () => "", running: async () => ({ folder: "/", processes: [], session: null }),
+    state: async () => ({ agent: "pi", status: "idle", mark: "1", since: null }), screen: async () => "", form: async () => form(),
+  };
+  const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns()), id = async (): Promise<string> => (await questions.look("a"))!.question!.id;
+  const answer = async (more: { back?: true; conversation?: string } = {}, access?: AbortSignal) => {
+    const question = await id(), { request: _, ...receipt } = await talk.answer("a", { request: crypto.randomUUID(), question, options: ["1"], text: null, ...more }, access);
+    return [receipt, await id() === question, given.splice(0).length];
+  };
+  // answered once it is another one when it comes back, and one that somebody only left is the same one
+  expect(await answer()).toEqual([{ result: "delivered" }, false, 1]);
+  expect(await answer({ back: true })).toEqual([{ result: "delivered" }, true, 1]);
+  became = "refused";
+  expect(await answer()).toEqual([{ result: "refused", why: "failed" }, true, 1]);
+  for (became of ["unclear", "fails"] as const) expect(await answer()).toEqual([{ result: "unclear" }, false, 1]);
+  became = "gone";
+  expect(await answer()).toEqual([{ result: "gone", now: expect.objectContaining({ text: "Which part first?" }) }, true, 1]);
+  became = "delivered";
+  expect(await answer({ conversation: "another" })).toEqual([{ result: "refused", why: "conversation" }, true, 0]);
+  expect(await answer({}, AbortSignal.abort())).toEqual([{ result: "refused", why: "failed" }, true, 0]);
+  const before = await id();
+  mark = "2";
+  expect(await id()).not.toBe(before);
+  // what somebody writes meanwhile is no answer, and goes into no form
+  expect(await talk.message("a", { request: "m", text: "Hello", files: [], conversation: null })).toMatchObject({ result: "refused", why: "question" });
+  // where nobody can tell whether there is one, what stands on the screen is asked as ever
+  const dialog = readFileSync(join(import.meta.dir, "../agents/pi/recordings/1.4.0-permission.txt"), "utf8");
+  expect((await new Questions({ ...runtime, screen: async () => dialog, form: async () => { throw new Error("no answer"); } }, chats).look("a"))!.question).toMatchObject({ options: [{ label: "Allow once" }, { label: "Deny" }] });
 });
 
 it("keeps a question the same one while a runtime that does not know the dialog changes its mind about the agent, and only then", async () => {

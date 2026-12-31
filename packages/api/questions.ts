@@ -5,7 +5,7 @@ import { type Cell, cells, UNREADABLE } from "../agents/screen.ts";
 import { asksToAllow } from "../wire/plain.ts";
 import type { Question, Status } from "../wire/v1.ts";
 import type { Chats } from "./chats.ts";
-import { type Runtime, type State, takesCommands } from "./runtime.ts";
+import { type Form, type Runtime, type State, takesCommands } from "./runtime.ts";
 
 /** One look at a pane with an agent: all of it from one moment. */
 export interface Look {
@@ -16,6 +16,8 @@ export interface Look {
   early?: boolean;
   /** What it asks; without options and `write` where Ovis cannot read that, with its `screen` for whoever answers by its keys. */
   question: Question | null;
+  /** Whose question that is, where an extension of the agent asks it and no dialog on the screen: only this answers it. */
+  form?: Form;
 }
 
 const isUnread = ({ options, write }: Pick<Asked, "options" | "write">): boolean => options.length === 0 && !write;
@@ -146,8 +148,10 @@ export class Questions {
     for (let tries = 0; tries < 10; tries++) {
       const state = await this.runtime.state(pane);
       if (!state) return this.stopped.delete(pane), null;
+      const agent = agentOf(state.agent), form = await this.runtime.form?.(pane, state.agent).catch(() => null);
+      if (form) return this.stopped.delete(pane), { state, agent, screen: "", form, question: legibly(this.#question(pane, { ...form, ends: undefined }, form.asked)) };
       let screen = await this.runtime.screen(pane);
-      const agent = agentOf(state.agent), shown = agent?.question?.(screen), last = this.#last.get(pane), had = last !== undefined && last.until > 0;
+      const shown = agent?.question?.(screen), last = this.#last.get(pane), had = last !== undefined && last.until > 0;
       // no answer to a question in the agent's own words allows anything: for herdr one that reads the same may have it, unless it had one. One that nobody can read may be to allow
       // something, and the next one look the same: herdr calls its agent blocked at both
       const any = this.writing.has(pane) || (this.runtime.kind === "herdr" && last?.id !== undefined && state.status !== "working" && (last.asked.prose === true || (isUnread(last.asked) && !(last.status === "blocked" && state.status === "blocked"))));
@@ -201,7 +205,7 @@ export class Questions {
   async settled(pane: string, known = false): Promise<Look | null> {
     for (let looks = 1; ; looks++) {
       const look = await this.look(pane);
-      if (!look?.agent?.question || looks === 5) return look;
+      if (!look?.agent?.question || look.form || looks === 5) return look;
       const { question, state: { status } } = look;
       // no question is believed at the second look: a program that draws itself anew shows none for a moment
       if (question ? (status === "blocked" || status === "unknown") && !isUnread(question) : looks > 1 && (known || !look.early)) return look;

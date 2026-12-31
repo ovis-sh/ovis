@@ -140,7 +140,7 @@ export function Card({ address, question, behind, sent, drafts, answer: say, wat
                   <span className="min-w-0">{inWords(name)}</span>
                   {pick && <small className="rounded-full bg-accent-soft px-1.75 text-xs/5 font-normal text-accent">{t.recommended}</small>}
                   {kind && <small className="ml-auto rounded-full bg-raised px-1.75 text-xs/5 font-normal text-dim">{t.grants[kind]}</small>}
-                  {detail && <small className="basis-full text-xs font-normal text-dim touch:text-base">{inWords(detail)}</small>}
+                  {detail && <small className="basis-full text-xs font-normal whitespace-pre-line text-dim touch:text-base">{inWords(detail)}</small>}
                 </span>
                 {out && on && !many && isOpen(sent!) && <LoaderCircle size={16} className="flex-none animate-spin self-center text-accent" />}
               </button>

@@ -95,6 +95,15 @@ export const CARD_WAYS: Ways = {
     }
   } },
 
+  "what an answer comes to stands under it line by line, as in the preview of pi-ask's (#2218)": { async walk({ page, pc, open }) {
+    const preview = "Pi's `ask_user` questions show as cards.\n+-----+\n| 1/3 |\n+-----+", question = asks("q2", "Which release note tone?", "Short", "Long");
+    pc.gone("question:q1");
+    pc.put({ ...question, options: question.options.map((option, i) => ({ ...option, detail: i === 0 ? preview : null })) });
+    await open();
+    await see(card(page).getByText("Which release note tone?"));
+    deepEqual((await card(page).locator(".option small").first().innerText()).split("\n"), preview.replaceAll("`", "").split("\n"));
+  } },
+
   "nothing is drawn of what stands in a question, though the chat over it has the same drawn: its code is there, as in the terminal (#2320)": { async walk({ page, pc, open }) {
     const all = [...PICTURES, ...FORMULAS], drawn = (where: Locator): Promise<number[]> => Promise.all(["img", ".katex"].map((what) => where.locator(what).count()));
     /** What each of them says, but for the signs that open and close it. */
