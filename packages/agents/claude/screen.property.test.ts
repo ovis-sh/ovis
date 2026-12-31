@@ -52,6 +52,14 @@ test("Claude's question has all of its answers, and each takes its own row, what
   ] });
 });
 
+/** Over the last row of a view stands that the question is out of sight. The view has quotes or a table alone, with a line in the same column of each row, or a dialog that is only quoted, under a rule of its own. */
+const scrolled = fc.tuple(fc.constantFrom("quote", "table", "dialog"), fc.array(words, { minLength: 2, maxLength: 12 }), fc.integer({ min: 60, max: 170 }), fc.integer({ min: 6, max: 60 })).map(([kind, said, pane, column]) => {
+  const sign = "Waiting for your answer · fn+↓ to scroll", from = Math.floor((pane - sign.length) / 2);
+  const rows = kind === "dialog" ? ["─".repeat(Math.max(8, from - column)), "  Ask · Database", "", `  ${said[0]}`, "  ❯ 1. SQLite", "    2. Postgres", "    3. Type something else", "", "  enter to select · esc to cancel", ""]
+    : said.map((words) => { const cell = upTo(words, column); return kind === "quote" ? `  │ ${upTo(words, pane - 5)}` : upTo(`  │ ${cell}${" ".repeat(column - Bun.stringWidth(cell))} │ ${words}`, pane - 3); });
+  const last = upTo(rows.at(-1)!, from - 1);
+  return [...rows.slice(0, -1), `${last}${" ".repeat(from - Bun.stringWidth(last))}${sign}`].join("\n");
+});
 test("a question of Claude's that is out of sight has one answer, which brings it back, whatever its view shows by then (#7093)", () => {
   const key = fc.constantFrom("fn+↓", "ctrl+end", "ctrl+End", "end", "pgdn"), sign = fc.tuple(key, fc.boolean()).map(([key, isShort]) => `Waiting for your answer ${isShort ? `(${key}) ↓` : `· ${key} to scroll`}`);
   // what stands there is any part of the conversation: lists, rules, and what looks like a dialog or its keys
@@ -65,6 +73,7 @@ test("a question of Claude's that is out of sight has one answer, which brings i
     // the same words further up are only said
     expect(claude.question!(`${screen}\n${"─".repeat(60)}\n❯ \n${"─".repeat(60)}\n  ? for shortcuts\n`)).toBeNull();
   }), { examples: [[readFileSync(new URL("recordings/2.1.352-ask-scrolled-110.txt", import.meta.url), "utf8").split("\n").slice(0, -2), "75", "Waiting for your answer · fn+↓ to scroll", "", ""]] });
+  fc.assert(fc.property(scrolled, (screen) => { expect(claude.question!(screen)).toMatchObject({ away: true }); }), { numRuns: 100, examples: [["  │ quoted output\n  │ more output       Waiting for your answer · fn+↓ to scroll"]] });
 });
 
 const rowsOf = (screen: string): string[] => screen.split(/\r?\n/), plain = (row: string): string => Bun.stripANSI(row), width = (row: string): number => Bun.stringWidth(plain(row));
@@ -99,30 +108,40 @@ const changes = ["1 file changed +2 -1", "src/cart.ts", "  12 + const total = 0;
 test("a question of Claude's beside its panel of changes is the same as without that, with the same keys, or the terminal's where nothing tells how wide its own part is, and never has a word of the panel in it (#1984)", () => {
   const session = fc.constantFrom(null, "shop", "my-session", "fix the cart"), asks = [...recorded.values()].filter((screen) => claude.input!(screen) === null);
   // its own words may have such a line too
-  const barred = words.map((words) => `a ${words.replaceAll(" ", " │ ")}`), pane = fc.integer({ min: 40, max: 150 });
-  const own = fc.record({ asks: barred, answers: fc.array(fc.record({ label: barred.map((words) => upTo(`Use ${words}`, 24)), detail: barred }), { minLength: 2, maxLength: 4 }), many: fc.boolean(), ticks: fc.constant<boolean[]>([]), at: fc.nat({ max: 2 }), pane }).map(drawn);
+  const parted = words.map((words) => `a ${words.replaceAll(" ", " │ ")}`), pane = fc.integer({ min: 40, max: 150 });
+  const own = fc.record({ asks: parted, answers: fc.array(fc.record({ label: parted.map((words) => upTo(`Use ${words}`, 24)), detail: parted }), { minLength: 2, maxLength: 4 }), many: fc.boolean(), ticks: fc.constant<boolean[]>([]), at: fc.nat({ max: 2 }), pane }).map(drawn);
   // of an approval that is higher than the pane the rule is out of sight
   const higher = fc.tuple(words, pane).map(([words, pane]) => [" Do you want to proceed?", " ❯ 1. Yes", ...wrapped(`Yes, and ${words}`, pane - 7).map((row, at) => `   ${at === 0 ? "2. " : "   "}${row}`), "   3. No", " ↑ 15 more lines", " tab to amend · esc to cancel"].join("\n"));
   // the rule of a view may have a hint in it
   const hinted = fc.constantFrom(...asks.filter((screen) => /^▔{100,}$/m.test(plain(screen)))).map((screen) => screen.replace(/▔{100,}/, (rule) => `${rule.slice(0, 80)} ${"stop hook problem · ctrl+o to see".padStart(rule.length - 83, "x")} ▔`));
-  const dialog = fc.tuple(fc.oneof({ weight: 6, arbitrary: fc.constantFrom(...asks) }, { weight: 2, arbitrary: own }, higher, hinted), session).map(([screen, name]) => {
+  const dialog = fc.tuple(fc.oneof({ weight: 6, arbitrary: fc.constantFrom(...asks) }, { weight: 2, arbitrary: own }, higher, hinted, scrolled), session).map(([screen, name]) => {
     const rows = rowsOf(screen).map(plain), pane = Math.max(...rows.map((row) => Bun.stringWidth(row)));
     return name === null || pane < 40 || / ─$/.test(rows.at(-1)!) || AWAY.test(rows.at(-1)!) ? screen : `${screen}\n${named(pane, name)}`;
   });
+  // what a program has written there before Claude was started
+  const above = fc.array(fc.constantFrom("", "────────│ a", "─────────────┐", "a │ b", "not ok  ✕", "▔▔▔▔▔▔▔▔▔▔"), { maxLength: 3 });
   const AWAY = /Waiting for your answer/, off = fc.option(fc.record({ row: fc.nat({ max: 40 }), by: fc.constantFrom(-1, 1) }), { freq: 3 });
-  fc.assert(fc.property(dialog, panel, off, (alone, panel, off) => {
-    const asked = claude.question!(alone) || null, rows = rowsOf(alone).map(plain), opens = rows.findLastIndex((row) => /^(?:─{8,}$|▔{8,})/.test(row));
+  fc.assert(fc.property(dialog, above, panel, off, (dialog, above, panel, off) => {
+    const asked = claude.question!(dialog) || null, isHigher = /^ {0,2}↑ \d/m.test(plain(dialog)), alone = isHigher || asked?.away ? dialog : [...above, dialog].join("\n"), rows = rowsOf(alone).map(plain), opens = rows.findLastIndex((row) => /^(?:─{8,}$|▔{8,})/.test(row));
+    if (opens >= 0) expect(claude.question!(alone) || null).toEqual(asked);
     // that a question is out of sight stands on the last row of the pane
     const screen = beside(alone, { ...panel, off, more: asked?.away ? 0 : panel.more }), now = claude.question!(screen) || null;
-    const isHigher = rows.some((row) => /^ {0,2}↑ \d/.test(row)), isTold = panel.line || asked?.away || (isHigher ? rows.some((row) => /^╌{8,}/.test(row)) : opens >= 0);
-    // where nothing tells whose words those are, they may be that a question is out of sight. What is off over the dialog is none of it
+    const isTold = asked?.away || (isHigher ? rows.some((row) => /^╌{8,}/.test(row)) || (panel.line && panel.closes < 3) : opens >= 0);
+    // without a line the last row of the panel may say that a question is out of sight as well as Claude's own, or the one over the name of a session
+    if (now?.away && !panel.line && rowsOf(screen).map(plain).filter((row) => row.trim()).slice(-2).some((row) => AWAY.test(row))) return;
+    // where nothing tells whose words those are, they may be that too. What is off over the dialog is none of it
     if ((!isTold || (off && (isHigher || off.row >= opens))) && (!now || now.away || JSON.stringify(now) === JSON.stringify(UNREADABLE))) return;
     expect(now).toEqual(asked);
     for (const { id } of now?.options ?? []) expect([id, claude.press!(screen, { options: [id], text: null })]).toEqual([id, claude.press!(alone, { options: [id], text: null })]);
-  }), { numRuns: 250, examples: [...["2.1.340-ask-one-50.ansi", "2.1.340-ask-multi-120.ansi", "2.1.357-ask-in-plan-45.ansi", "2.1.357-ask-in-plan-88.ansi", "2.1.354-approve-write-tall.ansi", "2.1.357-approve-ends-low.ansi", "2.1.352-ask-scrolled-110.txt"].flatMap((name): [string, Panel, Panel["off"]][] => [true, false].map((line) =>
-    [recorded.get(name)!, { line, closes: Number(!line), wide: 70, code: changes, more: 1, room: 0, paint: null, off: null }, null])),
+  }), { numRuns: 250, examples: [...["2.1.340-ask-one-50.ansi", "2.1.340-ask-multi-120.ansi", "2.1.357-ask-in-plan-45.ansi", "2.1.357-ask-in-plan-88.ansi", "2.1.354-approve-write-tall.ansi", "2.1.357-approve-ends-low.ansi", "2.1.352-ask-scrolled-110.txt"].flatMap((name): [string, string[], Panel, Panel["off"]][] => [true, false].map((line) =>
+    [recorded.get(name)!, ["────────│ a"], { line, closes: Number(!line), wide: 70, code: changes, more: 1, room: 0, paint: null, off: null }, null])),
     // a name in the only rule in sight, and a blank where that seems to end
-    [[" Do you want to proceed?", " ❯ 1. Yes", "   2. Yes, and always allow access to /home/me/shop in this session", "   3. No", " ↑ 15 more lines", " tab to amend · esc to cancel", named(67, "my-session")].join("\n"), { line: false, closes: 0, wide: 70, code: [""], more: 0, room: 0, paint: null, off: null }, null] satisfies [string, Panel, Panel["off"]]] });
+    [[" Do you want to proceed?", " ❯ 1. Yes", "   2. Yes, and always allow access to /home/me/shop in this session", "   3. No", " ↑ 15 more lines", " tab to amend · esc to cancel", named(67, "my-session")].join("\n"), [], { line: false, closes: 0, wide: 70, code: [""], more: 0, room: 0, paint: null, off: null }, null],
+    // nothing tells how wide this one is, and code stands beside one of its answers
+    [recorded.get("2.1.357-approve-ends-low.ansi")!, [], { line: false, closes: 0, wide: 70, code: [...Array<string>(8).fill(""), "src/cart.ts", ...Array<string>(4).fill("")], more: 0, room: 0, paint: null, off: null }, null],
+    // the words of one that is out of sight stand behind the divider of a table, and in the panel
+    ["  │ one             │ two\n  │ three           │ Waiting for your answer · fn+↓ to scroll", [], { line: false, closes: 0, wide: 70, code: [""], more: 0, room: 0, paint: null, off: null }, null],
+    [recorded.get("2.1.340-ask-one-50.ansi")!, [], { line: true, closes: 0, wide: 70, code: ["Waiting for your answer · fn+↓ to scroll"], more: 0, room: 0, paint: null, off: null }, null] satisfies [string, string[], Panel, Panel["off"]]] });
 });
 
 test("what somebody has written in Claude's line, what stands under that, how long it has worked, how often it was stopped, and whether anybody has said anything yet is the same beside its panel of changes (#1984)", () => {
@@ -138,6 +157,7 @@ test("what somebody has written in Claude's line, what stands under that, how lo
     // the rule under it may have the name of the session in it
     const rows = rowsOf(all.get(name)!), at = rows.findLastIndex((row) => /^─{20,}$/.test(plain(row))), alone = (isNamed ? rows.with(at, named(width(rows[at]!), "my-session")) : rows).join("\n");
     expect([name, ...reads(beside(alone, panel))]).toEqual([name, ...reads(alone)]);
-  }), { examples: [["2.1.354-input-draft.ansi", false, { line: false, closes: 0, wide: 90, code: ["─".repeat(90)], more: 0, room: 0, paint: null, off: null }], ["2.1.354-input-draft.ansi", true, { line: true, closes: 0, wide: 90, code: [""], more: 0, room: 0, paint: null, off: null }],
+  }), { numRuns: 100, examples: [["2.1.354-input-draft.ansi", false, { line: false, closes: 0, wide: 90, code: ["─".repeat(90)], more: 0, room: 0, paint: null, off: null }], ["2.1.354-input-draft.ansi", true, { line: true, closes: 0, wide: 90, code: [""], more: 0, room: 0, paint: null, off: null }],
+    ["2.1.354-input-draft.ansi", false, { line: false, closes: 0, wide: 90, code: ["2 tasks"], more: 2, room: 0, paint: null, off: null }],
     ["a draft", false, { line: true, closes: 0, wide: 90, code: ["src/cart.ts"], more: 0, room: 0, paint: 0, off: null }]] });
 });

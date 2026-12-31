@@ -36,15 +36,15 @@ const barAt = (line: string, column: number): number => Array.from(line.matchAll
  * without a panel it is Infinity.
  */
 function partOf(screen: Screen): { given: string[]; own: string[]; side: number | null } {
-  const given = linesOf(screen), rows = given.slice(0, given.findLastIndex(Boolean) + 1), last = rows.at(-1) ?? "";
-  for (const { index } of last.matchAll(/│/g)) {
-    const side = Bun.stringWidth(last.slice(0, index)), ends = rows.map((row) => barAt(row, side));
-    if (!ends.includes(-1)) return { given, own: rows.map((row, at) => row.slice(0, ends[at]).trimEnd()), side };
-  }
+  const given = linesOf(screen), rows = given.slice(0, given.findLastIndex(Boolean) + 1), rules = rows.map((row) => ACROSS.exec(row)?.[0] ?? ""), closes = rows.slice(0, 3).filter((row) => / ✕$/.test(row));
+  // one of Claude's rules ends at its line, or nothing stands between that and the `✕`. Quotes and a table have a line in each row too
+  const lines = [...rows.flatMap((row, at) => rules[at] && row[rules[at].length] === "│" ? [rules[at]] : []), ...closes.flatMap((row) => /^(.*)│ *✕$/.exec(row)?.[1] ?? [])].map((before) => Bun.stringWidth(before));
+  if (lines.length === 0 && closes.length === 0) return { given, own: given, side: Infinity };
+  const edge = lines.find((column) => rows.every((row) => barAt(row, column) >= 0));
+  if (edge !== undefined) return { given, own: rows.map((row) => row.slice(0, barAt(row, edge)).trimEnd()), side: edge };
   // one with the name of a session in it looks shorter, and is never the only one over a dialog
-  const rules = rows.map((row) => ACROSS.exec(row)?.[0] ?? "");
-  const width = Math.max(0, ...rules.map((rule) => Bun.stringWidth(rule))), isThere = rows.some((row, at) => (at < 3 && / ✕$/.test(row)) || (rules[at] && row[rules[at].length] === "│"));
-  return isThere ? { given, own: width > 0 ? rows.map((row) => upTo(row, width)) : given, side: width || null } : { given, own: given, side: Infinity };
+  const width = Math.max(0, ...rules.map((rule) => Bun.stringWidth(rule)));
+  return { given, own: width > 0 ? rows.map((row) => upTo(row, width)) : given, side: width || null };
 }
 
 /** The screen without such a panel, and then without colours. */
@@ -235,9 +235,9 @@ function waits(screen: Screen): boolean {
 /** Somebody has scrolled up in it while it asks. That stands on the last row alone, over what is there, with the key that leads back as this PC calls it; under it only a named session's rule. */
 const AWAY = /Waiting for your answer (?:· \S+ to scroll|\(\S+\) ↓)/;
 function isAway(screen: Screen): boolean {
-  const { given, side } = partOf(screen), lines = given.filter(Boolean), line = lines.at(/^──/.test(lines.at(-1) ?? "") ? -2 : -1) ?? "", at = line.search(AWAY);
-  // in the panel beside it the same words are some code
-  return at >= 0 && Bun.stringWidth(line.slice(0, at)) < (side ?? Infinity);
+  const { given, side } = partOf(screen), lines = given.filter(Boolean), line = lines.at(/^──/.test(lines.at(-1) ?? "") ? -2 : -1) ?? "", at = line.search(AWAY), edge = barAt(line, side ?? -1);
+  // behind the line of the panel the same words are some code. Without a line nothing is sure, and no key may go into a dialog that is only quoted there
+  return at >= 0 && (edge < 0 || at < edge);
 }
 const UNSEEN: Asked = { text: "The question is out of view in the terminal.", away: true, about: null, options: [{ id: "1", label: "Show the question", detail: null }], many: false, write: false };
 export const question = (screen: Screen): Asked | null => isAway(screen) ? UNSEEN : dialogOn(screen)?.asked ?? (waits(screen) ? UNREADABLE : null);
