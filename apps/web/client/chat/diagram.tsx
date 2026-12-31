@@ -1,7 +1,7 @@
 import mermaid from "mermaid";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNarrow } from "../parts.tsx";
-import { boxesOf, coloursOf, rulesOf } from "./diagram-colours.ts";
+import { boxesOf, coloursOf, rulesOf, wordsLast } from "./diagram-colours.ts";
 import { isWild } from "./formula.ts";
 import { addressOf, colour, Picture, root, useTheme } from "./picture.tsx";
 
@@ -55,8 +55,7 @@ function draw(code: string, key: string, now: string, wanted: () => boolean): Pr
       // a picture takes neither from the page
       image.setAttribute("color", colour("text"));
       image.setAttribute("font-family", "sans-serif");
-      // the streams of a Sankey are drawn over its words
-      for (const words of image.querySelectorAll(".node-labels")) image.append(words);
+      wordsLast(image);
       // shown as a picture: whatever got through, a picture runs nothing, fetches nothing and has no way to the page
       picture = addressOf(image);
     } catch { /* it stays code */ } finally { desk.remove(); window.Image = images; }

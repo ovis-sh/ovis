@@ -1,6 +1,7 @@
 import { expect, it } from "bun:test";
+import { Window } from "happy-dom";
 import { fc } from "../../../../packages/protocol/property.test-helpers.ts";
-import { apart, coloursOf, under } from "./diagram-colours.ts";
+import { apart, coloursOf, under, wordsLast } from "./diagram-colours.ts";
 
 const sheets = await Promise.all(["../themes.css", "../palettes.css"].map((file) => Bun.file(new URL(file, import.meta.url)).text()));
 /** The themes there are, by the words that choose them, and one that somebody brought along: `of` knows its colours. */
@@ -27,4 +28,18 @@ it("gives the parts of a chart colours on which its words are read, whatever the
     const named = coloursOf(of, dark) as Record<string, string>;
     expect(Object.entries(FILLS).flatMap(([words, fills]) => fills.filter((fill) => !(apart(named[words]!, named[fill]!) >= 4.5)))).toEqual([]);
   }), { examples: OURS.map((one) => [one]) });
+});
+
+it("puts the words of a Sankey above its streams, and leaves each part of a chart in its place that its writer gave such a name (#7364)", () => {
+  interface Part { name: string; parts: Part[] }
+  const name = fc.constantFrom("node-labels", "links", "nodes", "node default node-labels", "root");
+  const { part } = fc.letrec<{ part: Part }>((tie) => ({ part: fc.oneof({ maxDepth: 3 }, name.map((name) => ({ name, parts: [] })), fc.record({ name, parts: fc.array(tie("part"), { maxLength: 3 }) })) }));
+  const { document } = new Window(), made = ({ name, parts }: Part): string => `<g class="${name}">${parts.map(made).join("")}</g>`;
+  fc.assert(fc.property(fc.array(part, { maxLength: 4 }), (parts) => {
+    document.body.innerHTML = `<svg>${parts.map(made).join("")}</svg>`;
+    const drawing = document.body.firstElementChild!, all = [...drawing.querySelectorAll("g")], were = all.map((one) => one.parentElement), before = [...drawing.children], isWords = (one: { className: unknown }): boolean => one.className === "node-labels";
+    wordsLast(drawing as unknown as Element);
+    expect(all.map((one) => one.parentElement)).toEqual(were);
+    expect([...drawing.children]).toEqual([...before.filter((one) => !isWords(one)), ...before.filter(isWords)]);
+  }), { examples: [[[{ name: "nodes", parts: [] }, { name: "node-labels", parts: [] }, { name: "links", parts: [] }]], [[{ name: "root", parts: [{ name: "node default node-labels", parts: [] }] }]]] });
 });

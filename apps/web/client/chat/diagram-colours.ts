@@ -50,7 +50,10 @@ export const rulesOf = (named: Record<string, unknown>, of = (name: string): str
   ${Array.from({ length: 11 }, (_, i) => `.cluster.section-${i + 1} rect { fill: ${of(`cScale${(i + 2) % 12}`)}; }`).join(" ")}
   .cluster[class*="section-"] .cluster-label, .cluster[class*="section-"] .cluster-label * { color: ${of("scaleLabelColor")}; fill: ${of("scaleLabelColor")}; }
   rect.treemapSection, rect.treemapLeaf { fill-opacity: .06; } .treemapContainer text { fill: ${of("titleColor")} !important; }
-  .venn-area text, .node-labels text { stroke: ${of("background")}; stroke-width: 3px; paint-order: stroke; } .plot text:is([dominant-baseline="auto"], [text-anchor="start"]) { fill: ${of("textColor")}; } .eventWrapper { filter: none; } .commit-label-bkg { opacity: 1; }`;
+  .venn-area text, & > .node-labels text { stroke: ${of("background")}; stroke-width: 3px; paint-order: stroke; } .plot text:is([dominant-baseline="auto"], [text-anchor="start"]) { fill: ${of("textColor")}; } .eventWrapper { filter: none; } .commit-label-bkg { opacity: 1; }`;
 
 /** The boxes of a C4 diagram have no such names: from its own settings those with white words that nobody could read, a little darker. */
 export const boxesOf = (own: object | undefined): object => Object.fromEntries(Object.entries(own ?? {}).filter(([name]) => name.endsWith("_bg_color")).map(([name, fill]) => [name, under("#ffffff", fill as string)]));
+
+/** Puts the words of a Sankey behind its streams in the drawing, so that they stand above them. In other charts a part may have that name from its writer. */
+export const wordsLast = (drawing: Element): void => { for (const part of [...drawing.children]) if (part.getAttribute("class") === "node-labels") drawing.append(part); };
