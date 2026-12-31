@@ -250,7 +250,7 @@ export const LIST_WAYS: Ways = {
   "whoever wrote and chose another pane of the tab has the keyboard there once it has a place to write, whatever they typed until then, but not where they went on to something else with a key (#8891)": { ...NARROW, walk: goesOn([["late", "Space", "l"], true], [["Control+Shift+K"], false]) },
   "so it is on a phone with a keyboard of its own (#8891)": { walk: goesOn([["l", "Space", "Shift+I", "Backspace", "ArrowUp"], true], [["Tab", "Tab"], false]) },
 
-  "whoever wrote on a phone that is too low for the row of the only tab goes on writing in the pane that they choose by the menu of the page (#4145, #NEW)": { size: { width: 390, height: 600 }, async walk({ page, pc, open }) {
+  "whoever wrote on a phone that is too low for the row of the only tab goes on writing in the pane that they choose by the menu of the page (#4145, #8924)": { size: { width: 390, height: 600 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const space = pc.entities.get("workspace:checkout") as Workspace, sheet = page.getByRole("dialog").filter({ hasText: "Cancel" }), entry = (name: string | RegExp): Locator => sheet.getByRole("button", { name }).or(sheet.getByRole("link", { name })).first();
     const writes = (id: string): Promise<boolean> => page.evaluate((id) => document.activeElement!.matches(`[data-pane="${id}"] textarea`), id);
