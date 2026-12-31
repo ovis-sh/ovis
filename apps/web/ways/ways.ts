@@ -6458,18 +6458,21 @@ export const WAYS: Ways = {
     equal(await page.title() === "1", false);
   } },
 
-  "an answer with a formula in it is copied with its lines, its table and the formula as it was written": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
-    pc.another("count", talk({ type: "user", text: "Why?" }, { type: "text", text: "## What I found\n\nTwo things.\n\nThe area is $a^2$ here.\n\nSee [the guide](https://example.com/b), `https://example.com/a` and `src/pay.ts` for $x$.\n\n- one\n- two\n\n| Step | Before |\n| --- | --- |\n| Install | 41 s |\n\n$$E = mc^2$$\n\nThe end." }));
+  "an answer with a formula in it is copied with its lines, its table and the formula as it was written (#5257)": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.another("count", talk({ type: "user", text: "Why?" }, { type: "text", text: "## What I found\n\nTwo things.\n\nThe area is $a^2$ here.\n\nSee [the guide](https://example.com/b), `https://example.com/a` and `src/pay.ts` for $x$.\n\nOr \\(x\\ \\) with room.\n\n- one\n- two\n\n| Step | Before |\n| --- | --- |\n| Install | 41 s |\n\n$$E = mc^2$$\n\n$$\n  u = 1 % so\n  v = 2\n$$\n\n$$\nw = 3 % too\n$$\n\n$$p = 50\\%$$\n\n```math\n  a = 1\n  b = 2\n```\n\nThe end." }));
     await open("/pane/count");
-    await until(async () => await page.locator(".katex").count() === 3);
+    await until(async () => await page.locator(".katex").count() === 8);
+    // each line keeps its indent and its comment ends with it, also where nothing but the formula is marked
+    const blocks = ["$$E = mc^2$$", "$$\n  u = 1 % so\n  v = 2\n$$", "$$\nw = 3 % too\n$$", "$$p = 50\\%$$", "$$\n  a = 1\n  b = 2\n$$"];
     await page.evaluate(`addEventListener("copy", ({ clipboardData }) => { globalThis.took = clipboardData.getData("text/plain"); });
       { const says = document.querySelector(".says:has(.katex)"); getSelection().setBaseAndExtent(says, 0, says, says.childNodes.length); }`);
     await page.keyboard.press("Control+c");
     const took = await page.evaluate("globalThis.took") as string, lines = took.split(/\n+/).map((line) => line.trim());
-    for (const line of ["What I found", "Two things.", "The area is $a^2$ here.", "See the guide, https://example.com/a and src/pay.ts for $x$.", "one", "two", "Step\tBefore", "Install\t41 s", "$$E = mc^2$$", "The end."]) ok(lines.includes(line), `${line} in ${JSON.stringify(took)}`);
+    for (const line of ["What I found", "Two things.", "The area is $a^2$ here.", "See the guide, https://example.com/a and src/pay.ts for $x$.", "Or \\(x\\ \\) with room.", "one", "two", "Step\tBefore", "Install\t41 s", "$$E = mc^2$$", "The end."]) ok(lines.includes(line), `${line} in ${JSON.stringify(took)}`);
+    for (const block of blocks) ok(took.includes(block), `${block} in ${JSON.stringify(took)}`);
     equal(/MD|CSV/.test(took), false);
     // nothing of it stays on the page, and what is marked stays marked
-    equal(await page.locator(".katex").count(), 3);
+    equal(await page.locator(".katex").count(), 8);
     ok((await page.evaluate("getSelection().toString()") as string).includes("The end."));
     // from one message into the next: those out of sight are not laid out
     await page.evaluate(`{ const all = document.querySelector("[role=log]"); getSelection().selectAllChildren(all); }`);
@@ -6477,9 +6480,11 @@ export const WAYS: Ways = {
     const both = await page.evaluate("globalThis.took") as string;
     for (const line of ["Why?", "The area is $a^2$ here.", "$$E = mc^2$$", "The end."]) ok(both.includes(line), `${line} in ${JSON.stringify(both)}`);
     // a formula alone keeps both its signs
-    await page.evaluate(`{ const maths = document.querySelector(".katex-display .katex-html"); getSelection().selectAllChildren(maths); }`);
-    await page.keyboard.press("Control+c");
-    equal(await page.evaluate("globalThis.took"), "$$E = mc^2$$");
+    for (const [i, block] of blocks.entries()) {
+      await page.evaluate(`{ const maths = document.querySelectorAll(".katex-display .katex-html")[${i}]; getSelection().selectAllChildren(maths); }`);
+      await page.keyboard.press("Control+c");
+      equal(await page.evaluate("globalThis.took"), block);
+    }
   } },
 
   "a screenshot opens as a whole, can be kept, and a press beside it closes it": { async walk({ page, pc, open }) {
