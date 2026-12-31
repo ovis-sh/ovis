@@ -249,10 +249,15 @@ function words(token: Token, before?: Token): ReactNode {
     case "br": return <br />;
     // the list draws its own
     case "checkbox": return null;
-    case "image": return pictured(token["href"], token["text"]);
-    case "link": return linked(token["href"], inline(token.tokens), token["text"]);
+    case "image": return pictured(destination(token), token["text"]);
+    case "link": return linked(destination(token), inline(token.tokens), token["text"]);
     default: return isBreak(token) ? <Break raw={token.raw} /> : token.raw;
   }
+}
+
+/** Inline and reference destinations have character references. Bare URLs and autolinks keep their literal ampersands. */
+function destination(token: Tokens.Link | Tokens.Image | Tokens.Generic): string {
+  return /^!?\[/.test(token.raw) ? plain(token["href"]) : token["href"];
 }
 
 // a tag of HTML names a page without `https://` as a link of Markdown does
@@ -269,7 +274,14 @@ function Image({ href, label, children }: { href: string; label: string; childre
 function Link({ href, written, code = false, children }: { href: string; written?: string | undefined; code?: boolean; children: ReactNode }) {
   const address = useContext(BoxAddress);
   if (useContext(Within)) return children;
-  if (!isFar(href)) { const path = pathIn(href), name = nameIn(written, path); return path === null ? <span title={href} data-to={href}>{children}</span> : <OfThePc path={name ?? path} linked>{name === null && children}</OfThePc>; }
+  if (!isFar(href)) {
+    const path = pathIn(href);
+    if (path === null) return <span title={href} data-to={href}>{children}</span>;
+    // A line number must already be present before URL decoding. The file itself can end in %23L2 or %3A12.
+    const literal = placed(path).line !== null && placed(withoutPart(href)).line === null;
+    const name = nameIn(written, path);
+    return <OfThePc path={name ?? path} linked literal={literal}>{name === null && children}</OfThePc>;
+  }
   const box = isLocalPage(href) ? address(href) : sessionAt(href);
   const [sign, name] = signOf(href), bare = !code && name && href === written;
   return <a {...use("chat_link")} className={sign ? `web ${bare ? "chip" : ""}` : undefined} data-to={href === written ? undefined : href} aria-label={bare ? name : undefined} href={box ?? href} {...box ? {} : { target: "_blank", rel: "noreferrer" }}>{sign}{bare ? <><span data-name={name} /><span className="whole">{href}</span></> : children}</a>;
@@ -316,8 +328,8 @@ document.addEventListener("copy", () => {
   setTimeout(() => classList.remove("copying", "of-foot"));
 }, true);
 /** A file or a folder of the PC; a press opens it. `children`: what a link to it says in words of its own; `linked`: its text makes a link of it; `within`: how it stands in the words of another link, and where there is no such file. */
-function OfThePc({ path, within = path, linked = false, children }: { path: string; within?: ReactNode; linked?: boolean; children?: ReactNode }) {
-  const inside = useContext(Within), asked = askedOf(path, useContext(Own)), whole = asked ?? path, file = useContext(BoxAddress)(whole), shared = useContext(Shared), isNone = useNone(inside || linked || asked === null ? null : placed(asked).path);
+function OfThePc({ path, within = path, linked = false, literal = false, children }: { path: string; within?: ReactNode; linked?: boolean; literal?: boolean; children?: ReactNode }) {
+  const inside = useContext(Within), asked = askedOf(path, useContext(Own)), whole = asked ?? path, file = useContext(BoxAddress)(whole, literal), shared = useContext(Shared), isNone = useNone(inside || linked || asked === null ? null : placed(asked).path);
   if (inside || asked === null || isNone) return within;
   const said = <>{whole !== path && <span className="whole">@</span>}<FileName path={whole} shared={shared} words={children} /></>;
   const to = children ? whole : undefined;
@@ -344,7 +356,7 @@ function filesIn(tokens: Token[], own: boolean): string[] {
   void reader.walkTokens(tokens, (token: Token) => {
     const named = token.type === "text" && !token.tokens ? pathsIn(token["text"]) : token.type === "codespan" && isNamed(token["text"]) ? [{ path: String(token["text"]) }] : [];
     for (const part of named) { const path = typeof part === "string" ? null : askedOf(part.path, own); if (path) files.push(path); }
-    if (token.type === "link" && !isFar(token["href"])) { const name = nameIn(token["text"], pathIn(token["href"])); if (name) files.push(name); }
+    if (token.type === "link" && !isFar(token["href"])) { const name = nameIn(token["text"], pathIn(destination(token))); if (name) files.push(name); }
     if (token.type === "cited") files.push(token["path"]);
   });
   return files;
