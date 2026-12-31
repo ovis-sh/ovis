@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { releaseSummaries, SUMMARIES_FILE } from "../apps/host/services/updates/release-notes.ts";
-import { SUMMARY_GROUPS, SUMMARY_LANGUAGES, type SummaryGroup } from "../packages/protocol/update.ts";
+import { HIGHLIGHT_LIMIT, HIGHLIGHTS_PER_GROUP, SUMMARY_GROUPS, SUMMARY_LANGUAGES, type SummaryGroup } from "../packages/protocol/update.ts";
 import { FRAGMENTS_DIR, fragmentFiles } from "./changelog-fold.ts";
 
 const GROUP_HEADINGS: Record<SummaryGroup, string> = { new: "New features", improved: "Improvements", fixed: "Bug fixes" };
@@ -31,6 +31,10 @@ export function releaseNotes(version: string, packageVersion: string, manifest: 
   const summary = releaseSummaries(summaries).get(version);
   const untold = SUMMARY_LANGUAGES.filter((language) => !summary?.[language]);
   if (untold.length > 0) throw new Error(`${SUMMARIES_FILE} must tell this version in: ${untold.join(", ")}`);
+  // the app, GitHub and the stores all show what is left of a longer one
+  const written = (JSON.parse(summaries) as Record<string, Record<string, Partial<Record<SummaryGroup, string[]>>>>)[version]!;
+  const cut = SUMMARY_LANGUAGES.flatMap((language) => SUMMARY_GROUPS.filter((group) => written[language]![group]?.some((line, at) => line.trim() !== summary![language]![group]?.[at])).map((group) => `${language}.${group}`));
+  if (cut.length > 0) throw new Error(`${SUMMARIES_FILE} would be cut in ${cut.join(", ")}: at most ${HIGHLIGHTS_PER_GROUP} lines of ${HIGHLIGHT_LIMIT} characters, none of them empty`);
   const lines = SUMMARY_LANGUAGES.flatMap((language) => SUMMARY_GROUPS.flatMap((group) => summary![language]![group] ?? []));
   if (lines.some((line) => /[\r\n]/.test(line))) throw new Error(`${SUMMARIES_FILE} lines must each be one line`);
   const english = summary!.en!;
