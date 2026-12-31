@@ -775,8 +775,8 @@ export type HeldPages = z.infer<typeof HeldPages>;
  * for that has an address on this PC, where it plays for whoever asked.
  *
  * Where there is none, `error.files` has what may be meant, ten at most: what is written so with its letters taken apart,
- * as a Mac does, or with `&named=`, the path as an agent wrote it, the files below the pane's folder that end in it;
- * `error.more` says that there are more of them. With `&meant`, as for a picture in a text, one that is alone is
+ * as a Mac does, or with `&named=`, the path as an agent wrote it, the files below the pane's folder that end in it, or else
+ * those below the folder that the agent keeps for its conversation beside the project; `error.more` says that there are more of them. With `&meant`, as for a picture in a text, one that is alone is
  * answered itself.
  *
  * PUT, with the new text as the body, writes a file only with the `ETag` it was read with as `If-Match`, and answers its
@@ -825,6 +825,15 @@ export type Changes = z.infer<typeof Changes>;
 /** The branches a pane's one can be compared with, those of a remote with its name before them, the one with the last commit first: up to 200. */
 export const Branches = z.object({ branches: z.array(z.string()) });
 export type Branches = z.infer<typeof Branches>;
+
+/**
+ * GET /v1/awake: whether this PC is kept from falling asleep by itself while an agent works there or somebody uses Ovis on a
+ * device, as the settings `keepAwake` and `keepAwakeOnBattery` have it. 404: nothing does that on a PC of this kind.
+ * `battery`: it has one. `is`: it `holds` now, it `rests` as nobody needs it, it sleeps as usual on `battery`, or its system
+ * `refused` it. `working`: so many agents are at work.
+ */
+export const Awake = z.object({ battery: z.boolean(), is: word(["off", "rests", "holds", "battery", "refused"], "rests"), working: z.number() });
+export type Awake = z.infer<typeof Awake>;
 
 /** GET /v1/load: what the PC has to do now, null for what it cannot tell. Sizes are in bytes, `cpu` is from 0 to 1. */
 export const Load = z.object({
@@ -917,11 +926,12 @@ export const AlertDevice = z.object({ endpoint: z.string(), keys: z.object({ p25
 export type AlertDevice = z.infer<typeof AlertDevice>;
 
 /**
- * What a push carries, readable for the device alone. `call` replaces the one with the same `tag`. `pc`: its pane is on
- * that one of `Pc.others`. Its `buttons` answer the `question` with one option each, as by POST /v1/panes/:pane/answer;
- * there are some only where the text says all that it is about. `page`: it waits in the page beside the pane, which its agent
- * handed over. `over` takes back the call with this `tag` and `mark`, as it was answered elsewhere. `language` is for the
- * device's own words.
+ * What a push carries, readable for the device alone. `call` replaces the one with the same `tag`. `mark` says what it is for, and
+ * is the same as long as that waits, so that a page can close one that is over: `finished`, `failed`, `page` with the time at which
+ * that was handed over, or of a `question` what `askedIn` makes of it (plain.ts). `pc`: its pane is on that one of `Pc.others`. Its
+ * `buttons` answer the `question` with one option each, as by POST /v1/panes/:pane/answer; there are some only where the text says
+ * all that it is about. `page`: it waits in the page beside the pane, which its agent handed over. `over` takes back the call with
+ * this `tag` and `mark`, as it was answered elsewhere. `language` is for the device's own words.
  */
 export const Alert = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("call"), language, tag: z.string(), mark: z.string(), pc: z.optional(id), pane: id, title: z.string(), text: z.string(), question: z.optional(id), page: z.optional(z.literal(true)), buttons: z.optional(z.array(z.object({ option: id, label: z.string() }))), since: z.optional(z.number()) }),

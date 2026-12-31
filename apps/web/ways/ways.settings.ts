@@ -1,5 +1,6 @@
 import { deepEqual, equal, match, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
+import { projectNextSettings } from "../../../packages/wire/preferences.ts";
 import type { AgentCatalogResponse } from "../../../packages/wire/settings-agents.ts";
 import type { MovePlanResponse, MoveStatus } from "../../../packages/wire/runtime-move.ts";
 import type { Pc } from "../../../packages/wire/v1.ts";
@@ -15,7 +16,7 @@ const ONLY_HERE = ["Within a state", "Name worktrees after their conversation", 
 const OF_HERDR_CORE = ["Show pictures in the terminal"];
 /** What the new screens do not do, or always do in one way: it has no row here, and stays as today's settings left it. */
 const NOT_HERE: ReadonlySet<string> = new Set(["Chat Markdown", "Sidebar rows", "Name tabs from the first message", "Sidebar filter", "Background workspaces apart", "List switch atop the sidebar", "Fold helpers under their agent", "Agent logos", "Working indicator",
-  "Collapse work", "Web links", "Send queued messages automatically", "Edit text files", "Reopen files on return", "Reuse tab for external links", "Ghostty config", "Hold message in chat", "Collie"]);
+  "Collapse work", "Web links", "Send queued messages automatically", "Edit text files", "Reopen files on return", "Reuse tab for external links", "Ghostty config", "Collie"]);
 const sheet = (page: Page) => page.getByRole("dialog", { name: "Settings", exact: true });
 const results = (page: Page) => sheet(page).getByRole("region", { name: "Search results" });
 /** The keys somebody chose, as both clients keep them. */
@@ -61,6 +62,26 @@ export const SETTINGS_WAYS: Ways = {
       wanted[each] = TODAYS_ROWS[each].filter((label) => !NOT_HERE.has(label.replace("> ", "")));
     }
     deepEqual(drawn, wanted);
+  } },
+
+  "agents go on by themselves after a usage limit only once somebody turns that on, for all devices": { ...DESKTOP, async walk({ page, pc, open }) {
+    await open("/settings/usage");
+    const goes = sheet(page).getByRole("switch", { name: "Go on after a usage limit" });
+    // what it does stands there before anybody turns it on
+    await see(sheet(page).getByText("two minutes after the limit resets"));
+    equal(await goes.getAttribute("aria-checked"), "false");
+    await goes.click();
+    await until(() => pc.preferences["goOnAfterLimit"] === true);
+    // another device turns it off and on while this page is open
+    for (const isOn of [false, true]) {
+      pc.preferences["goOnAfterLimit"] = isOn;
+      pc.put({ ...pc.entities.get("pc") as Pc, settings: projectNextSettings(pc.preferences) });
+      await until(async () => (await goes.getAttribute("aria-checked")) === `${isOn}`);
+    }
+    // whoever looks for the limits finds it, also where no meter is shown
+    await open("/settings");
+    await sheet(page).getByRole("searchbox").fill("usage limit");
+    await see(sheet(page).getByRole("switch", { name: "Go on after a usage limit", checked: true }));
   } },
 
   "worktrees are named after their conversation until somebody turns that off, for all devices": { ...DESKTOP, async walk({ page, pc, open }) {
@@ -955,6 +976,24 @@ export const SETTINGS_WAYS: Ways = {
     await until(async () => await kept() === 18);
     equal(await field.inputValue(), "18");
     equal(await says.count(), 0);
+  } },
+
+  "a size that can be written stands on a phone as large as the one beside it, at any size of the interface, and large enough for an iPhone while somebody writes it": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/settings/appearance");
+    for (const size of [9, 11, 13, 14, 17, 20]) {
+      await page.evaluate((uiFontSize) => { localStorage.setItem("ovis:settings", JSON.stringify({ uiFontSize })); }, size);
+      await page.reload();
+      const beside = sheet(page).getByRole("group", { name: "Interface font size" }).locator("output"), field = sheet(page).getByRole("textbox", { name: "Terminal font size", exact: true });
+      const drawn = (one: Locator): Promise<number> => one.evaluate((one) => parseFloat(getComputedStyle(one).fontSize));
+      await see(beside.getByText(`${size}px`));
+      const asLarge = await drawn(beside);
+      equal(await drawn(field), asLarge);
+      await field.tap();
+      await until(async () => await drawn(field) >= 16);
+      await field.blur();
+      await until(async () => await drawn(field) === asLarge);
+    }
   } },
 
   "a dark theme brings its light twin along, unless somebody chose the light one": { ...DESKTOP, async walk({ page, pc, open }) {
