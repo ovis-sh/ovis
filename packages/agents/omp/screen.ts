@@ -2,7 +2,7 @@ import type { Runs } from "../../wire/v1.ts";
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
 import { fullOf } from "../pi/models.ts";
 import { asProse, type Cell, cells, joined, linesOf, paragraphs, SENDS, showsText, UNREADABLE, unwrapped } from "../screen.ts";
-import { answersIn, type Box, boxOn, POINTER, type Row } from "./box.ts";
+import { answersIn, type Box, boxOn, END, endsOver, POINTER, type Row } from "./box.ts";
 
 /** A question, and how it stands. */
 interface Dialog {
@@ -27,10 +27,10 @@ const options = (labels: readonly string[], details: readonly (string | null)[] 
 const one = { many: false, write: false, ticks: [], own: null };
 
 function dialogOn(screen: Screen): Dialog | null {
-  const box = boxOn(linesOf(screen));
-  if (!box) return null;
-  // it waits all the same where the pane has no room for all of its keys, or one of them does two things
-  if (box.title.startsWith("Allow tool: ")) return approval(box) ?? (/^\S+\/\S+ choose\b/.test(joined(box.parts.at(-1)!)) ? { ...one, asked: UNREADABLE, cursor: 0 } : null);
+  const box = keysOn(screen), unread = { ...one, asked: UNREADABLE, cursor: 0 };
+  if (!box?.title) return box && isApproval(box) ? unread : null;
+  // it waits all the same where the pane has no room for its name or all of its keys, one of them does two things, or others answer it, as while words stand in omp's line
+  if (box.title.startsWith("Allow tool: ")) return (box.title.endsWith("…") ? null : approval(box)) ?? unread;
   if (box.title.startsWith("Custom answer: ")) return words(box);
   return /^Ask\b/.test(box.title) ? box.parts.length === 1 ? form(box) : ask(box) : null;
 }
@@ -211,6 +211,15 @@ function lineOn(lines: readonly string[]): { top: number; from: number; to: numb
  */
 const listAt = (lines: readonly string[]): number => lines.findLastIndex((line, at) => /^[❯\uf054>] /.test(line) && !lines.slice(at).some(isRule)
   && (isRule(lines[at - 1]) ? /^(?:─{4,}.*─|-{4,}.*-)$/.test(lines[at - 3] ?? "") && /^(?:❯ | )\/\S*$/.test(lines[at - 2]!) : /^(?:(?:╰─|[❯▎▐]) \/\S*(?: +(?:─╯|▌))?|\+- \/\S* +-\+)$/.test(lines[at - 1] ?? "")));
+/** Whether the row `at` is of the list that begins at `list`. Such a row begins with the pointer or two blanks, and the status, which may stand under them, with one. */
+const isListed = (line: string, at: number, list: number): boolean => list >= 0 && at >= list && /^(?:[❯\uf054>]| ) /.test(line);
+/** The box that has the keys. */
+const keysOn = (screen: Screen): Box | null => boxOn(linesOf(screen), (under) => { const list = listAt(under); return lineOn(under.filter((line, at) => !isListed(line, at, list)))?.top; });
+/** By the keys of an approval, which have a row for themselves under its answers. A narrow pane cuts the last ones. */
+const isApproval = ({ parts }: Box): boolean => parts.at(-1)!.length === 1 && /\b(?:approve|deny)\b|^\S+\/\S+ choose\b/.test(parts.at(-1)![0]!);
+const CLOSES = /⎋|\bEsc\b|\u{f12b7}/iu;
+/** A box that closes with a key has the keys. Where its title is over what is in sight there is something to choose or to close in it, unlike in a question that was answered. */
+const hasKeys = (box: Box): boolean => /^(?:Ask|Allow tool|Custom answer)\b/.test(box.title) || CLOSES.test(box.parts.at(-1)!.at(-1) ?? "") || (!box.title && box.parts.flat().some((row) => POINTED.test(row) || row === "  Submit" || CLOSES.test(row)));
 /** Its status begins with omp's own sign, another one in each of its three sets, behind the frame of a box or the round end of a band. */
 const SIGN = /^(?:[╭+][─-]+|\ue0b6)? *(?:π|\u{f0d57}|pi(?=[ -]))/u;
 /** The faint colour that this has while it rests: a hint has it too, and all that omp proposes. */
@@ -227,14 +236,12 @@ const EDGES = /^(?:│(.*)│|▐(.*?)▌?|(?:╰─|[❯▎])(.*?)(?:─╯)?)$
  * terminal's own colour. null where the line is not on the screen.
  */
 function rowsOn(screen: Screen): string[] | null {
-  // a box that closes with a key has the keys
-  const box = boxOn(linesOf(screen));
-  if (box && (/^(?:Ask|Allow tool|Custom answer)\b/.test(box.title) || /⎋|\bEsc\b|\u{f12b7}/iu.test(box.parts.at(-1)!.at(-1) ?? ""))) return null;
+  const box = keysOn(screen);
+  if (box && hasKeys(box)) return null;
   const all = screen.trimEnd().split(/\r?\n/).map((row) => cells(row).filter(({ char, dim, color }) => !dim && (char !== "▏" || color)));
   const words = (row: readonly Cell[]) => row.map(({ char }) => char).join("").trimEnd(), lines = all.map(words), list = listAt(lines);
-  // its rows begin with the pointer or two blanks, and the status, which may stand under them, with one
-  const rows = all.filter((_, at) => list < 0 || at < list || !/^(?:[❯\uf054>]| ) /.test(lines[at]!)), at = lineOn(rows.map(words));
-  if (!at) return null;
+  const rows = all.filter((_, at) => !isListed(lines[at]!, at, list)), at = lineOn(rows.map(words));
+  if (!at || endsOver(lines, at.top)) return null;
   const isUnder = at.to === rows.length, from = isUnder ? at.top + 1 : at.from, faint = faintIn(rows.at(isUnder ? at.top : -1));
   const isPlain = isUnder && /^\+-/.test(words(rows[at.from] ?? []));
   const own = rows.slice(from, at.to).map((row) => words(faint ? row.filter(({ color }) => color !== faint) : row).replace(isPlain ? PLAIN_EDGES : EDGES, isPlain ? "$1$2" : "$1$2$3"));
@@ -261,8 +268,8 @@ const FULL = [/(?:^| )[^ \p{L}\p{N}/~]+(?<used>[\d.]+)%[^ \p{L}\p{N}/]+(?<window
 /** While somebody looks at a helper its own stands there, and a ghost in the place of the `π`. */
 const HELPER = /^[^\p{L}\p{N}]*(?:👻|\u{f02a0}|@) /u;
 export function runs(screen: Screen, recorded: Runs | null): Runs {
-  // a long draft or a list to choose from may stand under the status
-  const lines = linesOf(screen.trimEnd()).slice(-40), at = lineOn(lines);
+  // a long draft or a list to choose from may stand under the status, and over it a box whose title reads like a line to write on
+  const all = linesOf(screen.trimEnd()).slice(-40), lines = all.slice(all.findLastIndex((line) => END.test(line)) + 1), at = lineOn(lines);
   const status = !at ? [] : [...at.top < at.from ? [lines[at.top]] : [], ...at.to < lines.length ? [lines.at(-1)] : []];
   // how often it was shortened already stands behind the window
   const words = status.map((line = "") => line.replace(/ ×\d+/, "")), found = words.some((line) => HELPER.test(line)) ? undefined : FULL.flatMap((full) => words.map((line) => full.exec(line)?.groups)).find(Boolean);

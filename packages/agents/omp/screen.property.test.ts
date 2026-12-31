@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fc } from "../../protocol/property.test-helpers.ts";
 import { agentOf } from "../index.ts";
 import { UNREADABLE } from "../screen.ts";
@@ -77,6 +79,15 @@ test("whatever keys omp was given, an answer on its approval card does what it s
     expect([wanted, ...isUsual || screen.includes(" deny") ? [] : ["deny"]]).toContain(took!);
   }), { examples: ([[{ approve: ["enter"] }, 119], [{ approve: ["ctrl+enter", "enter"] }, 36], [{ up: "y", select: "y" }, 119]] as const).map(([own, pane]): [[Stands, number, number]] =>
     [[{ call: called("bash", ["Command: ls -la"]), expanded: false, grants: false, session: true, bound: { ...USUAL, ...own }, signs: "unicode", pane, at: 0 }, 0, 2]]) });
+});
+
+test("in a pane so low that only the end of a dialog of omp's is in sight its line is not free, and under a question that was answered it is (#NEW)", () => {
+  const all = [join(import.meta.dir, "recordings"), join(import.meta.dir, "../../../apps/host/fixtures")].flatMap((folder) => readdirSync(folder).filter((name) => /\.(?:txt|ansi)$/.test(name) && (/^omp-/.test(name) || folder.endsWith("recordings"))).map((name) => [name, readFileSync(join(folder, name), "utf8").trimEnd().split(/\r?\n/)] as const));
+  const boxes = all.flatMap(([name, rows]) => { const end = rows.findLastIndex((row) => /^(?:╰─+╯|\+-+\+)$/.test(Bun.stripANSI(row).trimEnd())); return end < 0 ? [] : [{ name, rows, end }]; });
+  // as long as something of it is in sight that can be chosen, or a key for that. An answered one has neither
+  const last = ({ rows, end }: { rows: readonly string[]; end: number }): number => rows.findLastIndex((row, at) => at < end && /^[│|] (?:[❯>\uf054] \S| {2}Submit +[│|]$|.*(?:⎋|\bEsc\b|\u{f12b7}|\S (?:choose|approve|deny)\b))/iu.test(Bun.stripANSI(row).trimEnd()));
+  expect(boxes.filter((box) => last(box) >= 0).length).toBeGreaterThan(90);
+  for (const box of boxes) for (let from = 0; from <= (last(box) < 0 ? box.end : last(box)); from++) expect([box.name, from, omp.input!(box.rows.slice(from).join("\n"))]).toEqual([box.name, from, omp.input!(box.rows.join("\n"))]);
 });
 
 test("a time that runs on in the title of omp's approval makes no other question of it (#2106)", () => {
