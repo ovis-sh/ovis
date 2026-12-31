@@ -189,4 +189,4 @@ export async function commands(folder: string, processes: Running["processes"] =
 }
 
 /** `Agent.hasRow`. Behind `force:` stands the name of a tool. */
-export const hasRow: NonNullable<Agent["hasRow"]> = async (name) => TAKEN.has(name.replace(/(?<=:).*/s, "")) ? "own" : null;
+export const hasRow: NonNullable<Agent["hasRow"]> = async (name) => TAKEN.has(name.toLowerCase().replace(/(?<=:).*/s, "")) ? "own" : null;

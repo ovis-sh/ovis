@@ -38,4 +38,4 @@ async function skills(folder: string, running: Pick<Running, "processes">): Prom
 
 export const commands = async (folder: string, processes: Running["processes"] = []): Promise<Command[]> => listed(own(OWN), await skills(folder, { processes }));
 /** `Agent.hasRow`. For its skills it would have to be asked each time. */
-export const hasRow: NonNullable<Agent["hasRow"]> = async (name) => Object.hasOwn(OWN, name) ? "own" : null;
+export const hasRow: NonNullable<Agent["hasRow"]> = async (name) => Object.hasOwn(OWN, name.toLowerCase()) ? "own" : null;

@@ -52,6 +52,6 @@ export async function commands(folder: string, processes: Running["processes"] =
 
 /** `Agent.hasRow`. What it does itself it has on any PC. */
 export async function hasRow(name: string, { folder, processes }: Pick<Running, "folder" | "processes">, isElsewhere: boolean): ReturnType<NonNullable<Agent["hasRow"]>> {
-  if (TAKEN.has(name)) return "own";
+  if (TAKEN.has(name.toLowerCase())) return "own";
   return !isElsewhere && (await commands(isAbsolute(folder) ? folder : homedir(), processes)).some((one) => one.name === name) ? "added" : null;
 }

@@ -59,6 +59,6 @@ it("tells which command the pointer of its open list is at, whatever sign stands
   // one that somebody has added has no sign, and says of itself what they like
   expect(["restart", "start"].map((name) => takes(open.replace(own, "restart  start all of it anew".padEnd(own.length)), name, false))).toEqual([1, 0]);
   const running = { folder: "/none", processes: [], session: null };
-  expect(await Promise.all(["model", "exit", "force:write", "forced", "nobodys"].map((name) => hasRow(name, running, true)))).toEqual(["own", "own", "own", null, null]);
+  expect(await Promise.all(["model", "Exit", "force:write", "forced", "nobodys"].map((name) => hasRow(name, running, true)))).toEqual(["own", "own", "own", null, null]);
   expect(takes(open, "exit", true)).toBeNull();
 });

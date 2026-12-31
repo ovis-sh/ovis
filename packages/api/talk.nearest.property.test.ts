@@ -32,7 +32,7 @@ const PROGRAMS: Readonly<Record<string, { its: Command[]; how: "opens" | "comple
   "gemini 0.74.1": { its: GEMINI, how: "opens", isSure: true }, "muse 1.5.5": { its: MUSE, how: "unknown" }, "pi 1.4.0": { its: OMP, how: "plain" }, "omo 5.1.203": { its: OMP, how: "plain" }, "kimi 2.11.1": { its: OMP, how: "plain" },
 };
 /** Usual names for a command that none of them has, some that are only begun, and one for Grok that only a file here has. */
-const LACKS = ["clean", "start", "test", "lint", "port", "check", "ask", "up", "bug", "save", "load", "reset", "run", "ship"], BEGUN = ["comp", "go", "logo", "New"], UNREAD = "expo";
+const LACKS = ["clean", "start", "test", "lint", "port", "check", "ask", "up", "bug", "save", "load", "reset", "run", "ship"], BEGUN = ["comp", "go", "logo", "New", "summ"], UNREAD = "expo";
 const inOrder = (name: string, text: string): boolean => { let at = 0; for (const letter of text.toLowerCase()) if (letter === name[at]?.toLowerCase()) at++; return at >= name.length; };
 /** The name as these lists show it where they have no room for all of it: Grok ends it with a sign, omp and Gemini do not. */
 function shownBy(agent: string, name: string, columns: number): string {
@@ -51,16 +51,20 @@ it("has each agent carry out the command that was sent wherever it has that, and
   const sent = fc.constantFrom(...Object.entries(PROGRAMS).flatMap(([of, { its }]) => [...its.flatMap(({ names }) => names), ...LACKS, ...BEGUN, UNREAD].map((name): [string, string] => [of, name])));
   try {
     for (const name of NAMES) process.env[name] = home;
-    await fc.assert(fc.asyncProperty(sent, fc.integer({ min: 40, max: 140 }), fc.integer({ min: 8, max: 45 }), fc.constantFrom("idle", "working"), fc.record({ opens: fc.boolean(), late: fc.nat(5), isElsewhere: fc.boolean() }), fc.array(fc.constantFrom("Fix the login", "/save", "Start a new session"), { maxLength: 30 }), async ([of, name], columns, rows, status, { opens, late, isElsewhere }, over) => {
-      const { its, how, says, isSure } = PROGRAMS[of]!, drawing = DRAWINGS.find((one) => `${one.agent} ${one.of}` === of)!, isGrok = drawing.agent === "grok", isOpen = how === "opens" || (how === "unknown" && opens);
+    await fc.assert(fc.asyncProperty(sent, fc.integer({ min: 40, max: 140 }), fc.integer({ min: 8, max: 45 }), fc.constantFrom("idle", "working"), fc.record({ opens: fc.boolean(), late: fc.nat(5), isElsewhere: fc.boolean() }), fc.array(fc.constantFrom("Fix the login", "/save", "Start a new session"), { maxLength: 30 }), async ([of, name], width, rows, status, { opens, late, isElsewhere }, over) => {
+      const { its, how, says, isSure } = PROGRAMS[of]!, drawing = DRAWINGS.find((one) => `${one.agent} ${one.of}` === of)!, isGrok = drawing.agent === "grok", isMuse = drawing.agent === "muse", isOpen = how === "opens" || (how === "unknown" && opens);
+      // nobody has recorded how a list stands under a name that is wider than its terminal, nor how Muse draws one as wide as that
+      const columns = Math.max(width, isMuse ? 60 : name.length + 8);
       // at work some of them have another key, which takes no row
       fc.pre(status === "idle" || isGrok || drawing.agent === "gjc");
       // Grok's list has as many rows as there is room for over its line
-      const best = found(name, its, says).map((one) => isSure && one.rank !== 0 ? { ...one, name: one.of.names[0]! } : one), offers = isOpen ? best.slice(0, isGrok ? Math.max(0, rows - 9) : undefined).map((one): [string, string] => [shownBy(drawing.agent, drawing.agent === "muse" || isSure ? one.of.names[0]! : one.name, columns), one.of.what]) : [], view = { columns, rows, over, offers };
+      const best = found(name, its, says).map((one) => isSure && one.rank !== 0 ? { ...one, name: one.of.names[0]! } : one), offers = isOpen ? best.slice(0, isGrok ? Math.max(0, rows - 9) : undefined).map((one): [string, string] => [shownBy(drawing.agent, isMuse || isSure ? one.of.names[0]! : one.name, columns), one.of.what]) : [], view = { columns, rows, over, offers };
       fc.pre(isGrok || isKnown(drawing, view, { paste: `/${name}` }));
       // a file here says that Grok has this one: where no list shows there, nobody can tell that it has not
       fc.pre(name !== UNREAD || (isGrok && offers.length > 0));
-      const isIts = its.some(({ names }) => names.includes(name)), isAdded = name.includes(":") || ADDED.some(({ names }) => names.includes(name)), knows = isIts && !isAdded && !(name === "go" && isElsewhere);
+      const isIts = its.some(({ names }) => names.includes(name)), isAdded = name.includes(":") || ADDED.some(({ names }) => names.includes(name)), isKnownFile = name !== "go" || !isElsewhere;
+      // capitals make no other name of it
+      const knows = its.some(({ names }) => names.includes(name.toLowerCase())) && !isAdded && isKnownFile;
       let line = "", did: string | undefined, seen = 0, looks = 0;
       const { talk, typed } = pane(drawing.agent, () => {
         for (const input of typed.slice(seen)) {
@@ -79,15 +83,15 @@ it("has each agent carry out the command that was sent wherever it has that, and
       }, () => ({ status: did ? "working" : status, mark: did ? "2" : "1" }), undefined, { key: 0, look: 0, ...isElsewhere && { there: "/srv/shop" } });
       const { result } = await inNoTime(() => talk.message("p", { request: crypto.randomUUID(), text: `/${name}`, files: [], conversation: null })), [first] = best;
       // what goes on from a name that is only begun is meant by that, where a list shows it or Ovis knows of it, but not where Ovis knows of the shorter one
-      const nearest = first && (first.rank === 0 || (Math.abs(first.rank) === 1 && !knows && (name !== UNREAD || isElsewhere))) ? first.name : undefined;
-      const wanted = first?.of.wantsWords ? undefined : isGrok && offers.length === 0 ? knows ? name : undefined
-        : offers.length > 0 ? (drawing.agent === "muse" || isSure) && knows ? name : nearest : how === "completes" && BEGUN.includes(name) && !knows ? nearest : isIts ? name : "words";
+      const nearest = first && (first.rank === 0 || (Math.abs(first.rank) === 1 && !(isIts && knows) && (name !== UNREAD || isElsewhere))) ? first.name : undefined;
+      const isBegun = first !== undefined && Math.abs(first.rank) === 1, wanted = first?.of.wantsWords ? undefined : isGrok && offers.length === 0 ? knows ? first!.name : undefined
+        : offers.length > 0 ? (isMuse && knows) || (isSure && isBegun) ? first!.name : nearest : how === "completes" && isBegun && !(isIts && isKnownFile) ? first.name : isIts ? name : "words";
       expect([of, name, did, result]).toEqual([of, name, wanted, wanted === undefined ? "unclear" : "delivered"]);
     }), { numRuns: 400, examples: ([
       // the one that switches all questions off is the only one of Grok's whose name has these letters
       ["grok 1.0.116", "save"], ["grok 1.0.116", "save", { status: "working" }], ["grok 1.0.116", "save", { late: 4 }], ["grok 1.0.116", "save", { columns: 40, rows: 8, over: ["/save"] }], ["grok 1.0.116", "save", { over: ["/save"] }], ["grok 1.0.116", "quit", { rows: 8 }], ["grok 1.0.116", "frobnicate", { over: ["/save"] }],
       ["grok 1.0.116", "expo"], ["grok 1.0.116", "expo", { late: 4 }], ["grok 1.0.116", "expo", { isElsewhere: true }], ["grok 1.0.116", "ship"], ["grok 1.0.116", "team:ship", { rows: 8 }], ["grok 1.0.116", "imagine"], ["grok 1.0.116", "comp"], ...["grok 1.0.116", "omp 18.14.0", "gemini 0.74.1"].map((of) => [of, LONG, { columns: 46 }] as const), ["gjc 0.23.4", "New"], ["gjc 0.23.4", LONG], ["gjc 0.23.4", "start"], ["gjc 0.23.4", "frobnicate", { status: "working" }], ["gjc 0.23.4", "comp"], ["gjc 0.23.4", "go"], ["gjc 0.23.4", "go", { isElsewhere: true }],
-      ["omp 18.14.0", "start"], ["omp 18.14.0", "port", { late: 5 }], ["omp 18.14.0", "load", { late: 5 }], ["omp 19.4.5", "frobnicate"], ["gemini 0.74.1", "start"], ["gemini 0.74.1", "bug"], ["gemini 0.74.1", "run", { late: 5 }], ["gemini 0.74.1", "compact"], ["gemini 0.74.1", "exit"], ["gemini 0.74.1", "comp"], ["gemini 0.74.1", "frobnicate"], ["muse 1.5.5", "test"], ["muse 1.5.5", "test", { late: 5 }], ["muse 1.5.5", "clear"], ["muse 1.5.5", "frobnicate", { opens: false }],
+      ["omp 18.14.0", "start"], ["omp 18.14.0", "port", { late: 5 }], ["omp 18.14.0", "load", { late: 5 }], ["omp 19.4.5", "frobnicate"], ["gemini 0.74.1", "start"], ["gemini 0.74.1", "bug"], ["gemini 0.74.1", "run", { late: 5 }], ["gemini 0.74.1", "compact"], ["gemini 0.74.1", "exit"], ["gemini 0.74.1", "comp"], ["gemini 0.74.1", "summ"], ["gemini 0.74.1", "New"], ["gemini 0.74.1", "frobnicate"], ["grok 1.0.116", "New", { rows: 8 }], ["muse 1.5.5", "New"], ["muse 1.5.5", "test"], ["muse 1.5.5", "test", { late: 5 }], ["muse 1.5.5", "clear"], ["muse 1.5.5", "frobnicate", { opens: false }],
     ] as const).map((one): [[string, string], number, number, string, { opens: boolean; late: number; isElsewhere: boolean }, string[]] => {
       const [of, name, { columns = 100, rows = 40, status = "idle", opens = true, late = 0, isElsewhere = false, over = [] } = {}] = one as readonly [string, string, Partial<{ columns: number; rows: number; status: string; opens: boolean; late: number; isElsewhere: boolean; over: readonly string[] }>?];
       return [[of, name], columns, rows, status, { opens, late, isElsewhere }, [...over]];

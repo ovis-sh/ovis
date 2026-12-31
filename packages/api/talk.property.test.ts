@@ -25,11 +25,11 @@ const view: fc.Arbitrary<View> = fc.record({ columns: fc.integer({ min: 40, max:
 });
 const nameOf = ({ agent, of }: Drawing): string => `${agent} ${of}`, drawing = fc.constantFrom(...DRAWINGS.map(nameOf)), drawingOf = (name: string): Drawing => DRAWINGS.find((one) => nameOf(one) === name)!;
 
-/** Of the commands here those that Ovis knows these to have. Of all but the first two such a one is taken without a look at their list. */
+/** Of the commands here those that Ovis knows these to have. Of all but the first two such a one is taken without a look at their list, and of Gemini also one that is only begun. */
 const KNOWN: Readonly<Record<string, readonly string[]>> = { grok: ["m", "model", "compact"], opencode: ["compact"], omp: ["model", "compact"], muse: ["model", "compact"], gemini: ["model", "compact"] };
 /** Whether Enter gives it to that agent: where it takes the first row of an open list that has to be this command, or one that goes on from it where Ovis knows none of this name. Grok has a row for each that it has, and with `--minimal` none that can be read. */
 function isMeant({ agent, of }: Drawing, text: string, { offers = [] }: Pick<View, "offers">): boolean {
-  const [, name] = /^\/(\S+)$/.exec(text) ?? [], first = of.includes("--minimal") ? undefined : offers[0]?.[0], knows = KNOWN[agent]?.includes(name ?? "") === true;
+  const [, name] = /^\/(\S+)$/.exec(text) ?? [], first = of.includes("--minimal") ? undefined : offers[0]?.[0], knows = name !== undefined && KNOWN[agent]?.some((one) => agent === "gemini" ? one.startsWith(name) : one === name) === true;
   return name === undefined || name.includes("/") || !agentOf(agent)!.takes || (knows && agent !== "grok" && agent !== "opencode") || (first === undefined ? agent !== "grok" || knows : first === name || (!knows && first.startsWith(name)));
 }
 

@@ -14,8 +14,8 @@ const OWN = {
 const TAKEN = [...Object.keys(OWN), ..."auth bug bug-memory chat commands corgi docs editor extensions footer gemma help hooks ide oncall permissions policies privacy profile quit restore settings setup-github shortcuts tasks terminal-setup theme upgrade vim voice".split(" ")];
 /** By these names it has some of them as well. */
 const ALSO = "background bg compact dir exit new statusline summarize usage".split(" ");
-/** `Agent.hasRow`. */
-export const hasRow: NonNullable<Agent["hasRow"]> = async (name) => [...TAKEN, ...ALSO].includes(name) ? "own" : null;
+/** `Agent.hasRow`. Of one that is only begun its list has one first that begins so, by whichever of its names. */
+export const hasRow: NonNullable<Agent["hasRow"]> = async (name) => [...TAKEN, ...ALSO].some((one) => one.startsWith(name.toLowerCase())) ? "own" : null;
 
 const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter((one) => typeof one === "string") : [];
 const part = (settings: Record<string, unknown>, name: string): Record<string, unknown> => Object(settings[name]) as Record<string, unknown>;
