@@ -31,7 +31,7 @@ it("reads a text in the time that its length says, whatever few signs it has ove
     expect(ms).toBeLessThan(most);
   }), {
     numRuns: 60, endOnFailure: true,
-    examples: [["\\[\n", "", ""], ["- a\n", "  x\n", ""], ["~~a ", "", ""], ["__a b_ ", "", ""], ["**a ", "", "b**"], ["*a ", "b* ", ""], ["_", "", " x"], ["$", "", ""], ["- ", "", "a\nb"], [">", "", "\na"], ["{\n>```\n", "", ""], ["\\```\n", "", ""], ["[a](b", "", ")"], ["https://a.b", "", ""], ["\\[", "", "]"], ["@/a.b", "", ""], ["  ", "", "a"], ["```text\n```bash\n```\n", "", ""], ["[^1]: ", "", ""], ["a\n\n", "", ""], ["> - a\nb\n> # a\n", "", ""], ["> > 1. a\nb\n> > ---\n", "", ""], ["> - a\nb\n> ```\n> ```\n", "", ""], [`${">".repeat(50)} a\n`, "", ""]],
+    examples: [["\\[\n", "", ""], ["- a\n", "  x\n", ""], ["~~a ", "", ""], ["__a b_ ", "", ""], ["**a ", "", "b**"], ["*a ", "b* ", ""], ["_", "", " x"], ["$", "", ""], ["- ", "", "a\nb"], [">", "", "\na"], ["{\n>```\n", "", ""], ["\\```\n", "", ""], ["[a](b", "", ")"], ["https://a.b", "", ""], ["http://a.b", "&amp;]", ""], ["www._", "", ""], ["\\[", "", "]"], ["@/a.b", "", ""], ["  ", "", "a"], ["```text\n```bash\n```\n", "", ""], ["[^1]: ", "", ""], ["a\n\n", "", ""], ["> - a\nb\n> # a\n", "", ""], ["> > 1. a\nb\n> > ---\n", "", ""], ["> - a\nb\n> ```\n> ```\n", "", ""], [`${">".repeat(50)} a\n`, "", ""]],
   });
 }, 60_000);
 
@@ -125,6 +125,8 @@ it("links an address and nothing that stands around it or right behind it, whate
     fc.pre((!/^[가-힣]/.test(behind) || /[/=][!-~]*$/.test(address)) && !(open === "_" && address.includes("_")));
     const far = address.replace(/^www\./, "https://$&"), all = `See ${open}${address}${shut}${open.endsWith("_") && !/^(?: |[.,;!?]|$)/.test(behind) ? " " : ""}${behind}`;
     expect(leads(twice ? `${all} ${all}` : all)).toEqual(twice ? [far, far] : [far]);
+    // one of mail may begin so as well
+    expect(leads(`See www._me@${/a\.dev|[a-z\d]+\.[a-z]+/.exec(address)?.[0] ?? "a.dev"} there`)).toEqual([`mailto:www._me@${/a\.dev|[a-z\d]+\.[a-z]+/.exec(address)?.[0] ?? "a.dev"}`]);
   }), { examples: [["https://a.dev/three", ["{", "}"], "", false], ["https://ko.wikipedia.org/wiki/한국어/a", ["", ""], " 문서", false], ["HTTPS://A.DEV/two", ["[", "]"], "", false]] });
 });
 

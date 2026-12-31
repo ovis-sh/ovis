@@ -77,21 +77,29 @@ function unwrapped(text: string): string {
   }
   return text;
 }
-/** An address, without what goes on right behind it: a footnote, the sentence or the bracket that it stands in, or another address that is not in its path, its query or behind its `#`. */
+/** What `own` begins with as an address, without what goes on right behind it: the sentence or the bracket that it stands in. */
+function addressAt(tokenizer: Tokenizer, own: string): Tokens.Link | undefined {
+  for (let token = tokenizer.url(own), rounds = 0; ; rounds += 1) {
+    if (!token || token.href.startsWith("mailto:")) return token;
+    const { raw } = token, less = addressIn(unwrapped(raw));
+    // what is left of it may end in a sign of its sentence again, but in no sentence so often
+    if (less === raw || rounds > 20) return { ...token, href: raw.replace(/^www\./i, "https://$&") };
+    token = tokenizer.url(less);
+  }
+}
+/** Nor is a footnote a part of it, or another address that is not in its path, its query or behind its `#`. */
 const NONE_OF_IT = /[\s<>"`]/g, ANOTHER = /[^/=?#&](?=https?:\/\/)/gi, WWW = /www\.(?=[\w-]+\.[a-z])/gi, address: TokenizerExtension = { name: "link", level: "inline", start(text) {
   // also behind a quotation mark or another bracket than `(`, where the reader's own rule sees none
   return nextIn(this.lexer, text, WWW, ({ index, input }) => /[\w/.@-]/.test(input[index - 1] ?? "") ? undefined : index);
 }, tokenizer(text) {
   const { state, tokenizer } = this.lexer, [raw] = /^(?:https?:\/\/|www\.)/i.exec(text) ?? [];
   if (!raw || state.inLink) return undefined;
-  let own = text.slice(0, Math.min(nextNote(this.lexer, text, isNote), nextIn(this.lexer, text, NONE_OF_IT), nextIn(this.lexer, text.slice(1), ANOTHER) + 2));
-  for (;;) {
-    const token = tokenizer.url(own);
+  const end = Math.min(text.length, nextNote(this.lexer, text, isNote), nextIn(this.lexer, text, NONE_OF_IT), nextIn(this.lexer, text.slice(1), ANOTHER) + 2);
+  // thousands of them may stand in one word, each with all the others behind it: most end soon
+  for (let most = 200; ; most *= 8) {
+    const token = addressAt(tokenizer, text.slice(0, Math.min(end, most)));
     // the reader's own rule would take all that is behind it for one
-    if (!token) return { type: "text", raw, text: raw };
-    own = addressIn(unwrapped(token.raw));
-    // what is left of it may end in a sign of its sentence again
-    if (own === token.raw) return { ...token, href: own.replace(/^www\./i, "https://$&") };
+    if (most >= end || (token ? token.raw.length : 0) < most / 2) return token ?? { type: "text", raw, text: raw };
   }
 } };
 /** Blanks that no line ends with. The reader asks at each of them whether one does. */
