@@ -20,11 +20,11 @@ const page = (box: readonly string[], high: number): string[] => [...Array<strin
 const rowOf = (inner: number, back: string, text: string): string => `${on(OUT, "  ")}${on(BOX, "┃")}${text}${on(back, " ".repeat(Math.max(0, inner - Bun.stringWidth(Bun.stripANSI(text)))))}${on(OUT, "  ")}`;
 
 /**
- * Its box is no higher than 15 rows. What has no room in it is left out without a sign. It keeps its height in a lower pane too. `isWhole`: all of what it asks is there, and
- * `hasButtons`: the row that says what can be answered. `grows`: all of the box is, and more would make it higher. The pointer is on the answer `at`: on the one for from then on
+ * Its box is no higher than 15 rows. What has no room in it is left out without a sign. It keeps its height in a lower pane too. `isWhole`: all of what it asks is there, with
+ * `left` rows empty behind it, and `hasButtons`: the row that says what can be answered. `grows`: all of the box is, and more would make it higher. The pointer is on the answer `at`: on the one for from then on
  * the box has what that allows in place of the call.
  */
-export function asks(title: string, about: string, { columns, rows: high, fills = false }: Pane, at = 0, { save = ["ls *"], from }: Wants = {}): { screen: string; isWhole: boolean; hasButtons: boolean; grows: boolean } {
+export function asks(title: string, about: string, { columns, rows: high, fills = false }: Pane, at = 0, { save = ["ls *"], from }: Wants = {}): { screen: string; isWhole: boolean; left: number; hasButtons: boolean; grows: boolean } {
   const labels = labelsOf({ save }), isNarrow = columns < 80, inner = columns - 5, named = title ? wrapped(title, inner - 7, PARTS) : [];
   const allows = typeof save === "string" ? `This will always allow ${save} for this project.` : ["This will always allow the following patterns for this project.", ...(save ?? []).map((one) => `- ${one}`)].join("\n\n");
   const rows = (labels[at] === "Always allow" ? allows : about).split("\n").flatMap((line) => wrapped(line, inner - 5, PARTS));
@@ -36,7 +36,7 @@ export function asks(title: string, about: string, { columns, rows: high, fills 
     foot(), row(FOOT, `${on(FOOT, "  ")}${buttons}${isNarrow ? "" : on(FOOT, `   ${keys}`)}`), ...isNarrow ? [foot(), foot(keys)] : [], foot(),
   ];
   const all = page(box, high), seen = all.filter((line) => line.includes("┃")).length;
-  return { screen: all.join("\n"), isWhole: rows.length <= room, hasButtons: seen >= box.length - (isNarrow ? 3 : 1), grows: !fills && height < 15 && seen === box.length };
+  return { screen: all.join("\n"), isWhole: rows.length <= room, left: room - rows.length, hasButtons: seen >= box.length - (isNarrow ? 3 : 1), grows: !fills && height < 15 && seen === box.length };
 }
 
 /** What it asks before it rejects something for a conversation that has a parent: why, with the `words` that somebody has written there. Where there is room the keys stand beside them. */

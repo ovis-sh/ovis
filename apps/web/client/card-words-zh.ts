@@ -11,7 +11,7 @@ export const zh: Words = {
   news: "其他窗格的动态", yes: "是", always: "是，始终允许", seesTabs: "查看你自己的 Chrome 中打开的标签页？", no: "否", view: "查看", others: (n) => `另外 ${n} 条`,
   ours: {
     text: { " for this session": "（仅限此会话）", Model: "模型", "Thinking level": "思考级别" }, about: { "Now: ": "当前：" },
-    detail: { "It may read them for as long as it runs": "运行期间可以一直读取", "Shows first what that allows": "先显示会允许什么" },
+    detail: { "It may read them for as long as it runs": "运行期间可以一直读取", "Shows first what that allows": "先显示会允许什么", " It may allow more than you see here. Answer it in the terminal.": " 可能还会允许这里没有显示的内容。请在终端中回答。" },
     label: { "Show all choices": "显示所有选项", "Allow once": "仅允许这一次", "Allow for this session": "在此会话中允许", "Allow for this project": "在此项目中允许", "Always allow": "始终允许" },
   },
 };

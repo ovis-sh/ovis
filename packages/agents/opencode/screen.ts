@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { answersOf, asProse, beginsText, type Cell, cells, joined, linesOf, numbered, paragraphs, parted, placed, SENDS, showsText, tabsIn, unwrapped } from "../screen.ts";
+import { answersOf, asProse, beginsText, type Cell, cells, joined, linesOf, MORE, numbered, paragraphs, parted, placed, SENDS, showsText, tabsIn, unwrapped } from "../screen.ts";
 
 /** A question, and how it stands. `null` in the place of a key: this answer cannot be given with keys. `had`: own words that it was answered with before, and whether they still count. */
 interface Dialog { asked: Asked; ticks: boolean[]; own: string[] | null; had?: { words: string; taken: boolean } | null; /** The words there have several lines, of which no key takes out more than one. */ lines?: boolean; page: string; keys: (string | null)[]; /** The answer whose key only has it say what that means. */ shows?: number }
@@ -52,16 +52,19 @@ function permission(box: readonly Cell[][], rows: readonly string[]): Dialog | n
   const file = /^→ Edit ([^]+)$/.exec(title)?.[1]?.replaceAll("\n", "");
   // what an answer for from now on allows stands in place of the call, and only while the pointer is on it. Of a tool that is not its own it tells the name alone
   const always = labels.indexOf("Always allow"), isCovered = on < 0 ? body.startsWith("This will always allow ") : on === always, tool = /^⚙Calltool(\S+)$/.exec(title.replace(/\s/g, ""))?.[1], isUntold = isCovered || tool !== undefined;
+  // That list is cut in the same way. More rows left empty under it than stand between two of its lines, as where the box fills the screen, say that it is whole, unless a text in it may have such
+  // rows itself: a word of a command has line breaks only with one of these signs, and the name of a folder has them as they are
+  const isAll = !cut || (!title.startsWith("←") && box.slice(0, at).findLastIndex((row) => words(row).trim()) < at - 4 && !/["'`({\\]/.test(body));
   // the one thing that some tools are given stands there by its name, as `URL: https://…`, which the call has in other letters
   const label = /^(?:→ (?:Read|List) |[✱◈] |% WebFetch )/.test(title) ? /^(?:URL|Path|Pattern|Query): / : /^\$(?: |\n+)/;
   return {
     asked: {
       text: (tool ? `Call tool ${tool}` : title.replace(/^\S+ /, "") || "Permission required") + from, about: isUntold ? null : body.replace(label, "") || null, ...cut || isUntold ? { cut: true } : {}, ...isUntold ? { called: { ...tool && { tool }, part: "" } } : {},
       ...file ? { alone: file } : {}, ...from ? { elsewhere: true } : {}, many: false, write: false, options: options(labels, file ? [`${file}, …`] : []),
-      ...always < 0 ? {} : isCovered ? { under: { [always + 1]: body.replace(/\n+/g, "\n") + (cut ? "\n…" : "") } } : { under: { [always + 1]: SHOWS }, ours: [SHOWS] },
+      ...always < 0 ? {} : { under: { [always + 1]: !isCovered ? SHOWS : body.replace(/\n+/g, "\n") + (isAll ? "" : `\n…${MORE}`) }, ...isCovered && isAll ? {} : { ours: [isCovered ? MORE : SHOWS] } },
     },
     ticks: [], own: null, page: String(on), ...isCovered ? {} : { shows: always },
-    keys: labels.map((label, to) => to === on ? "enter" : on < 0 ? label === "Reject" && /fullscreen/.test(words(box.at(-2) ?? []) + text) ? "escape" : null : (to - on + labels.length) % labels.length === 1 ? "right" : "left"),
+    keys: labels.map((label, to) => to === on ? isCovered && !isAll ? null : "enter" : on < 0 ? label === "Reject" && /fullscreen/.test(words(box.at(-2) ?? []) + text) ? "escape" : null : (to - on + labels.length) % labels.length === 1 ? "right" : "left"),
   };
 }
 

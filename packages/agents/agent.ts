@@ -303,7 +303,7 @@ export type Screen = string;
  * may be others. What stands under the answer that allows it says so, until the record's call tells. `elsewhere`: another
  * conversation asks, so its call is in no record of this one.
  * `under`: what stands under an answer, by that one's id, where the program shows it only while its pointer is there. The
- * question stays the same one, but only who has seen these words can give that answer (`answersOf`).
+ * question stays the same one, but only who has seen these words can give that answer, and with `MORE` behind them nobody from a card (`answersOf`).
  * `left`: for so many seconds its program still waits.
  * `writing`: its line for own words is open, and nothing on the screen tells whether it takes several.
  */

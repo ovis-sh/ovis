@@ -11,7 +11,7 @@ export const ja: Words = {
   news: "ほかのペインからのお知らせ", yes: "はい", always: "はい、常に許可", seesTabs: "自分の Chrome で開いているタブを見てもよいですか？", no: "いいえ", view: "表示", others: (n) => `ほか ${n} 件`,
   ours: {
     text: { " for this session": "（このセッションのみ）", Model: "モデル", "Thinking level": "思考レベル" }, about: { "Now: ": "現在：" },
-    detail: { "It may read them for as long as it runs": "実行中はいつでも読み取れます", "Shows first what that allows": "許可される内容を先に表示します" },
+    detail: { "It may read them for as long as it runs": "実行中はいつでも読み取れます", "Shows first what that allows": "許可される内容を先に表示します", " It may allow more than you see here. Answer it in the terminal.": " ここに表示されていないものも許可する場合があります。ターミナルで回答してください。" },
     label: { "Show all choices": "すべての選択肢を表示", "Allow once": "今回のみ許可", "Allow for this session": "このセッションで許可", "Allow for this project": "このプロジェクトで許可", "Always allow": "常に許可" },
   },
 };

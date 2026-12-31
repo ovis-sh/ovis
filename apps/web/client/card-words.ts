@@ -15,7 +15,7 @@ const en = {
   news: "News from other panes", yes: "Yes", always: "Yes, always", seesTabs: "See which tabs are open in your own Chrome?", no: "No", view: "View", others: (n: number) => `${n} more`,
   ours: {
     text: { " for this session": " for this session", Model: "Model", "Thinking level": "Thinking level" }, about: { "Now: ": "Now: " },
-    detail: { "It may read them for as long as it runs": "It may read them for as long as it runs", "Shows first what that allows": "Shows first what that allows" },
+    detail: { "It may read them for as long as it runs": "It may read them for as long as it runs", "Shows first what that allows": "Shows first what that allows", " It may allow more than you see here. Answer it in the terminal.": " It may allow more than you see here. Answer it in the terminal." },
     label: { "Show all choices": "Show all choices", "Allow once": "Allow once", "Allow for this session": "Allow for this session", "Allow for this project": "Allow for this project", "Always allow": "Always allow" },
   } satisfies OwnWords,
 };
@@ -32,7 +32,7 @@ const ko: Words = {
   news: "다른 패널의 소식", yes: "예", always: "예, 항상", seesTabs: "내 Chrome에 열려 있는 탭을 볼까요?", no: "아니요", view: "보기", others: (n) => `외 ${n}개`,
   ours: {
     text: { " for this session": " (이 세션에만)", Model: "모델", "Thinking level": "생각 수준" }, about: { "Now: ": "지금: " },
-    detail: { "It may read them for as long as it runs": "실행되는 동안 계속 읽을 수 있어요", "Shows first what that allows": "무엇을 허용하는지 먼저 보여 줘요" },
+    detail: { "It may read them for as long as it runs": "실행되는 동안 계속 읽을 수 있어요", "Shows first what that allows": "무엇을 허용하는지 먼저 보여 줘요", " It may allow more than you see here. Answer it in the terminal.": " 여기에 보이지 않는 것까지 허용할 수 있어요. 터미널에서 답하세요." },
     label: { "Show all choices": "모든 선택지 보기", "Allow once": "이번만 허용", "Allow for this session": "이 세션에서 허용", "Allow for this project": "이 프로젝트에서 허용", "Always allow": "항상 허용" },
   },
 };

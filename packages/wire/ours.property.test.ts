@@ -4,7 +4,7 @@ import { inOwn, type Ours, type OwnWords } from "./ours.ts";
 
 /** Words of a language that has each of them otherwise. */
 const OWN: OwnWords = {
-  text: { " for this session": "（この間）", Model: "モデル", "Thinking level": "思考" }, about: { "Now: ": "現在：" }, detail: { "It may read them for as long as it runs": "いつでも", "Shows first what that allows": "先に" },
+  text: { " for this session": "（この間）", Model: "モデル", "Thinking level": "思考" }, about: { "Now: ": "現在：" }, detail: { "It may read them for as long as it runs": "いつでも", "Shows first what that allows": "先に", " It may allow more than you see here. Answer it in the terminal.": "（続きは端末で）" },
   label: { "Show all choices": "すべて", "Allow once": "今回", "Allow for this session": "この間は", "Allow for this project": "ここでは", "Always allow": "常に" },
 };
 const PLACES = Object.keys(OWN) as (keyof Ours)[], ALL = PLACES.flatMap((where) => Object.entries(OWN[where]).map(([one, said]) => ({ where, one, said })));

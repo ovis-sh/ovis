@@ -133,7 +133,7 @@ export function Card({ address, question, behind, sent, drafts, answer: say, wat
           {options.map((option, i) => {
             const { id } = option, label = labelOf(question, option), detail = detailOf(question, option), on = ticked.includes(id), kind = kinds[i], { name, pick } = nameOf(label);
             return (
-              <button key={id} type="button" aria-pressed={on} aria-disabled={still} disabled={watch} onClick={() => press(id)}
+              <button key={id} type="button" aria-pressed={on} aria-disabled={still || option.away} disabled={watch || option.away} onClick={() => press(id)}
                 className={`option flex min-h-8.5 w-full items-baseline gap-2 px-3 py-2 text-left text-sm text-strong hover:bg-hover aria-disabled:text-dim aria-pressed:bg-accent-soft aria-pressed:text-strong aria-pressed:shadow-[inset_0_0_0_1px_var(--accent)] touch:min-h-11 ${label.length > 40 ? "touch:text-base" : "touch:text-lg"}`}>
                 <i className="grid h-4.5 min-w-5 flex-none place-items-center rounded-xs bg-key px-1 font-mono text-2xs font-medium text-dim not-italic">{i + 1}</i>
                 {many && <i className={`grid size-4.5 flex-none place-items-center self-start rounded-xs border touch:mt-0.75 ${on ? "border-accent text-accent" : "border-line-strong bg-input"}`}>{on && <Check size={12} strokeWidth={3} />}</i>}
