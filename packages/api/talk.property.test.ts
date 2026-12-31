@@ -119,7 +119,8 @@ const odd: { of: string; text: string }[] = [
   { of: "claude 2.1.358", text: "\x1b[31mred\x1b[0m" },
   // somebody's words that read like the sign of a paste
   { of: "claude 2.1.358", text: "[Pasted text #1 +3 lines]" },
-  // all of it is in sight, but not the rule over its line
+  // all of it is in sight, but not the rule over its line, also where it reads like such a sign to begin with
+  { of: "muse 1.5.5", text: `[Pasted text #1 +3 lines] ${much(29)}` },
   ...["claude 2.1.358", "agy 1.6.3", "muse 1.5.5"].map((of) => ({ of, text: much(31) })),
 ];
 it("gives each agent there is its message, and a command as well while its list of those is open (#8910)", async () => {
