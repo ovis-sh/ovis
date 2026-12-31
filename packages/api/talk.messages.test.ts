@@ -8,7 +8,8 @@ import { type Counts, delivered } from "./counts.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
 import type { Input, Runtime, State } from "./runtime.ts";
-import { type Held, sameLine, Talk } from "./talk.ts";
+import { type Held, sameLine } from "./holds.ts";
+import { Talk } from "./talk.ts";
 import { Turns } from "./turns.ts";
 import { NOBODY, pane, recorded } from "./talk.fixture.ts";
 
