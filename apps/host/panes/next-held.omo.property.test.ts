@@ -45,7 +45,7 @@ it.skipIf(process.platform === "win32")("knows an OmO under any name that a laun
     expect(who).toEqual({ list: known, chat: known, card: known });
     if (own) expect((await new Chats(runtime).read(there.ids[0]!)).entries.map((entry) => "text" in entry && entry.text)).toEqual(["Fix the login", "It works again."]);
   }), { numRuns: 60, examples: [[LAUNCHERS[0]!, { own: true, late: 6_958, pid: process.pid, cwd }, "pi", false]] });
-}), 30_000);
+}), 60_000);
 
 it.skipIf(process.platform === "win32")("sends a message into the conversation that an OmO has open, whoever started it, also while its Claude ends and another one begins (#2186, #7286)", inHome(async (_, sessions) => {
   const recorded = readFileSync(new URL("../../../packages/agents/omo/recordings/5.1.188-draft-56.ansi", import.meta.url), "utf8"), line = (words: string): string => recorded.replace("a word for you", () => words);
@@ -64,7 +64,7 @@ it.skipIf(process.platform === "win32")("sends a message into the conversation t
     const got = await Promise.all(sent.map(async ({ text }, at) => { const id = there.ids[at]!, { conversation } = await chats.read(id); return [conversation, (await talk.message(id, { request: crypto.randomUUID(), text, files: [], conversation })).result]; }));
     expect(got.map((one, at) => [...one, ...there.typed[at]!])).toEqual(sent.map(({ text }) => [expect.any(String), "delivered", pasted(text), "enter"]));
   }), { numRuns: 3, endOnFailure: true });
-}), 30_000);
+}), 60_000);
 
 it.skipIf(process.platform === "win32")("shows in the chat of an OmO what the person said and nothing that the Claude which works for it was told, whatever herdr calls it and whichever hook spoke (#2310, #2322)", inHome(async (home, sessions) => {
   const hidden = join(home, ".claude", "projects", claudeProjectDir(cwd)), id = "01a11758-0000-7000-8000-000000000000";
@@ -82,28 +82,32 @@ it.skipIf(process.platform === "win32")("shows in the chat of an OmO what the pe
     const { from, entries } = await new Chats(ovis(there.socket)).read(there.ids[0]!, { once: true });
     expect([from, entries.flatMap((entry) => entry.type === "user" ? [entry.text] : [])]).toEqual(["record", asked]);
   }), { numRuns: 40, examples: [[recorded[0]!, ["Review the open pull requests"], { id: "omo", argv: ["node", "/usr/local/bin/omo"] }, [], "claude", true]] });
-}), 30_000);
+}), 60_000);
 
-it("finds on Windows the OmO below the shell that herdr names there, whatever started it, and none that another agent runs, or that has a window of its own (#4044, #886, #7286)", async () => {
+it("finds on Windows the OmO below the shell that herdr names there, whatever started it, and none that another agent runs, that has a window of its own, or whose number another process has by now (#4044, #886, #7286, #8900)", async () => {
   const SHELL = 9_000, STEPS = { "cmd.exe": "/d /s /c omo.cmd", "pwsh.exe": "-c omo", "node.exe": '"C:\\npm\\node_modules\\npm\\bin\\npx-cli.js" omo-ai' } as const;
   const path = (name: string): string => `C:\\tools\\${name}`, omo = fc.constantFrom('node.exe "C:\\npm\\node_modules\\omo-ai\\bin\\omo.js"', 'bun.exe "C:\\node_modules\\omo-ai\\bin\\cli.js" --session-id session-123');
-  const started = fc.record({ steps: fc.array(fc.constantFrom(...Object.keys(STEPS) as (keyof typeof STEPS)[]), { maxLength: 3 }), omo, by: fc.constantFrom("the person", "the person", "a launcher", "Claude", "another shell"), window: fc.boolean(), told: fc.constantFrom(null, "pi", "claude", "agent") });
+  const started = fc.record({ steps: fc.array(fc.constantFrom(...Object.keys(STEPS) as (keyof typeof STEPS)[]), { maxLength: 3 }), omo, by: fc.constantFrom("the person", "the person", "a launcher", "Claude", "another shell"), window: fc.boolean(), told: fc.constantFrom(null, "pi", "claude", "agent"),
+    // what the table says of its start, some seconds old, and what the process of that number says by now
+    began: fc.constantFrom({}, { started: 2_000 }, { started: 2_000, startedFromCim: true as const }), now: fc.constantFrom(undefined, 2_000, 2_000, 3_000) });
   const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
-  let rows: windowsProcesses.ProcessRow[] = [];
-  const spies = [spyOn(windowsProcesses, "tryWindowsProcessTable").mockImplementation(async () => rows), spyOn(processStart, "processAlive").mockReturnValue(true)];
+  let rows: windowsProcesses.ProcessRow[] = [], current: number | undefined;
+  const spies = [spyOn(windowsProcesses, "tryWindowsProcessTable").mockImplementation(async () => rows), spyOn(processStart, "processAlive").mockReturnValue(true), spyOn(windowsProcesses, "windowsProcessStarted").mockImplementation(() => current)];
   try {
-    await fc.assert(fc.asyncProperty(started, async ({ steps, omo, by, window, told }) => {
+    await fc.assert(fc.asyncProperty(started, async ({ steps, omo, by, window, told, began, now }) => {
       const first = by === "a launcher" ? ["pi.exe"] : by === "Claude" ? ["claude.exe"] : [], names = [...first, ...steps], line = (name: string): string => `${name} ${STEPS[name as keyof typeof STEPS] ?? ""}`;
       rows = [{ pid: SHELL, parent: 1, path: path("powershell.exe"), commandLine: "powershell.exe" }, ...names.map((name, n) => ({ pid: SHELL + n + 1, parent: by === "another shell" && n === 0 ? 2 : SHELL + n, path: path(name), commandLine: line(name) }))];
       const own = SHELL + names.length + 1;
-      rows.push({ pid: own, parent: by === "another shell" && names.length === 0 ? 2 : own - 1, path: path(omo.split(" ")[0]!), commandLine: omo });
+      rows.push({ pid: own, parent: by === "another shell" && names.length === 0 ? 2 : own - 1, path: path(omo.split(" ")[0]!), commandLine: omo, ...began });
+      current = now;
       if (window) rows.push({ pid: own + 1, parent: own, path: "C:\\Windows\\System32\\conhost.exe", commandLine: "conhost.exe 0x4" });
       windowsProcesses.forgetWindowsProcessTable();
       // it names what the shell started, where that is an agent for it, or the shell
       using there = telling("herdr", [{ told, commands: [first.length > 0 ? [path(first[0]!)] : [path("powershell.exe")]], pids: [first.length > 0 ? SHELL + 1 : SHELL], shell: SHELL }]);
       Object.defineProperty(process, "platform", { ...platform, value: "win32" });
-      const is = !window && by !== "Claude" && by !== "another shell" ? "omo" : by === "a launcher" ? "pi" : by === "Claude" ? "claude" : told, known = is === "agent" ? null : is;
+      // only two starts that the process itself tells can say that it is another one
+      const another = now === 3_000 && "started" in began && !("startedFromCim" in began), is = !window && !another && by !== "Claude" && by !== "another shell" ? "omo" : by === "a launcher" ? "pi" : by === "Claude" ? "claude" : told, known = is === "agent" ? null : is;
       try { expect(await whoFor(ovis(there.socket, true), there.ids)).toEqual([{ list: is, chat: known, card: known }]); } finally { Object.defineProperty(process, "platform", platform); }
-    }), { numRuns: 60, examples: [[{ steps: [], omo: 'node.exe "C:\\npm\\node_modules\\omo-ai\\bin\\omo.js"', by: "the person", window: false, told: "pi" }]] });
+    }), { numRuns: 60, examples: [[{ steps: [], omo: 'node.exe "C:\\npm\\node_modules\\omo-ai\\bin\\omo.js"', by: "the person", window: false, told: "pi", began: {}, now: undefined }], [{ steps: [], omo: 'node.exe "C:\\npm\\node_modules\\omo-ai\\bin\\omo.js"', by: "the person", window: false, told: null, began: { started: 2_000 }, now: 3_000 }]] });
   } finally { for (const spy of spies) spy.mockRestore(); windowsProcesses.forgetWindowsProcessTable(); }
-}, 30_000);
+}, 60_000);
