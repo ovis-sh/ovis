@@ -9151,6 +9151,8 @@ export const WAYS: Ways = {
     pc.chats.set("pay", talk(...Array.from({ length: 300 }, (_, i) => ({ type: i % 5 ? "text" as const : "user" as const, text: `Line ${i}. ${"More words of it. ".repeat(i * 7 % 60)}` }))));
     await open();
     await see(page.getByText("Line 299."));
+    // with the page's letters all that is written gets another height
+    await page.evaluate("document.fonts.ready.then(() => {})");
     const goes = await watched(page);
     const rows = (): Promise<number> => page.locator(".row").count(), before = await rows();
     await page.mouse.move(550, 400);
@@ -21059,7 +21061,7 @@ async function listens(page: Page): Promise<() => Promise<string[]>> {
   return async () => (await page.evaluate("heard.splice(0)") as string[]).filter(Boolean);
 }
 
-/** Asked later, by how much what stood in the middle of a chat went down from each frame to the next since. */
+/** Asked later, by how much what stood in the middle of a chat went down from each picture to the next since. */
 async function watched(page: Page): Promise<() => Promise<number[]>> {
   await page.evaluate(() => {
     const box = document.querySelector(".scroller")!, went: number[] = (window as unknown as { went: number[] }).went = [], middle = box.getBoundingClientRect().top + box.clientHeight / 2;
@@ -21068,9 +21070,10 @@ async function watched(page: Page): Promise<() => Promise<number[]>> {
       if (row?.isConnected) went.push(row.getBoundingClientRect().top - top);
       row = Array.from(box.querySelectorAll(".row")).find((row) => row.getBoundingClientRect().bottom > middle);
       top = row?.getBoundingClientRect().top ?? 0;
-      requestAnimationFrame(look);
     };
-    requestAnimationFrame(look);
+    // what gets another height the chat makes up for within a frame, before that is drawn. A new observer is told after the chat's own
+    const frame = (): void => { const drawn = new ResizeObserver(() => { drawn.disconnect(); look(); }); drawn.observe(box); requestAnimationFrame(frame); };
+    requestAnimationFrame(frame);
   });
   return () => page.evaluate(() => (window as unknown as { went: number[] }).went.map(Math.round));
 }
