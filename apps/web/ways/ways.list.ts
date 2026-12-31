@@ -278,8 +278,8 @@ export const LIST_WAYS: Ways = {
       await until(async () => await lines.count() === panes.length - 1 && await page.locator("main [data-pane] header").count() === panes.length);
       // the panes go to their places, and on a computer with much to do that takes longer
       await page.waitForTimeout(350);
-      let lost: string[] = [];
-      await until(async () => (lost = await covered(page)).length === 0).catch(() => { /* what is lost is told below */ });
+      let lost = await covered(page);
+      for (let looks = 0; lost.length > 0 && looks < 100; looks++) { await page.waitForTimeout(50); lost = await covered(page); }
       deepEqual([panes.length, share, turned, lost], [panes.length, share, turned, []]);
     }
   } },
