@@ -108,6 +108,8 @@ test("an omp is new for as long as nothing stands between its own words and its 
   }), { examples: [
     [DRAWN, null, null, false], [DRAWN, [" please do 60 steps"], null, false], [{ ...DRAWN, began: "✔" }, null, [DRAWN, [" please do 60 steps"]], false], [{ ...DRAWN, shape: "pi", draft: ["fix the cart"] }, null, null, false],
     ...Object.keys(SHAPES).flatMap((shape): [Fresh, string[] | null, null, boolean][] => [[{ ...DRAWN, shape, draft: ["fix the cart", "", "then the shop"], docked: true }, null, null, false], [{ ...DRAWN, shape, draft: ["fix the cart"] }, [" please do 60 steps"], null, true]]),
+    // the first row of what is written there may be empty, or the last one
+    ...Object.keys(SHAPES).flatMap((shape) => [["", "fix the cart"], ["fix the cart", ""]].map((draft): [Fresh, null, null, boolean] => [{ ...DRAWN, shape, draft }, null, null, false])),
   ] });
   for (const name of ["18.14.0-start.ansi", "19.4.5-start.ansi", "18.14.0-draft.ansi"]) expect([name, unsaid(recorded(name)) !== null]).toEqual([name, true]);
   for (const name of ["19.4.5-commands-drawn.txt", "19.4.5-proposal.ansi", "19.4.5-queued.ansi", "18.8.7-context.ansi"]) expect([name, unsaid(recorded(name))]).toEqual([name, null]);
