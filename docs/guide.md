@@ -287,7 +287,7 @@ once, when that work's turn ends.
 | **See what changed** | **Files → Changes** lists what changed in the pane's git repository (the **Working tree**, what is **Staged**, two **Commits**, or the **Branch** against another one) with each file's diff, **One below the other** or **Side by side**. |
 | **Manage sessions** | Start an agent in a folder you type or pick with **Browse**, add a tab (as herdr's prefix+c), rename and reorder workspaces (drag a row; Alt+Up/Down on a focused one). |
 | **Start agents again after a restart** | A restart of the PC, herdr or herdr-core ends every agent. Ovis then says how many it stopped, with **Restore all**, **Choose…** and **Not now**. A restore starts the same agent new in its own pane and folder. It never reopens a conversation by itself: pick one with **Earlier sessions…**. |
-| **Work in a worktree** | A workspace row's **⋯** menu offers **New worktree**, which checks a branch out as a git worktree and opens it as a workspace, named after its first message until you change the name (one made without a message takes the name of its first agent's conversation, unless you turn off **Settings → Appearance → Name worktrees after their conversation**), and **Open worktree…**. **Delete worktree checkout…** deletes the folder but keeps the branch; a checkout with unsaved changes asks a second time. |
+| **Work in a worktree** | A workspace row's **⋯** menu offers **New worktree**, which checks a branch out as a git worktree and opens it as a workspace, named after its first message until you change the name (one made without a message takes the name of its first agent's conversation, unless you turn off **Settings → Appearance → Name worktrees after their conversation**), and **Open worktree…**. Where the workspace's folder is in no git repository, both offer the repositories up to two folders below it. **Delete worktree checkout…** deletes the folder but keeps the branch; a checkout with unsaved changes asks a second time. |
 | **Go on after a usage limit** | Where a chat ends with a usage limit whose time is known, **Go on when it resets** has the agent told to continue two minutes after that, once. **Settings → Usage → Go on after a usage limit** does so at every limit that lasts up to a day, with no page open and nothing to press; it is off until you turn it on. The chat says when, with **Cancel**. Nothing is said where somebody has written since, the agent asks something, or words stand in its line. Known for Claude Code signed in with a plan, Codex, and Pi with a ChatGPT account. |
 | **Watch your plan limits** | Beside the Settings gear, how much of each AI subscription signed in on your connected PCs is left, or used. See [Subscription usage](#subscription-usage). |
 | **Make it yours** | English, Korean, Japanese or Simplified Chinese. Dark, light or system mode, with a dark theme and a light theme picked from Codex (the default), Amber, Charcoal, Catppuccin and Tokyo Night, or imported from a [theme file](themes.md) of colors (a Base16 scheme works as it is); density, fonts and sizes, Enter behavior and thinking visibility. |
@@ -851,11 +851,12 @@ See [INSTALL.md](../INSTALL.md#2-choose-the-install-method).
   and session activity. An agent without a known state stays visible under **Status unknown**
   when grouped by state. Open its terminal to check on it.
 - **Pins and read finishes** are shared with the Herdr app, through herdr-core's terminal labels.
-- **Terminal:** the terminal takes the size of the viewer that last typed in it or resized it, and
-  the browser keeps the scrollback, 10 MB of it for each terminal unless Settings > Terminal >
-  Scrollback says otherwise (2 to 50 MB, for terminals opened after the change). Each attach starts
-  with all the history herdr-core keeps for the terminal, up to its last 10,000 lines; a second
-  device that opens a pane already open elsewhere starts with its newest 128 KB.
+- **Terminal:** the terminal takes the size of the viewer that last typed in it, pressed the mouse in
+  it or resized it, and the browser keeps the scrollback, 10 MB of it for each terminal unless
+  Settings > Terminal > Scrollback says otherwise (2 to 50 MB, for terminals opened after the
+  change). Each attach starts with all the history herdr-core keeps for the terminal, up to its last
+  10,000 lines; a second device that opens a pane already open elsewhere starts with its newest
+  128 KB.
 - **Chat:** while a line the terminal wrapped is on screen, a grey suggestion Claude Code or Hermes
   leaves in an empty input box reads as typed text, and a send waits for you to confirm it. pi's
   chat needs the pi extension ([Supported agents](#supported-agents)); agents whose chat needs
@@ -871,8 +872,12 @@ See [INSTALL.md](../INSTALL.md#2-choose-the-install-method).
 - **Worktrees:** Ovis can manage worktrees when it owns the local core's layout.
 - **Other machines:** each machine the core reaches (`hc machine add vps`, or added in the Herdr
   app) is a PC of its own in the sidebar, reached through this PC's core with nothing of Ovis
-  installed on it. Its files are read there, as its user; diffs, git, file search and editing are
-  not offered for it. Temporary machines (`hc machine add --temp`) are not shown.
+  installed on it. You can use its terminals, start the agents it has, and attach pictures and files
+  of up to 32 MB, which land on that machine; its worktrees stand under their repository. Its files
+  open where Ovis runs on it too, which decides what may be read there. Chat shows the text of an
+  agent's terminal, as the conversation is kept on that machine. Earlier sessions, a first message
+  for a new agent, new worktrees, changes, file search and editing are not offered for it. Temporary
+  machines (`hc machine add --temp`) are not shown.
 
 ## Configuration
 
@@ -888,6 +893,7 @@ The `HERDR_WEB_*` names these settings had before Ovis took its name (`HERDR_WEB
 | `OVIS_LAN_HTTPS_PORT` | unset (off) | Opens an HTTPS listener on this port for devices on the same network, beside the main one; only the token or a paired device gets in there (see [On your LAN over HTTPS](#on-your-lan-over-https)) |
 | `OVIS_LAN_HTTPS_HOST` | unset (every private IPv4 address) | The one IPv4 address that listener binds instead; `0.0.0.0` only when written |
 | `OVIS_LAN_HTTPS_CERT`, `OVIS_LAN_HTTPS_KEY` | unset (self-signed, kept in the state dir) | PEM files of your own certificate and key for that listener, for example from a local CA; set both or neither |
+| `OVIS_BROWSER_WINDOW` | unset (off) | Linux: `1` runs the browser that agents use with windows, on a virtual screen that nobody sees, as some sites refuse a headless one. Needs Xvfb (`apt install xvfb`, `dnf install xorg-x11-server-Xvfb` or `pacman -S xorg-server-xvfb`); without it the browser stays headless |
 | `OVIS_CSP` | unset (enforced) | `report-only` sends the policy as `Content-Security-Policy-Report-Only`: the browser reports what it would block and the app keeps working |
 | `OVIS_FRAME_ANCESTORS` | unset (`'none'`) | Whitespace-separated `https://` origins (no wildcards, paths or credentials) allowed to frame the app, for example an internal dashboard you control. Invalid values are logged and ignored, so the default `'none'` stays. The owner signed in through `tailscale serve` needs no cookie, so a listed origin frames a signed-in app for them: list only origins you trust as much as this PC |
 | `OVIS_TAILSCALE_OWNER` | this PC's Tailscale login | The Tailscale login that gets in through `tailscale serve` without pairing, at this PC's full tailnet name, its `100.x` address or a local name. Set it on a PC whose Tailscale node is tagged, which has no login of its own |

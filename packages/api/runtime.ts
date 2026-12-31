@@ -79,6 +79,8 @@ export interface Runtime {
   readonly elsewhere?: string;
   /** Runs a program on that machine, as its person, and answers how it ended and what it said, `cut` where that was too much. */
   readonly exec?: (argv: readonly string[]) => Promise<{ code: number | null; out: Buffer; cut: boolean }>;
+  /** Puts a file beside a pane on that machine, and answers its path there. */
+  readonly put?: (pane: string, name: string, file: Uint8Array, access?: AbortSignal) => Promise<string>;
   read(): Promise<Reading>;
   /** null for a pane without an agent. */
   state(pane: string): Promise<State | null>;
@@ -100,8 +102,8 @@ export interface Runtime {
   open(pane: string, wanted: Grid | null, take: boolean): Promise<Terminal>;
   /** Changes the tabs, and answers the pane it made. When it fails, the error says why, for a person. `access` ends when whoever wants it may not any more. */
   change(change: Change, access?: AbortSignal, /** Throws where another one has begun since somebody saw it: asked right before each word of a move. */ still?: () => void): Promise<string | null>;
-  /** The checkouts of the repository a workspace is in. */
-  worktrees?(workspace: string): Promise<Worktree[]>;
+  /** The checkouts of the repository a workspace is in, or of one inside its folder. */
+  worktrees?(workspace: string, repository?: string): Promise<Worktree[]>;
   /** The id it has for a pane itself, where that is not the one it tells. */
   own?(pane: string): string;
   /** The id by which the one is told that the runtime itself has as `own`; none where that is told of another one. */
@@ -116,17 +118,39 @@ export interface Runtime {
   seen(pane: string, since: number | null): Promise<boolean>;
 }
 
-/** Text as a terminal hands on a paste: in its marks, a CR for each line break, and no control character that could end the paste or be a key. */
-export const pasted = (text: string): string =>
-  `\x1b[200~${text.replace(/\r\n?|\n/g, "\r").replace(/[^\P{Cc}\t\r]/gu, "")}\x1b[201~`;
+/** What of a text can be pasted: no control character that could end the paste or be a key. */
+export const typable = (text: string): string => text.replace(/\r\n?/g, "\n").replace(/[^\P{Cc}\t\n]/gu, "");
+/** Text as a terminal hands on a paste: in its marks, and a CR for each line break. */
+export const pasted = (text: string): string => `\x1b[200~${typable(text).replaceAll("\n", "\r")}\x1b[201~`;
+
+/** Which terminal is in a pane. herdr-core counts its terminals anew once it was started anew, so that when it was made tells which one is meant. */
+export const termOf = ({ id, term, made }: Pick<Found, "id" | "term" | "made">): string => `${term ?? id}${made === undefined ? "" : ` ${made}`}`;
+
+/** What is kept of each workspace, for as long as it is that one: a runtime that was started anew gives its id to another, which has none of its terminals. Where none is named nobody can tell, and it stays. */
+export class OfWorkspaces<Kept> {
+  #all = new Map<string, { terms: readonly string[]; kept: Kept }>();
+  /** `first`: what is kept of one that was not there before. */
+  of(id: string, terms: readonly string[], first: () => Kept): Kept {
+    const known = this.#all.get(id), isIt = known && (terms.length === 0 || known.terms.length === 0 || terms.some((term) => known.terms.includes(term)));
+    const { kept } = isIt ? known : { kept: first() };
+    this.#all.set(id, { terms: isIt && terms.length === 0 ? known.terms : terms, kept });
+    return kept;
+  }
+  /** The same of all that are there, by the panes of the runtime. */
+  all(workspaces: readonly Pick<Workspace, "id" | "panes">[], panes: readonly Pick<Found, "id" | "term" | "made">[], first: () => Kept): Kept[] {
+    const terms = new Map(panes.map((pane) => [pane.id, termOf(pane)])), ids = new Set(workspaces.map(({ id }) => id));
+    for (const id of this.#all.keys()) if (!ids.has(id)) this.#all.delete(id);
+    return workspaces.map(({ id, panes }) => this.of(id, panes.flatMap((pane) => terms.get(pane) ?? []), first));
+  }
+}
 
 /** The folder each workspace works in: that of its first terminal, for as long as one of them has it. A tab that is put before the others is no move to another folder. */
 export class Homes {
-  #kept = new Map<string, string>();
-  of(workspace: string, folders: readonly string[]): string {
-    const kept = this.#kept.get(workspace), folder = kept !== undefined && folders.includes(kept) ? kept : folders[0] ?? "";
-    this.#kept.set(workspace, folder);
-    return folder;
+  #kept = new OfWorkspaces<{ folder?: string }>();
+  of(workspace: string, terminals: readonly { term: string; folder: string }[]): string {
+    const kept = this.#kept.of(workspace, terminals.map(({ term }) => term), () => ({}));
+    if (!terminals.some(({ folder }) => folder === kept.folder)) kept.folder = terminals[0]?.folder ?? "";
+    return kept.folder!;
   }
 }
 

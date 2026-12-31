@@ -1860,8 +1860,8 @@ export const WAYS: Ways = {
     await open();
     const again = page.getByRole("alert").getByRole("button", { name: "Try again" });
     await see(again);
-    page.once("framenavigated", () => { pc.lacks = null; });
-    await again.tap();
+    pc.lacksUntilOpened = true;
+    await Promise.all([page.waitForEvent("domcontentloaded"), again.tap()]);
     await see(card(page));
     await see(box(page));
   } },
@@ -1951,8 +1951,8 @@ export const WAYS: Ways = {
     await page.getByRole("link", { name: "Settings" }).first().tap();
     const again = page.getByRole("alert").getByRole("button", { name: "Try again" });
     await see(again);
-    page.once("framenavigated", () => { pc.lacks = null; });
-    await again.tap();
+    pc.lacksUntilOpened = true;
+    await Promise.all([page.waitForEvent("domcontentloaded"), again.tap()]);
     await see(page.getByRole("dialog", { name: "Settings" }).getByText("Appearance").first());
   } },
 
@@ -5733,7 +5733,7 @@ export const WAYS: Ways = {
   "the box says how far the plan is and what runs beside the answer, and a press shows all of it with what failed": { async walk({ page, pc, open }) {
     const now = Date.now(), step = (title: string, state: Step["state"]): Step => ({ title, state, began: state === "open" ? null : now - 150_000, ended: state === "done" ? now - 90_000 : null });
     const task = (id: string, title: string, state: Task["state"]): Task => ({ id, title, state, began: now - 125_000, ended: state === "runs" ? null : now - 60_000 });
-    const tasks = [task("t1", "bun test --watch", "runs"), task("t2", "Read how the till rounds", "runs"), task("t3", "bun run lint", "failed"), task("t4", "Look at the receipts", "done")];
+    const tasks = [task("t1", "bun test --watch", "runs"), task("t2", "Read how the till rounds", "runs"), task("t3", "bun run lint", "failed"), task("t4", "Look at the receipts", "done"), task("t5", "bun run docs", "unknown")];
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });
     pc.work.set("pay", { tasks, plan: [step("Keep the first answer", "done"), step("Refuse another body", "now"), step("Write it down", "open")] });
@@ -5743,8 +5743,10 @@ export const WAYS: Ways = {
     await see(all.getByText(/^running · 2m \d+s$/));
     await see(all.getByText("done · 1m"));
     equal(await all.getByText("bun run lint").count(), 0);
-    await tap(all.getByRole("button", { name: "2 recently ended · 1 failed" }));
+    await tap(all.getByRole("button", { name: "3 recently ended · 1 failed" }));
     await see(all.getByText("failed · 1m 5s"));
+    // that it is over is known of one of which nobody says how
+    await see(all.getByRole("listitem").filter({ hasText: "bun run docs" }).getByText("ended · 1m 5s"));
     await page.keyboard.press("Escape");
     await gone(all);
     // an agent at work writes all the time: it is asked now and then, and once more for the last of it
@@ -6108,6 +6110,7 @@ export const WAYS: Ways = {
     pc.another("pay", talk({ type: "user", text: "Why twice?" }, { type: "text", text: "It was the retry.", ends: true }));
     await open();
     await see(page.getByText("It was the retry."));
+    await see(page.locator(".foot time").last());
     const quote = page.getByRole("button", { name: "Quote", exact: true });
     // down over the time that stands under it, as a mouse is drawn to have all of it
     await until(async () => { await page.evaluate(`(() => { const all = document.createTreeWalker(document.querySelector(".scroller"), NodeFilter.SHOW_TEXT), texts = []; while (all.nextNode()) texts.push(all.currentNode); const from = texts.find((one) => one.data.includes("retry")), last = texts.at(-1); getSelection().setBaseAndExtent(from, 0, last, last.length); })()`); await Bun.sleep(100); return quote.isVisible(); });
@@ -6200,6 +6203,22 @@ export const WAYS: Ways = {
     // WebKit leaves no empty line between two paragraphs
     deepEqual(pc.typed.map((typed) => typed.replace("\n>\n", "\n")), ["pay gets /clear", "pay gets > 원인은 재시도였습니다.\n> 한 번 더 보냅니다.\n왜 재시도?\n\n하나 더\n\n> 고쳤습니다.\n\n"]);
     equal(await chip.count(), 0);
+  } },
+
+  "a formula in a passage is quoted as it was written, alone as well as with the words around it (#5257)": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.another("pay", talk({ type: "text", text: "So:\n\n$$\n  u = 1 % so\n  v = 2\n$$\n\nThe end." }));
+    await open();
+    await see(page.locator(".katex-display .katex"));
+    const quote = page.getByRole("button", { name: "Quote", exact: true }), formula = "> $$\n>   u = 1 % so\n>   v = 2\n> $$";
+    for (const [marked, wanted] of [['document.querySelector(".katex-display .katex-html")', formula], ['document.querySelector(".says:has(.katex)")', `> So:\n${formula}\n> The end.`]] as const) {
+      await box(page).fill("");
+      // what the PC tells may be drawn over what was selected
+      await until(async () => { await page.evaluate(`{ const all = ${marked}; getSelection().setBaseAndExtent(all, 0, all, all.childNodes.length); }`); await Bun.sleep(100); return quote.isVisible(); });
+      await quote.click();
+      // WebKit leaves no empty line between two paragraphs
+      equal((await box(page).inputValue()).replaceAll("\n>\n", "\n"), `${wanted}\n\n`);
+    }
   } },
 
   "two windows that change different settings before either has heard of the other lose none of them": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
@@ -6478,18 +6497,21 @@ export const WAYS: Ways = {
     equal(await page.title() === "1", false);
   } },
 
-  "an answer with a formula in it is copied with its lines, its table and the formula as it was written": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
-    pc.another("count", talk({ type: "user", text: "Why?" }, { type: "text", text: "## What I found\n\nTwo things.\n\nThe area is $a^2$ here.\n\nSee [the guide](https://example.com/b), `https://example.com/a` and `src/pay.ts` for $x$.\n\n- one\n- two\n\n| Step | Before |\n| --- | --- |\n| Install | 41 s |\n\n$$E = mc^2$$\n\nThe end." }));
+  "an answer with a formula in it is copied with its lines, its table and the formula as it was written (#5257)": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.another("count", talk({ type: "user", text: "Why?" }, { type: "text", text: "## What I found\n\nTwo things.\n\nThe area is $a^2$ here.\n\nSee [the guide](https://example.com/b), `https://example.com/a` and `src/pay.ts` for $x$.\n\nOr \\(x\\ \\) with room.\n\n- one\n- two\n\n| Step | Before |\n| --- | --- |\n| Install | 41 s |\n\n$$E = mc^2$$\n\n$$\n  u = 1 % so\n  v = 2\n$$\n\n$$\nw = 3 % too\n$$\n\n$$p = 50\\%$$\n\n```math\n  a = 1\n  b = 2\n```\n\nThe end." }));
     await open("/pane/count");
-    await until(async () => await page.locator(".katex").count() === 3);
+    await until(async () => await page.locator(".katex").count() === 8);
+    // each line keeps its indent and its comment ends with it, also where nothing but the formula is marked
+    const blocks = ["$$E = mc^2$$", "$$\n  u = 1 % so\n  v = 2\n$$", "$$\nw = 3 % too\n$$", "$$p = 50\\%$$", "$$\n  a = 1\n  b = 2\n$$"];
     await page.evaluate(`addEventListener("copy", ({ clipboardData }) => { globalThis.took = clipboardData.getData("text/plain"); });
       { const says = document.querySelector(".says:has(.katex)"); getSelection().setBaseAndExtent(says, 0, says, says.childNodes.length); }`);
     await page.keyboard.press("Control+c");
     const took = await page.evaluate("globalThis.took") as string, lines = took.split(/\n+/).map((line) => line.trim());
-    for (const line of ["What I found", "Two things.", "The area is $a^2$ here.", "See the guide, https://example.com/a and src/pay.ts for $x$.", "one", "two", "Step\tBefore", "Install\t41 s", "$$E = mc^2$$", "The end."]) ok(lines.includes(line), `${line} in ${JSON.stringify(took)}`);
+    for (const line of ["What I found", "Two things.", "The area is $a^2$ here.", "See the guide, https://example.com/a and src/pay.ts for $x$.", "Or \\(x\\ \\) with room.", "one", "two", "Step\tBefore", "Install\t41 s", "$$E = mc^2$$", "The end."]) ok(lines.includes(line), `${line} in ${JSON.stringify(took)}`);
+    for (const block of blocks) ok(took.includes(block), `${block} in ${JSON.stringify(took)}`);
     equal(/MD|CSV/.test(took), false);
     // nothing of it stays on the page, and what is marked stays marked
-    equal(await page.locator(".katex").count(), 3);
+    equal(await page.locator(".katex").count(), 8);
     ok((await page.evaluate("getSelection().toString()") as string).includes("The end."));
     // from one message into the next: those out of sight are not laid out
     await page.evaluate(`{ const all = document.querySelector("[role=log]"); getSelection().selectAllChildren(all); }`);
@@ -6497,9 +6519,11 @@ export const WAYS: Ways = {
     const both = await page.evaluate("globalThis.took") as string;
     for (const line of ["Why?", "The area is $a^2$ here.", "$$E = mc^2$$", "The end."]) ok(both.includes(line), `${line} in ${JSON.stringify(both)}`);
     // a formula alone keeps both its signs
-    await page.evaluate(`{ const maths = document.querySelector(".katex-display .katex-html"); getSelection().selectAllChildren(maths); }`);
-    await page.keyboard.press("Control+c");
-    equal(await page.evaluate("globalThis.took"), "$$E = mc^2$$");
+    for (const [i, block] of blocks.entries()) {
+      await page.evaluate(`{ const maths = document.querySelectorAll(".katex-display .katex-html")[${i}]; getSelection().selectAllChildren(maths); }`);
+      await page.keyboard.press("Control+c");
+      equal(await page.evaluate("globalThis.took"), block);
+    }
   } },
 
   "a screenshot opens as a whole, can be kept, and a press beside it closes it": { async walk({ page, pc, open }) {
