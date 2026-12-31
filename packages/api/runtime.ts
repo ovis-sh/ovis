@@ -136,12 +136,12 @@ export function shellOf(argv: readonly string[]): string | undefined {
   const [first = "", second = ""] = argv.map((word) => word.split(/[\\/]/).at(-1)!);
   return [/^python/.test(first) ? second : first].find((name) => SHELL.test(name))?.replace(/^-/, "");
 }
-/** What a shell does before it takes the first command, or a setting, stands behind these as a word of its own. */
-const BEFORE = /^(?:--(?:rcfile|init-file|init-command)|-C|[-+][oO])$/;
+/** What a shell does before it takes the first command, or a setting, stands behind these as a word of its own. To any but fish `-C` is a setting by itself, and what follows it a script. */
+const BEFORE = /^(?:--(?:rcfile|init-file)|[-+][oO])$/, BEFORE_FISH = /^(?:--init-command|-C)$/;
 /** Whether it is a shell that takes what somebody types, and none that runs a script or a command. */
 export function takesCommands(argv: readonly string[]): boolean {
-  const words = argv.slice(/python[^\\/]*$/.test(argv[0] ?? "") ? 2 : 1);
-  return shellOf(argv) !== undefined && words.every((word, at) => /^[-+]/.test(word) && !/^-(?:[a-z]*c$|-command)/.test(word) || BEFORE.test(words[at - 1] ?? ""));
+  const words = argv.slice(/python[^\\/]*$/.test(argv[0] ?? "") ? 2 : 1), shell = shellOf(argv), before = shell === "fish" ? BEFORE_FISH : BEFORE;
+  return shell !== undefined && words.every((word, at) => /^[-+]/.test(word) && !/^-(?:[a-z]*c$|-command)/.test(word) || before.test(words[at - 1] ?? ""));
 }
 
 /** A path's last part, a Windows path's too. */

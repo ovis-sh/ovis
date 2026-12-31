@@ -132,7 +132,7 @@ export class Questions {
 
   /** The panes whose agent has the terminal no more, by the last look, though what it asked stands there and the runtime calls them by it. */
   readonly stopped = new Set<string>();
-  /** By pane, the program that asked a question when that was first seen there, or all that had the terminal where none goes by the agent's name, and `of` which agent with which mark. */
+  /** By pane, the program that asked a question when that was first seen there, or all that had the terminal where none goes by the agent's name, none where that was a shell, and `of` which agent with which mark. */
   #askers = new Map<string, { of: string; pids: readonly number[] }>();
   /** By pane, the mark with which it is called blocked while its line for messages is there, and since when. */
   #bare = new Map<string, { mark: string; at: number }>();
@@ -145,7 +145,7 @@ export class Questions {
       const state = await this.runtime.state(pane);
       if (!state) return this.stopped.delete(pane), null;
       let screen = await this.runtime.screen(pane);
-      const agent = agentOf(state.agent), shown = agent?.question?.(screen), last = this.#last.get(pane);
+      const agent = agentOf(state.agent), shown = agent?.question?.(screen), last = this.#last.get(pane), had = last !== undefined && last.until > 0;
       // no answer to a question in the agent's own words allows anything: for herdr one that reads the same may have it, unless it had one. One that nobody can read may be to allow
       // something, and the next one look the same: herdr calls its agent blocked at both
       const any = this.writing.has(pane) || (this.runtime.kind === "herdr" && last?.id !== undefined && state.status !== "working" && (last.asked.prose === true || (isUnread(last.asked) && !(last.status === "blocked" && state.status === "blocked"))));
@@ -164,13 +164,18 @@ export class Questions {
       const first = same ? last.first : { mark: state.mark, since: state.status === "blocked" && !state.otherwise ? state.since : null }, kept = this.#last.get(pane);
       const ends = !shown || shown.left === undefined ? undefined : same && shown.left <= (last.asked.left ?? 0) ? last.ends : Date.now() + shown.left * 1_000;
       if (told && said) keep(this.#last, pane, { mark: state.mark, first, ends, asked: told, said, status: state.status, until: Date.now() + UNSEEN_MS });
-      // what comes after a moment without one may be asked anew
-      else if (kept) kept.until = 0;
       // no dialog that is drawn leaves the line for messages there
       const blocked = state.status === "blocked", line = blocked && told !== false && !told && Boolean(agent?.input?.(screen)), early = this.#isEarly(pane, line && !state.otherwise ? state.mark : null);
       const read = told ?? (blocked && !early && !(line && state.otherwise) ? UNREADABLE : null);
-      if (read && await this.#hasLeft(pane, state)) return this.stopped.add(pane), null;
-      this.stopped.delete(pane);
+      // the shell's own lines under it may hide what it asked from the reader: then the runtime alone tells one that was stopped from one that was answered
+      const wasStopped = this.stopped.has(pane), left = read || had || wasStopped ? await this.#hasLeft(pane, state) : false;
+      if (left) return this.stopped.add(pane), null;
+      if (left === null && (read || wasStopped)) throw new Error(`Nobody can tell what has the terminal of ${pane}`);
+      if (left === false) {
+        this.stopped.delete(pane);
+        // what comes after a moment without one may be asked anew
+        if (!(told && said) && kept) kept.until = 0;
+      }
       // it is called blocked also for a question that it goes on without
       if (!read) return { state: blocked ? { ...state, status: state.otherwise ?? "working" } : known(state, agent, screen), agent, screen, early, question: null };
       // where the line for messages is there all the same, a key would go into that: no `screen`
@@ -229,16 +234,17 @@ export class Questions {
   /**
    * Whether the agent that asks was stopped, as with Ctrl+Z, or ended just now. herdr goes on calling the pane by it, what it asked
    * stands on the screen still, and a key would go to its shell or to what runs there by now. herdr-core says by itself that it is
-   * gone, and a console of Windows may name the shell while the agent has it.
+   * gone, and a console of Windows may name the shell while the agent has it. null where it was seen there, or gone, and herdr
+   * does not say just now what is there: no key is to go in on a guess.
    */
-  async #hasLeft(pane: string, { agent: name, mark }: State): Promise<boolean> {
+  async #hasLeft(pane: string, { agent: name, mark }: State): Promise<boolean | null> {
     if (this.runtime.kind !== "herdr" || this.runtime.console) return false;
     const of = `${name} ${mark}`, asker = this.#askers.get(pane), knows = asker?.of === of;
     let front: { pid: number; argv: string[] }[] = [];
     try { ({ processes: front } = await this.runtime.running(pane)); } catch { /* as if it told of none */ }
-    // where it was seen there and herdr does not say just now what is, no key is to go in on a guess
-    if (front.length === 0) { if (knows) throw new Error(`Nobody can tell what has the terminal of ${pane}`); return false; }
-    if (front.every(({ argv }) => takesCommands(argv))) return true;
+    if (front.length === 0) return knows || this.stopped.has(pane) ? null : false;
+    // gone is gone, whoever saw it ask: under the same mark it is back only once a program of its name is
+    if (front.every(({ argv }) => takesCommands(argv))) { if (!knows) keep(this.#askers, pane, { of, pids: [] }); return true; }
     if (knows && front.some(({ pid }) => asker.pids.includes(pid))) return false;
     // what somebody started there meanwhile is not it, unless that is the agent again
     const own = front.filter(({ argv }) => goesBy([name, agentOf(name)?.id ?? name], argv));
