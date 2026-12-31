@@ -840,7 +840,7 @@ export const FILE_WAYS: Ways = {
     const { y, height } = (await image.boundingBox())!;
     ok(y >= 0 && y + height <= room.height, JSON.stringify([y, height]));
   } },
-  "whatever a swipe led to is seen alone once it has come to rest, and the one beside it lies over it in no picture (#NEW)": { size: { width: 1700, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk(given) {
+  "whatever a swipe led to is seen alone once it has come to rest, and the one beside it lies over it in no picture (#8955)": { size: { width: 1700, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk(given) {
     const { page } = given, { box, goes } = await pictures(given);
     await goes("b.svg");
     await see(box.getByRole("img", { name: "b.svg" }));
