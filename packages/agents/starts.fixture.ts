@@ -45,6 +45,11 @@ export const FED: Readonly<Record<string, readonly Command[]>> = {
   claude: [["claude", "--output-format", "stream-json", "--input-format", "stream-json", "--setting-sources=", "--permission-mode", "dontAsk", "--resume=01a11758-0000-7000-8000-000000000000", "--fork-session"], ["node", "/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js", "--output-format", "stream-json", "--input-format=stream-json"], ["claude", "mcp", "serve"]],
   codex: [["codex", "app-server"], ["/usr/local/lib/node_modules/@openai/codex/vendor/codex", "mcp-server"]],
 };
+/** By agent, the words that have it do so, wherever its own command has its options. */
+export const SERVES: Readonly<Record<string, readonly Command[]>> = {
+  claude: [["mcp", "serve"], ["--input-format", "stream-json"], ["--input-format=stream-json"]], codex: [["app-server"], ["mcp-server"]],
+  agy: [["--input-format", "stream-json"]], devin: [["acp"]], hermes: [["acp"]], muse: [["serve"]], opencode: [["serve"]], pi: [["--mode", "rpc"]], omo: [["--mode=rpc"]],
+};
 /** What may work there beside the agent that has the terminal. */
 export const BESIDE: readonly Command[] = [...Object.values(FED).flat(), ["node", "/srv/mcp/server.js"], ["rg", "claude"]];
 

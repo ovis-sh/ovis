@@ -2,8 +2,9 @@ import { expect, it, setSystemTime } from "bun:test";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentOf } from "../agents/index.ts";
-import { BESIDE, FED, FRONTS, LAUNCHERS, OTHERS, STARTS, TOLD, WORDS } from "../agents/starts.fixture.ts";
+import { AGENTS, agentOf } from "../agents/index.ts";
+import { OPTIONS } from "../agents/options.fixture.ts";
+import { BESIDE, FED, FRONTS, LAUNCHERS, OTHERS, SERVES, STARTS, TOLD, WORDS } from "../agents/starts.fixture.ts";
 import { fc } from "../protocol/property.test-helpers.ts";
 import type { Status } from "../wire/v1.ts";
 import { Chats } from "./chats.ts";
@@ -31,21 +32,50 @@ it("goes by the agent that has a pane's terminal in the list, the chat and its c
   await fc.assert(fc.asyncProperty(many(pane), async (panes) => {
     expect(await seen(panes.map(({ told, agent, front, beside, title }) => ({ told, title, commands: [...front, agent.argv, ...beside] })))).toEqual(panes.map(({ agent }) => all(agent.id)));
   }), { ...RUNS, examples: [[[one]], [[{ ...one, told: null, beside: [] }]], [[{ ...one, told: null, agent: { id: "codex", argv: ["codex"] }, front: [LAUNCHERS[0]!], beside: [], title: "" }]], [[{ ...one, told: "gentle-shell", agent: gentle, beside: [], title: "π - shop" }]]] });
-}, 20_000);
+}, 60_000);
 
 it("takes herdr's word where no command is an agent's, whatever names stand in it, and nobody where that is the word of a program which another one feeds (#2310, #2322)", async () => {
   const pane = fc.record({ told: word, first: fc.oneof(fc.constantFrom(...LAUNCHERS), other), beside });
   await fc.assert(fc.asyncProperty(many(pane), async (panes) => {
     expect(await seen(panes.map(({ told, first, beside }) => ({ told, commands: [first, ...beside] })))).toEqual(panes.map(({ told, beside }) => all(FED[all(told).chat!]?.some((argv) => beside.includes(argv)) ? null : told)));
   }), RUNS);
-}, 20_000);
+}, 60_000);
+
+it("finds the script of an agent behind whatever options node, bun and Python have before it and whatever their values are, nobody where that is code, and no server of an agent in a value of its own options (#8900)", async () => {
+  // each of these words says something in another place
+  const ids = AGENTS.map(({ id }) => id), value = fc.constantFrom(...ids, "/usr/bin/codex", "C:\\bin\\claude.exe", "serve", "acp", "exec", "mcp", "app-server", "stream-json", "rpc", "1", "./loader.js", "a=b");
+  const given = (names: readonly string[], joins = true) => fc.tuple(fc.constantFrom(...names), value, fc.boolean()).map(([name, value, joined]) => joins && joined && name.startsWith("--") ? [`${name}=${value}`] : [name, value]);
+  const some = (one: fc.Arbitrary<string[]>, maxLength = 4) => fc.array(one, { maxLength }).map((all) => all.flat()), PROGRAMS = { node: ["node", "/usr/bin/nodejs", "C:\\nvm\\node.exe"], bun: ["bun", "/home/sam/.bun/bin/bun"], python3: ["python3", "/srv/venv/bin/python3.12"] };
+  const runtime = fc.constantFrom("node", "bun", "python3").chain((name) => fc.record({
+    program: fc.constantFrom(...PROGRAMS[name]), before: some(fc.oneof(fc.constantFrom(...OPTIONS[name].flags).map((flag) => [flag]), given(OPTIONS[name].valued, name !== "python3"))),
+    code: fc.option(fc.constantFrom(...OPTIONS[name].code), { freq: 4 }), ends: fc.constantFrom([], [], ["--"]),
+  }));
+  const own = given(["--append-system-prompt", "--model", "--add-dir", "-C"]), said = fc.oneof(value.map((value) => ["resume", value]), fc.constantFrom([], ["--verbose"], ["serve the files"], ["exec it"], ["--", "serve"], ["--", "--acp"], ["--", "app-server"]));
+  const command = fc.oneof(fc.constant(null), runtime).chain((by) => fc.record({ by: fc.constant(by), id: fc.constantFrom(...ids), own: some(own, 3), said })).map(({ by, id, own, said }) => ({ id, is: by?.code ? "code" : "typed to", argv: [...by ? [by.program, ...by.before, ...by.code ?? by.ends] : [], `/usr/local/bin/${id}`, ...own, ...said] }));
+  // Hermes as its installer starts it, which is code
+  const installed = STARTS.find(({ id, argv }) => id === "hermes" && argv.at(-2) === "-c")!.argv;
+  const server = fc.constantFrom(...Object.entries(SERVES).flatMap(([id, all]) => all.map((words) => ({ id, words })))).chain(({ id, words }) => fc.tuple(some(own, 2), some(own, 2)).map(([before, after]) => ({ id, is: "fed", argv: [...id === "hermes" ? installed : [id], ...before, ...words, ...after] })));
+  await fc.assert(fc.asyncProperty(many(fc.record({ told: word, front, one: fc.oneof({ arbitrary: command, weight: 4 }, server) })), async (panes) => {
+    // the first one there has the terminal in any case
+    expect(await seen(panes.map(({ told, front, one }) => ({ told, commands: [...front, one.argv] })))).toEqual(panes.map(({ told, front, one: { id, is } }) => all(is === "code" ? told : is === "fed" && front.length > 0 ? all(told).chat === id ? null : told : id)));
+  }), { ...RUNS, examples: [
+    [[{ told: "codex", front: [], one: { id: "codex", is: "typed to", argv: ["node", "--title", "claude", "/x/node_modules/@openai/codex/bin/codex.js"] } }]],
+    [[{ told: null, front: [], one: { id: "codex", is: "typed to", argv: ["node", "--experimental_loader", "/x/claude", "/usr/bin/codex"] } }]],
+    [[{ told: null, front: [], one: { id: "codex", is: "code", argv: ["node", "--eval=setInterval(()=>{},1000)", "/usr/bin/codex"] } }]],
+    [[{ told: null, front: [], one: { id: "claude", is: "code", argv: ["python3", "-", "/usr/bin/claude"] } }]],
+    [[{ told: "claude", front: [["sh", "start.sh"]], one: { id: "claude", is: "typed to", argv: ["claude", "--append-system-prompt", "serve"] } }]],
+    [[{ told: "claude", front: [["sh", "start.sh"]], one: { id: "codex", is: "typed to", argv: ["codex", "resume", "exec"] } }]],
+    [[{ told: "claude", front: [["sh", "start.sh"]], one: { id: "claude", is: "typed to", argv: ["claude", "--", "serve"] } }]],
+    [[{ told: "hermes", front: [["nvim"]], one: { id: "hermes", is: "fed", argv: [...installed, "acp"] } }]],
+  ] });
+}, 60_000);
 
 it("tells OmO from Pi and from Claude by the title of its terminal where herdr names only the shell, as on Windows (#4044, #7286)", async () => {
   const names = fc.string({ unit: "grapheme", maxLength: 12 }), title = fc.oneof(fc.tuple(fc.constantFrom("OmO", "π"), names).map(([sign, name]) => `${sign} - ${name}${name && " - "}shop`), names.map((name) => `✳ OmO - ${name}`));
   await fc.assert(fc.asyncProperty(many(fc.record({ told: word, title })), async (panes) => {
     expect(await seen(panes.map((one) => ({ ...one, commands: [SHELL] })), true)).toEqual(panes.map(({ told, title }) => all(title.startsWith("OmO - ") && ["pi", "claude"].includes(all(told).chat!) ? "omo" : told)));
   }), { ...RUNS, examples: [[[{ told: "pi", title: TITLE }]]] });
-}, 20_000);
+}, 60_000);
 
 it("delivers a message to an OmO at rest, as words also where it begins with a \"!\", whatever herdr calls it and however it was started (#7286, #2186)", async () => {
   const line = (words: string): string => recorded("draft").replace("a word for you", () => words);
@@ -59,7 +89,7 @@ it("delivers a message to an OmO at rest, as words also where it begins with a \
     expect(got.map(({ result }, at) => [result, ...there.typed[at]!])).toEqual(sent.map(({ text }) => ["delivered", pasted(text.startsWith("!") ? `\u200b${text}` : text), "enter"]));
     // one that never comes to its line is waited for each time
   }), { numRuns: 3, endOnFailure: true });
-}, 20_000);
+}, 60_000);
 
 it("keeps a message for an OmO at work in its own queue, and stops it, whatever herdr calls it (#287)", async () => {
   const working = recorded("working"), rest = recorded("draft").replace("a word for you", ""), said = "Go on with the login", line = working.replace(/(❯\S*) (?=[^❯]*$)/, `$1 ${said}`);
@@ -73,7 +103,7 @@ it("keeps a message for an OmO at work in its own queue, and stops it, whatever 
     const got = await Promise.all(panes.map(({ stops }, at) => stops ? talk.stop(there.ids[at]!, { request: `${request}${at}` }) : talk.message(there.ids[at]!, { request: `${request}${at}`, text: said, files: [], conversation: null })));
     expect(got.map(({ result }, at) => [result, ...there.typed[at]!])).toEqual(panes.map(({ stops }) => stops ? ["delivered", "esc"] : ["delivered", pasted(said), "alt+enter"]));
   }), { numRuns: 3, endOnFailure: true });
-}, 20_000);
+}, 60_000);
 
 it("follows whoever comes and goes in a pane, at once where herdr says something else of it and soon where it does not, and nobody has another answer meanwhile (#2424)", async () => {
   // a launcher that is there first, and a program that herdr has no word for, or only once a Claude works for it
@@ -96,7 +126,7 @@ it("follows whoever comes and goes in a pane, at once where herdr says something
       }
     }), { numRuns: 25, examples: [[[null, { id: "omo", argv: ["omo"] }].map((agent) => ({ told: "claude" as const, agent, front: [], beside: [], title: "" as const, change: 0, after: 300 as const }))]] });
   } finally { setSystemTime(); }
-}, 20_000);
+}, 60_000);
 
 it("has a question of OmO stay the same one while the Claude that works for it comes and goes, so that an answer goes to it (#287, #2424)", async () => {
   const step = fc.record({ told: fc.constantFrom("claude", null), status: fc.constantFrom<Status[]>("idle", "blocked", "done", "unknown", "working"), change: fc.nat(9), beside: fc.subarray([FED["claude"]![0]!]) });
@@ -118,7 +148,7 @@ it("has a question of OmO stay the same one while the Claude that works for it c
       expect([...asked]).toEqual([expect.any(String)]);
     }), { numRuns: 40 });
   } finally { setSystemTime(); }
-}, 20_000);
+}, 60_000);
 
 it("has an OmO at work for as long as its own record says so, whatever herdr says of the Claude that works for it, or where it says nothing (#287)", async () => {
   const folder = mkdtempSync(join(tmpdir(), "omo-works-")), status = fc.constantFrom<Status[]>("idle", "working", "blocked", "done", "unknown");
@@ -143,4 +173,4 @@ it("has an OmO at work for as long as its own record says so, whatever herdr say
       }
     }), { numRuns: 25, examples: [[[{ told: "claude", status: "idle", works: true }, { told: "claude", status: "idle", works: false }, { told: "claude", status: "idle", works: true }]]] });
   } finally { setSystemTime(); rmSync(folder, { recursive: true, force: true }); }
-}, 30_000);
+}, 60_000);

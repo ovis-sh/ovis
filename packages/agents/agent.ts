@@ -20,7 +20,7 @@ export interface Agent {
   name: string;
   /** The names herdr, herdr-core and the Herdr app have for it, and it for itself, where they differ from `id`. */
   reportedAs?: readonly string[];
-  /** The path of its program or script (`programIn`), where an install gives that file none of these names. */
+  /** The path of its program or script (`commandIn`), where an install gives that file none of these names. */
   program?: RegExp;
   /** Whether this command is it, where only more of that tells. */
   isIt?(argv: readonly string[]): boolean;

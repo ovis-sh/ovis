@@ -16,7 +16,7 @@ import { omo } from "./omo/agent.ts";
 import { omp } from "./omp/agent.ts";
 import { opencode } from "./opencode/agent.ts";
 import { pi } from "./pi/agent.ts";
-import { isFed, isTypedTo, programIn } from "./program.ts";
+import { commandIn, isFed, isTypedTo } from "./program.ts";
 
 /** Every agent with a folder here: a new one is its folder and its line. */
 export const AGENTS: readonly Agent[] = [claude, codex, cursor, copilot, grok, agy, opencode, pi, omp, omo, hermes, devin, gjc, kimi, muse, gemini, dsh];
@@ -28,7 +28,7 @@ export const agentOf = (name: string): Agent | undefined => byName.get(name);
 
 /** The agent that this command is, whoever installed it. npm gives its scripts an ending; any other file with one is somebody's own. */
 function runBy(argv: readonly string[]): Agent | undefined {
-  const path = programIn(argv), file = path.slice(path.lastIndexOf("/") + 1).replace(/\.(?:exe|cmd)$/i, "").replace(path.includes("/node_modules/") ? /\.[cm]?js$/ : "", "");
+  const { path } = commandIn(argv), file = path.slice(path.lastIndexOf("/") + 1).replace(/\.(?:exe|cmd)$/i, "").replace(path.includes("/node_modules/") ? /\.[cm]?js$/ : "", "");
   return byName.get(file.toLowerCase()) ?? AGENTS.find((agent) => agent.program?.test(path) || agent.isIt?.(argv));
 }
 
