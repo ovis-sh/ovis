@@ -43,7 +43,7 @@ async function hears(next: Next, types: boolean, socket: boolean) {
   return heard;
 }
 
-it("tells a device that may only watch of no pull request, of this PC or of one behind it, however it listens and whenever one comes, and of all else what the others hear", async () => {
+it("tells a device that may only watch of no pull request, of this PC or of one behind it, however it listens and whenever one comes, and of all else what the others hear (#8987)", async () => {
   const known = new Map<string, Pick<Workspace, "pulls" | "base">>();
   using _place = spyOn(Pulls.prototype, "place").mockImplementation((workspaces) => workspaces.map((one) => ({ ...one, ...known.get(one.id) })));
   await fc.assert(fc.asyncProperty(fc.array(step, { minLength: 1, maxLength: 5 }), fc.boolean(), async (steps, socket) => {

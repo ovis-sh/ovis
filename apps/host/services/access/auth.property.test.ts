@@ -29,7 +29,7 @@ const cookie: fc.Arbitrary<Cookie> = fc.oneof(
 );
 const header = (cookies: readonly Cookie[]): string => cookies.map(({ name, of, value }) => `${name}=${of === "watch" || of === "drive" ? own[of] : value}`).join("; ");
 
-it("knows who asks by their own cookie, whatever else comes under its name and wherever that stands, and nobody by what is not theirs", async () => {
+it("knows who asks by their own cookie, whatever else comes under its name and wherever that stands, and nobody by what is not theirs (#8987)", async () => {
   await fc.assert(fc.asyncProperty(fc.array(cookie, { maxLength: 8 }), async (cookies) => {
     // so many wrong ones from one address have to wait, and all of these come from this one
     forgetAuthAttempts();

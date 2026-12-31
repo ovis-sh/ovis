@@ -29,7 +29,7 @@ let resolve: Mock<typeof names.resolve>, service: Mock<typeof fetch>;
 beforeAll(() => { resolve = spyOn(names, "resolve"); service = spyOn(globalThis, "fetch"); });
 afterAll(() => { resolve.mockRestore(); service.mockRestore(); });
 
-it("sends to the address that a device named nowhere but to where its name leads on the internet, and nothing at all where any of that is in the PC's own network", async () => {
+it("sends to the address that a device named nowhere but to where its name leads on the internet, and nothing at all where any of that is in the PC's own network (#8987)", async () => {
   await fc.assert(fc.asyncProperty(fc.array(place, { maxLength: 4 }), fc.nat(4), said, async (places, away, { scheme, user, host, port, rest, named }) => {
     const went: { at: string; init: BunFetchRequestInit }[] = [];
     let asked = 0;

@@ -22,7 +22,7 @@ const signIn = fc.record({ path: fc.constantFrom(...SIGN_INS), account: fc.oneof
 const WAYS = ["whole", "home", "from the project", "with a detour", "a link", "a linked folder"] as const, way = fc.constantFrom(...WAYS.slice(0, WINDOWS ? 4 : 6));
 const how = fc.constantFrom({}, { download: true }, { range: "bytes=0-3" }, { anyLetters: true });
 
-it("opens no sign-in of any account in either viewer, however its path is written and whatever part is asked for, and in a project any file of such a name", async () => {
+it("opens no sign-in of any account in either viewer, however its path is written and whatever part is asked for, and in a project any file of such a name (#8987)", async () => {
   let runs = 0;
   await fc.assert(fc.asyncProperty(signIn, way, how, async (path, way, how) => {
     const file = join(root, path), shop = join(root, `shop${++runs}`), put = (path: string): void => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, '{"token":"mine"}'); };
