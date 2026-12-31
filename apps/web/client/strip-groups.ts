@@ -13,17 +13,16 @@ export interface StripPc { pc: PcView; projects: readonly StripProject[] }
 /**
  * Every shown PC's panes grouped by project (a workspace with its worktrees, pinned first),
  * matching the order and grouping of the open list. One in which the plugin omo-herdr-dag draws the jobs of
- * the OmO beside it is there only for who is in it (`chosen`), as the tabs count it only for them.
+ * the OmO before it is there only for who is in it (`chosen`), as the tabs count it only for them.
  */
 export function stripPcs(pcs: readonly PcView[], chosen?: string): StripPc[] {
   const pins = pinsIn(pcs);
   return shownOf(pcs).flatMap((pc) => {
     const pinned = pins.flatMap(({ on, kind, id }) => on === pc && kind === "workspace" ? [id] : []);
     const listed = workspacesOf(pc).filter((workspace) => panesOf(pc, workspace).length > 0);
-    const projects = pinnedFirst(treeOf(listed), pinned).flatMap(({ workspace, under }): StripProject[] => {
-      const items = [workspace, ...under].flatMap((one) => panesOf(pc, one).map((pane) => ({ workspace: one, pane, key: `${pc.address}|${pane.id}` })).filter(({ pane, key }, _, all) => pane.agent || !pane.title.startsWith("DAG · ") || key === chosen || all.length === 1));
-      return items.length > 0 ? [{ workspace, under, items }] : [];
-    });
+    const projects = pinnedFirst(treeOf(listed), pinned).map(({ workspace, under }): StripProject => ({
+      workspace, under, items: [workspace, ...under].flatMap((one) => panesOf(pc, one).map((pane) => ({ workspace: one, pane, key: `${pc.address}|${pane.id}` })).filter(({ pane, key }, at) => !at || pane.agent || !pane.title.startsWith("DAG · ") || key === chosen)),
+    }));
     return projects.length > 0 ? [{ pc, projects }] : [];
   });
 }

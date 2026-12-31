@@ -13,13 +13,17 @@ const graph = fc.stringMatching(/^[0-9a-f]{8}$/).map((id) => ({ title: `DAG · $
 const pane = fc.oneof(graph, title.map((title) => ({ title, agent: null })), fc.oneof(title, fc.constant("DAG · research")).map((title) => ({ title, agent: { id: "omo", name: "OmO" } })));
 const isGraph = ({ title, agent }: { title: string; agent: object | null }): boolean => agent === null && /^DAG · [0-9a-f]{8}$/.test(title);
 
-test("the folded strip has each pane, but for the one in which OmO's graph is drawn beside another, as long as nobody is in that (#447)", () => {
+test("the folded strip has each pane, but for one behind another in which OmO's graph is drawn, as long as nobody is in that, and leaves out no workspace (#447)", () => {
   fc.assert(fc.property(fc.array(fc.array(pane, { minLength: 1, maxLength: 4 }), { minLength: 1, maxLength: 3 }), fc.nat(3), fc.nat(5), (workspaces, w, p) => {
     const chosen = `|w${w}p${p}`, name = (w: number, p: number): string => `w${w}p${p}`;
     const entities: Entity[] = [{ kind: "pc", workspaces: workspaces.map((_, w) => `w${w}`) } as unknown as Entity, ...workspaces.flatMap((panes, w): Entity[] => [
       { kind: "workspace", id: `w${w}`, name: `shop ${w}`, panes: panes.map((_, p) => name(w, p)), tabs: [`t${w}`] }, ...panes.map((one, p): Entity => ({ kind: "pane", id: name(w, p), status: "idle", folder: "/shop", ...one })),
     ])];
     const pc: PcView = { id: null, address: "", name: "", connection: "live", brief: false, seen: 1, watch: false, entities: new Map(entities.map((one) => [one.kind === "pc" ? "pc" : `${one.kind}:${one.id}`, one])) };
-    expect(stripPcs([pc], chosen).flatMap(({ projects }) => projects.flatMap(({ items }) => items.map(({ key }) => key)))).toEqual(workspaces.flatMap((panes, w) => panes.flatMap((one, p) => isGraph(one) && panes.length > 1 && `|${name(w, p)}` !== chosen ? [] : [`|${name(w, p)}`])));
-  }), { examples: [[[[{ title: "Order", agent: { id: "omo", name: "OmO" } }, { title: "DAG · 01a10998", agent: null }]], 0, 0]] });
+    expect(stripPcs([pc], chosen).flatMap(({ projects }) => projects.flatMap(({ items }) => items.map(({ key }) => key)))).toEqual(workspaces.flatMap((panes, w) => panes.flatMap((one, p) => isGraph(one) && p > 0 && `|${name(w, p)}` !== chosen ? [] : [`|${name(w, p)}`])));
+  }), { examples: [
+    [[[{ title: "Order", agent: { id: "omo", name: "OmO" } }, { title: "DAG · 01a10998", agent: null }]], 0, 0],
+    // each OmO is closed by now
+    [[[{ title: "DAG · 01a10998", agent: null }, { title: "DAG · 5b0c77de", agent: null }], [{ title: "shop", agent: null }]], 1, 0],
+  ] });
 });
