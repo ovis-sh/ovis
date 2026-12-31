@@ -258,7 +258,7 @@ Answers:
   address on a home network is allowed; over Tailscale, `https` and the Ovis relay it is
   encrypted; the usage counts go to the developer over `https`).
 - *Do you provide a way for users to request that their data is deleted?* **Yes**: Delete account
-  in the app (Devices > Account) erases the account and everything the account service keeps under
+  in the app (first screen > Manage account) erases the account and everything the account service keeps under
   it; the delete-account URL Play asks for is `https://ovis.sh/privacy/#account`. What goes to the
   PC is kept on the user's own computer, and the usage counts hold no account or contact to find
   a person by.
