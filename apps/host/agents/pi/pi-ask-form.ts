@@ -22,7 +22,7 @@ export async function piAskForm(pane: string): Promise<Form | null> {
     asked: {
       // pi-ask calls one without a name by its number, which its place says as well
       text: card.question, about: flow.title || null, ...label && label !== `Q${step + 1}` && { topic: label }, ...placed(step + 1, flow.questions.length),
-      many: card.multi_select, write: true, optional: true, prose: true, ...card.can_step_back && { back: "left" }, ...(given.length > 0 || own) && { given: { options: given.map((at) => String(at + 1)), text: own ?? null } },
+      many: card.multi_select, write: true, optional: true, prose: true, ...step + 1 < flow.questions.length && { kept: true }, ...card.can_step_back && { back: "left" }, ...(given.length > 0 || own) && { given: { options: given.map((at) => String(at + 1)), text: own ?? null } },
       // the last one is for own words
       options: card.options.slice(0, -1).map(({ label, description }, at) => ({ id: String(at + 1), label, detail: description })),
     },

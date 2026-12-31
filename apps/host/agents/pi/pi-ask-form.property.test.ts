@@ -31,7 +31,7 @@ const isTaken = (questions: readonly PiAskQuestion[], answers: Record<string, Pi
 });
 const recordedForm = { title: recorded.started.title, questions: recorded.started.questions as PiAskQuestion[] };
 
-it("asks each question of pi-ask's form on a card with all that it says, whatever the runtime calls its agent, and brings pi-ask what was answered there without a key (#2218)", async () => {
+it("asks each question of pi-ask's form on a card with all that it says, whatever the runtime calls its agent, and brings pi-ask what was answered there without a key, together with the last answer as each card before that says (#2218, #NEW)", async () => {
   await withPiAsk(async (pane) => {
     let status: State["status"] = "idle", forms = 0;
     const typed: Input[] = [], none = (): never => { throw new Error("Nobody asks for this"); };
@@ -58,6 +58,8 @@ it("asks each question of pi-ask's form on a card with all that it says, whateve
         expect([question!.topic, question!.place, question!.back !== undefined]).toEqual([label === `Q${step + 1}` ? undefined : label, all.length > 1 ? `${step + 1}/${all.length}` : undefined, step > 0]);
         expect(question!.options).toEqual(options.map(({ label, recommended, description, preview }, i) => ({ id: String(i + 1), label: recommended ? `${label} (Recommended)` : label, detail: [description, preview].filter(Boolean).join("\n") || null })));
         expect(question!.given).toEqual(before && { options: (before.values ?? []).map((value) => String(options.findIndex((option) => option.value === value) + 1)), text: before.customText ?? null });
+        // so "delivered" is no word of pi-ask's before the last one
+        expect([question!.kept, pane.bridge.submits.length]).toEqual([step + 1 < all.length ? true : undefined, 0]);
         // the one before has gone by, and takes nothing any more
         if (past) expect(await answer(past, [], "Too late")).toBe("gone");
         if (move === "back") {

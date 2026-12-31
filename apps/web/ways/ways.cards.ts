@@ -97,13 +97,14 @@ export const CARD_WAYS: Ways = {
     }
   } },
 
-  "what an answer comes to stands under it line by line, as in the preview of pi-ask's (#2218)": { async walk({ page, pc, open }) {
+  "what an answer comes to stands under it line by line, as in the preview of pi-ask's, and a card says where its answer is kept until the last one (#2218)": { async walk({ page, pc, open }) {
     const preview = "Pi's `ask_user` questions show as cards.\n+-----+\n| 1/3 |\n+-----+", question = asks("q2", "Which release note tone?", "Short", "Long");
     pc.gone("question:q1");
-    pc.put({ ...question, options: question.options.map((option, i) => ({ ...option, detail: i === 0 ? preview : null })) });
+    pc.put({ ...question, kept: true, options: question.options.map((option, i) => ({ ...option, detail: i === 0 ? preview : null })) });
     await open();
     await see(card(page).getByText("Which release note tone?"));
     deepEqual((await card(page).locator(".option small").first().innerText()).split("\n"), preview.replaceAll("`", "").split("\n"));
+    await see(card(page).getByText("Your answers go in together, once the last question is answered."));
   } },
 
   "nothing is drawn of what stands in a question, though the chat over it has the same drawn: its code is there, as in the terminal (#2320)": { async walk({ page, pc, open }) {
