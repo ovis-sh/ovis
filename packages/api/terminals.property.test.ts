@@ -13,15 +13,16 @@ const folder = mkdtempSync(join(tmpdir(), "visits-")), file = join(folder, "size
 afterAll(() => { rmSync(folder, { recursive: true, force: true }); });
 beforeEach(() => { jest.useFakeTimers(); });
 afterEach(() => { jest.useRealTimers(); });
+const turns = async (count: number): Promise<void> => { for (let turn = 0; turn < count; turn++) await Promise.resolve(); };
 /** What was begun is over but for what waits for a time. */
-const settled = async (): Promise<void> => { for (let turn = 0; turn < 60; turn++) await Promise.resolve(); };
+const settled = (): Promise<void> => turns(120);
 
 /** A page on a device: the size it has room for, which no other one has; whether somebody was at it since it came; and whether its PC still has it for one that nobody is at. */
 interface Page { name: string; grid: Grid; fit: "always" | "alone" | null; wish: number; at: boolean; behind: boolean; wired: Wired | null; lost: number }
 
 type Does = "is lost" | "is back" | "leaves" | "is come to" | "is typed into" | "is turned" | "is to fit" | "is to yield" | "wants none";
 /** What happens. `soon`: the next thing comes before anything was done about it. `own`: whether the PC itself has a window open on the terminal; `anew`: the same by the time that another server begins. */
-type Step = { opens: number; fit: "always" | "alone"; here: boolean; soon: boolean } | { of: number; does: Does; here: boolean; soon: boolean } | { own: boolean } | { anew: boolean } | { waits: number };
+type Step = { opens: number; fit: "always" | "alone"; here: boolean; soon: boolean } | { of: number; does: Does; here: boolean; soon: boolean } | { own: boolean } | { anew: boolean; soon?: boolean } | { waits: number };
 
 /**
  * One terminal, and those who look at it. The PC may have a window of its own open on it, as herdr has, or a program that
@@ -62,7 +63,8 @@ class Visit {
       look: (reader) => { this.#readers.add(reader); reader.screen(this.#size()); reader.shown(); return { read() {}, leave: () => void this.#readers.delete(reader) }; },
       type: async () => { if (this.kind === "herdr-core") give(wanted, this.#taken); }, size: give, leave: async () => { give(null); },
     };
-    const own = this.#terminals = new Terminals({ kind: this.kind, watched: async () => this.own !== null, read: async () => ({ panes: [{ id: "p" }] }), open: async (_: string, grid: Grid | null) => { give(grid); return terminal; } } as unknown as Runtime, new Turns(), undefined, file);
+    // herdr takes its time to say so, and meanwhile anything may happen
+    const own = this.#terminals = new Terminals({ kind: this.kind, watched: async () => { const { own } = this; await turns(10); return own !== null; }, read: async () => ({ panes: [{ id: "p" }] }), open: async (_: string, grid: Grid | null) => { give(grid); return terminal; } } as unknown as Runtime, new Turns(), undefined, file);
   }
   end(): void { for (const page of this.pages) page?.wired?.close(1000); this.#terminals.stop(); }
 
@@ -136,7 +138,7 @@ const device = fc.nat({ max: 2 }), soon = fc.boolean(), here = fc.boolean();
 const step: fc.Arbitrary<Step> = fc.oneof(
   { weight: 3, arbitrary: fc.record({ opens: device, fit: fc.constantFrom("always" as const, "always" as const, "alone" as const), here, soon }) },
   { weight: 5, arbitrary: fc.record({ of: device, does: fc.constantFrom<Does>("is lost", "is back", "is back", "leaves", "is come to", "is typed into", "is turned", "is to fit", "is to yield", "wants none"), here, soon }) },
-  { weight: 2, arbitrary: fc.record({ own: fc.boolean() }) }, { weight: 1, arbitrary: fc.record({ anew: fc.boolean() }) }, { weight: 1, arbitrary: fc.record({ waits: fc.constantFrom(2_000, 16_000) }) },
+  { weight: 2, arbitrary: fc.record({ own: fc.boolean() }) }, { weight: 1, arbitrary: fc.record({ anew: fc.boolean(), soon }) }, { weight: 1, arbitrary: fc.record({ waits: fc.constantFrom(2_000, 16_000) }) },
 );
 const opens = (opens: number, fit: "always" | "alone", here: boolean, soon = false): Step => ({ opens, fit, here, soon }), page = (of: number, does: Does, here = false): Step => ({ of, does, here, soon: false });
 
@@ -158,6 +160,8 @@ it("gives the size of a terminal to no page that nobody is at, while somebody is
         else if ("anew" in step) visit.beginsAnew(step.anew);
         else await waits(step.waits);
         const wasAlone = isAlone;
+        // the server was there before all that comes to it, and has begun to look who is there
+        if ("anew" in step && step.soon) { await turns(5); continue; }
         isAlone = types || does === "is to yield" || !("soon" in step && step.soon);
         if (!isAlone) continue;
         await settled();
@@ -183,6 +187,8 @@ it("gives the size of a terminal to no page that nobody is at, while somebody is
     ["herdr", [opens(0, "always", false), opens(1, "always", true), { own: true }, page(1, "leaves")]],
     ["herdr", [opens(0, "alone", true), { own: true }, opens(1, "alone", false), { own: false }]],
     ["herdr", [{ own: true }, opens(0, "always", false), { own: false }, { anew: true }]],
+    // somebody comes to it just as it is looked whether herdr's window is open
+    ["herdr", [opens(0, "always", false), { anew: true, soon: true }, page(0, "is come to")]],
     ["herdr", [opens(0, "always", false, true), opens(1, "alone", true)]],
     ["herdr", [opens(0, "always", true), opens(1, "always", false), page(1, "is come to")]],
     ["herdr", [opens(0, "always", false), opens(1, "always", true), page(0, "is lost"), page(0, "is to fit"), page(0, "is back", true)]],

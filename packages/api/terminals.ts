@@ -218,8 +218,8 @@ export class Terminals {
     if (!before) return;
     const room: Room = { pane, places: new Set(), sizing: [], terminal: Promise.resolve().then(async () => {
       const had = room.sizing.find(({ behind }) => behind);
-      // somebody may be on the PC by now
-      if (had && await this.runtime.watched(pane, had.grid)) room.sizing = room.sizing.filter((other) => other !== had);
+      // somebody may be on the PC by now, or have come to that page while it was asked
+      if (had && await this.runtime.watched(pane, had.grid) && yields(had)) room.sizing = room.sizing.filter((other) => other !== had);
       const terminal = await this.#open(room, take);
       // only now: a runtime that is not up yet is asked again
       this.#before.delete(pane);
