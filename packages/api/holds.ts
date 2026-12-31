@@ -9,7 +9,7 @@ export const bare = (text: string): string => text.normalize("NFC").replace(/\s+
 const plain = (text: string): string => text.normalize("NFC").replace(/\^\s*I/g, " ");
 /** Its letters and digits alone, which every program draws as they are. */
 export const letters = (text: string): string => plain(text).replace(/[^\p{L}\p{N}]+/gu, "");
-/** The same with its signs, as far as a keyboard has them, but without those that a program may change in a path: Gemini puts an "@" before one, and a "\" before a blank in it. */
+/** The same with its signs, for words of few letters: as far as a keyboard has them, but without those that a program may change in a path. Gemini puts an "@" before one, and a "\" before a blank in it. */
 const signed = (text: string): string => squeezed(plain(text)).replace(/[@'"`\\]/g, "");
 
 /** What tells such words again: their letters, or all their signs where they have none. */
@@ -41,16 +41,14 @@ function folds(line: string, ...texts: readonly string[]): boolean | undefined {
   return signs.length > 0 ? signs.some((sign) => texts.some((text) => counts(sign, text))) : undefined;
 }
 
-/**
- * Whether the signs before the first letter in sight are those that these words have there. With one more they are no message: behind a "!"
- * the agent runs them in the shell, behind a "/" as a command of its own, and behind an "&" Devin hands them to its cloud. The rows over it
- * may be out of sight.
- */
+/** What makes something else of a message that it stands before: a command for the shell, for the agent or for Python, a note, or work for Devin's cloud. No other sign does, and nobody has seen how each program draws all of them. */
+const turnsIn = (text: string): string => text.replace(/[^!&/$#]+/g, "");
+/** Whether as many of those stand before the first letter in sight as these words have there, and not one more. The rows over it may be out of sight. */
 function begins(line: string, words: string): boolean {
-  const here = signed(/^[^\p{L}\p{N}]*/u.exec(plain(line))![0]);
+  const here = turnsIn(/^[^\p{L}\p{N}]*/u.exec(plain(line))![0]);
   let hidden = letters(words).length - letters(line).length;
   for (const [, signs = "", part = ""] of plain(words).matchAll(/([^\p{L}\p{N}]*)([\p{L}\p{N}]+|$)/gu)) {
-    if (hidden < part.length || part === "") return (hidden > 0 ? "" : signed(signs)).endsWith(here);
+    if (hidden < part.length || part === "") return (hidden > 0 ? "" : turnsIn(signs)).endsWith(here);
     hidden -= part.length;
   }
   return false;
@@ -115,8 +113,7 @@ export const isRuled = (screen: string): boolean => rulesIn(screen.split(/\r?\n/
 export function fills(screen: string, words: string): boolean {
   const rows = screen.split(/\r?\n/), rules = rulesIn(rows), those = rows.slice((rules.at(-2) ?? -1) + 1, rules.at(-1)).filter((row) => Bun.stripANSI(row).trim());
   const text = Bun.stripANSI(those.join("\n")), of = telling(text), drawn = drawnIn(those, of), here = drawn.map(({ sign }) => sign).join("");
-  // its sign stands before the first one where all of them are in sight
-  return here !== "" && of(words).endsWith(here) && begins(text.replace(/^\s*(?:[^\s!-~]|>)?\s*/, ""), words) && new Set(drawn.map(({ look }) => look)).size === 1 && (those.length >= ENDS || here.length >= MANY);
+  return here !== "" && of(words).endsWith(here) && begins(text, words) && new Set(drawn.map(({ look }) => look)).size === 1 && (those.length >= ENDS || here.length >= MANY);
 }
 
 /** Whether the program tells that no row of its line is out of sight there. */

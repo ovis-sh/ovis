@@ -185,8 +185,8 @@ const read = (text: string): string => text.normalize("NFC").replaceAll("^I", " 
 const sized = (screen: string): string => screen.split("\n").filter((row) => !/^│.{12}│$/.test(Bun.stripANSI(row))).join("\n");
 /** What each program counts in its own way, so that the size of a paste does not tell it from one with a few letters more. */
 const COUNTED = /\t|\p{M}|\p{Extended_Pictographic}/u;
-/** A sign before our words has them run in the shell, as a command of the program or in Devin's cloud. */
-const SIGNS = ["!", "&", "/"] as const, signed = Object.fromEntries(SIGNS.map((sign) => [sign, (paste: string): Held => ({ paste, before: sign })])) as Record<typeof SIGNS[number], (paste: string) => Held>;
+/** Before our words each of these makes something else of them: a command for the shell, for the program or for Python, a note, or work for Devin's cloud. */
+const SIGNS = ["!", "&", "/", "$", "#"] as const, signed = Object.fromEntries(SIGNS.map((sign) => [sign, (paste: string): Held => ({ paste, before: sign })])) as Record<typeof SIGNS[number], (paste: string) => Held>;
 /** What else a line may hold in that moment: such a sign, or words that somebody typed there too, other ones, a part of ours, or none. */
 const others = {
   ...signed, "a sign within": (paste: string): Held => ({ paste: `${paste.slice(0, paste.length / 2)}!${paste.slice(paste.length / 2)}` }), "a picture": (paste: string): Held => ({ paste, behind: " [Image #1]" }),
@@ -220,7 +220,7 @@ it("sends nothing where the line of an agent holds anything but those words, as 
 const leaving = DRAWINGS.filter((one) => one.line({ paste: "" }, SMALL).all !== undefined).map(nameOf);
 it("sends nothing along that somebody typed before our words, in a pane of any height, and the words alone (#7506)", async () => {
   const pane: fc.Arbitrary<View> = fc.record({ columns: fc.integer({ min: 40, max: 120 }), rows: fc.integer({ min: 8, max: 50 }), over: fc.constant([]) }), some = fc.array(fc.constantFrom(...PLAIN), { minLength: 1, maxLength: 30 });
-  const sent = fc.oneof(some.map((all) => all.join(" ")), some.map((all) => all.join("\n")), fc.integer({ min: 1, max: 70 }).map(much)), before = fc.oneof(fc.constantFrom(...["zz ", "1", ...SIGNS, "look\n"]), words.map((one) => `${one} `)).filter((one) => /[\p{L}\p{N}!&/]/u.test(one));
+  const sent = fc.oneof(some.map((all) => all.join(" ")), some.map((all) => all.join("\n")), fc.integer({ min: 1, max: 70 }).map(much)), before = fc.oneof(fc.constantFrom(...["zz ", "1", ...SIGNS, "look\n"]), words.map((one) => `${one} `)).filter((one) => /[\p{L}\p{N}!&/$#]/u.test(one));
   await fc.assert(fc.asyncProperty(fc.constantFrom(...leaving), pane, sent, before, async (of, view, text, before) => {
     const drawing = drawingOf(of), types = (held: (paste: string) => Held): Promise<string[]> => typedFor(drawing.agent, text, drawn(drawing, view), (paste) => drawn(drawing, view, held(paste)), { kept: (paste) => stored(drawing, view, held(paste)) });
     expect([await types((paste) => ({ paste })), await types((paste) => ({ paste, before }))]).toEqual([["words", "enter"], ["words"]]);
@@ -253,11 +253,12 @@ it("finds words before ours in what the terminal of a real low pane has stored, 
   }
 });
 
-it("sends a message where a program may show its end alone and nobody has seen how it says so (#8910)", async () => {
+it("sends a message where a program may show it in a way that nobody has seen: its end alone, or one of its first signs otherwise (#8910)", async () => {
   const view: View = { columns: 60, rows: 30, over: [] }, shows = async (of: string, text: string, paste: string): Promise<string[]> => { const drawing = drawingOf(of); return await typedFor(drawing.agent, text, drawn(drawing, view), () => drawn(drawing, view, { paste })); };
   const text = rowsOf(9, (at) => `Row ${at} of it`), end = text.split("\n").slice(-6).join("\n");
   // Pi says so where it has no room, these two were never seen like that
   expect(await Promise.all(["agy 1.6.3", "devin 3000.18.13", "pi 1.4.0"].map((of) => shows(of, text, end)))).toEqual([["words", "enter"], ["words", "enter"], ["words"]]);
+  for (const sign of "%'+<^_~|") expect([sign, await shows("pi 1.4.0", `${sign} at the front of a message`, "at the front of a message")]).toEqual([sign, ["words", "enter"]]);
 });
 
 /** The line that somebody has given to the shell, or to Devin's cloud, as it was recorded: what stands there gives way to our words. For gjc the name of a mode is put into a recorded line, with and without the letter that it stands for. */
