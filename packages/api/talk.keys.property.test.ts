@@ -123,7 +123,7 @@ const SERVED = ["init", "review", "hello", "git/commit", "나의-명령", "news"
 interface Happens { what: "asks" | "leaves" | "closes" | "edits"; after: number }
 /** How its screen follows what it does: `late`, so many looks after the words its list is drawn, `all`, for so many it is still that of all commands, `lag`, how many looks old each picture is, and `blinks`, one without its line comes after an Enter. */
 interface Drawing { late: number; all: number; lag: number; blinks: boolean }
-/** Files have two of these as well, and OpenCode has none: the head of one it takes for none, and it went on to a folder without the other. Nobody has the third. */
+/** Files have two of these as well, and OpenCode has none: the head of one it takes for none, and the other, of this person, is newer than what it read at its start, or is not on its PC. Nobody has the third. */
 const LACKS = ["lint", "ship", "clean"];
 /** Its first version has one row for all the names of a command. */
 const ROWS: Readonly<Record<string, string>> = { continue: "sessions", resume: "sessions", clear: "new", q: "exit", quit: "exit", summarize: "compact", "toggle-thinking": "thinking", "toggle-timestamps": "timestamps" };
@@ -132,8 +132,8 @@ it("has OpenCode carry out what is sent as a command wherever it has that, also 
   const put = (file: string, text: string): void => { mkdirSync(dirname(join(home, file)), { recursive: true }); writeFileSync(join(home, file), text, { mode: 0o755 }); };
   for (const version of Object.keys(VERSIONS)) put(`${version}/opencode`, `#!/bin/sh\necho ${version}\n`);
   put("shop/.git/HEAD", ""); put("shop/opencode.json", JSON.stringify({ command: { shout: { template: "Say it" } } })); put(`shop/.opencode/skill/${SKILL}/SKILL.md`, `---\nname: ${SKILL}\ndescription: Tidies up\n---\n`);
-  for (const name of ["hello", "git/commit", "나의-명령", ...LACKS.slice(0, 2)]) put(`shop/.opencode/command/${name}.md`, "Do it");
-  put(".config/opencode/command/news.md", "Tell it");
+  for (const name of ["hello", "git/commit", "나의-명령", LACKS[0]]) put(`shop/.opencode/command/${name}.md`, "Do it");
+  for (const name of ["news", LACKS[1]]) put(`.config/opencode/command/${name}.md`, "Tell it");
   // the rows around its line, or its question
   const [idle, pasted, listed, asked] = ["2.2.2-start", "2.2.2-pasted-hi", "2.4.3-start-slash", "2.2.2-permission"].map((name) => { const rows = recording(`opencode/recordings/${name}.ansi`).split("\n"), end = rows.findLastIndex((row) => /[┃╹]/.test(row)); return rows.slice(Math.max(0, end - 16), end + 2).join("\n"); }) as [string, string, string, string];
   const none = listed.split("\n").flatMap((row) => row.includes("/effort") ? [row.replace(" /effort      ", " No matching c").replace(" Switch model variant", "ommands".padEnd(21))] : / \/[a-z]{3,} +/.test(row) ? [] : [row]).join("\n");
@@ -191,7 +191,7 @@ it("has OpenCode carry out what is sent as a command wherever it has that, also 
       const can = isQueued ? isServed && !isFirst : more !== "" || (name === SKILL && isFirst ? saysVersion && !isElsewhere : isAtOnce || isWritten || goesOn);
       expect([version, name, result, did, line.trim()]).toEqual([version, name, ...can ? ["delivered", goesOn ? "goes on" : "done", ""] : ["unclear", undefined, `/${name}${more && ` ${more}`}`]]);
     }), { numRuns: 120, examples: [...["1.2.27", "2.4.5"].flatMap((version) => TOLD.map((name, at): [string, string, string, string, string, boolean, Drawing, Happens | null, string | null, null | undefined] => [version, name, " ", "", "idle", false, { late: at % 3, all: at % 2, lag: at % 4, blinks: at % 2 === 1 }, null, "clear", at % 2 ? null : undefined])), ["2.4.5", "models", "", "", "idle", false, { late: Infinity, all: 0, lag: 2, blinks: false }, null, null, null], ["2.4.5", "init", "", "", "working", true, { late: 0, all: 0, lag: 1, blinks: true }, null, null, null],
-      ["1.2.27", "quit", "", "", "idle", false, { late: 0, all: 1, lag: 0, blinks: false }, null, null, null], ["2.4.5", "clean", "", "", "working", false, { late: 0, all: 0, lag: 0, blinks: false }, null, "review", undefined],
+      ["1.2.27", "quit", "", "", "idle", false, { late: 0, all: 1, lag: 0, blinks: false }, null, null, null], ["2.4.5", "clean", "", "", "working", false, { late: 0, all: 0, lag: 0, blinks: false }, null, "review", undefined], ["2.4.5", "ship", "", "", "idle", true, { late: 0, all: 0, lag: 0, blinks: false }, null, "longer", null],
       ...["ship", "clean"].map((name): [string, string, string, string, string, boolean, Drawing, null, string, null] => ["2.4.5", name, "", "", "idle", false, { late: 0, all: 1, lag: 0, blinks: false }, null, "longer", null]),
       ...([["init", "leaves", 0], ["init", "leaves", 1], ["models", "asks", 3], ["models", "asks", 5], ["init", "asks", 9], ["init", "asks", 11], ["models", "closes", 0], ["models", "closes", 3], ["models", "closes", 5], ["agents", "closes", 6, "working"], ["review", "edits", 0], ["shop:deploy", "edits", 4]] as const).map(([name, what, after, status = "idle"]): [string, string, string, string, string, boolean, Drawing, Happens, null, null] => ["2.4.5", name, "", "", status, false, { late: 0, all: 0, lag: 0, blinks: false }, { what, after }, null, null])] });
   } finally { for (const name of names) if (before[name] === undefined) delete process.env[name]; else process.env[name] = before[name]; }

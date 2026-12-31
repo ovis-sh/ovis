@@ -132,7 +132,10 @@ it("tells which command the chosen row of its open list is, by any of its names,
   // a name that somebody has only begun is taken as in the terminal
   expect([takes(open, "model", true), takes(open, "model"), takes(open, "odels")]).toEqual([false, true, false]);
   const chosen = (row: string): string => open.replace("/models       Switch model", (all) => row + " ".repeat(all.length - Bun.stringWidth(row)));
-  expect([takes(chosen("/deploy-to-pro…tion"), "deploy-to-production"), takes(chosen("/deploy-to-pro…tion"), "deploy", true), takes(chosen("/exit"), "quit", true), takes(chosen("No matching commands"), "clean")]).toEqual([true, false, true, false]);
+  expect([takes(chosen("/deploy-to-pro…tion"), "deploy", true), takes(chosen("/exit"), "quit", true), takes(chosen("No matching commands"), "clean")]).toEqual([false, true, false]);
+  // of a name that is cut both ends count, and one that has only an end is none
+  expect(["deploy-to-production", "deploy-to-production-now", "undo-production"].map((name) => takes(chosen("/deploy-to-pro…tion"), name))).toEqual([true, false, false]);
+  expect(takes(chosen("/…tion"), "deploy-to-production")).toBe(false);
   // the folder of a skill on a Mac may have the letters of its name in parts
   expect([takes(chosen("/정리".normalize("NFD")), "정리", true), takes(chosen("/정리"), "정리".normalize("NFD"), true), takes(chosen("/정리"), "정돈", true)]).toEqual([true, true, false]);
 });
