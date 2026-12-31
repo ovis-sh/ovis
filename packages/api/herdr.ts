@@ -125,7 +125,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     const { shell_pid, foreground_process_group_id: own, foreground_processes: all } = Processes.parse(await ask("pane.process_info", { pane_id })).process_info;
     return { shell: shell_pid ?? null, running: all.map(({ pid, argv }) => ({ pid, argv: argv ?? [] })).sort((a, b) => Number(b.pid === own) - Number(a.pid === own)) };
   };
-  const untolds = new Untolds(), inside = new Map<string, { said: string; at: number; lasts: number; who: Who }>();
+  const untolds = new Untolds(), inside = new Map<string, { of: string; said: string; at: number; lasts: number; who: Who }>();
   /**
    * Who is in a pane, by what runs there: herdr calls it by the first program there that it knows, for an OmO by the Claude
    * that works for it, as it knows no OmO. That is asked for once herdr says something else of the pane, and again after a
@@ -134,15 +134,16 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
   const whoIn = async (pane: Said, change = 0): Promise<Who> => {
     const { pane_id: id, terminal_id } = pane, told = pane.agent || null, title = titleOf(pane), last = inside.get(id), age = Date.now() - (last?.at ?? 0);
     // before a title may stand a sign that turns
-    const said = JSON.stringify([terminal_id, told, told && change, title?.replace(/^\P{L}+/u, "")]);
+    const of = JSON.stringify([terminal_id, told]), said = JSON.stringify([of, told && change, title?.replace(/^\P{L}+/u, "")]);
     if (last?.said === said && age >= 0 && age < last.lasts) return last.who;
     const seen = await processes(id).catch(() => null), { shell = null, running = [] } = seen ?? {}, { agent, by } = whoIsIn({ told, commands: running.map(({ argv }) => argv), title });
-    if (!seen && last) return last.who;
+    // while that cannot be read, it is who it was, as long as herdr means the same one
+    if (!seen && last?.of === of) return last.who;
     // on Windows herdr names its shell alone, or what that started first
     const own = by === undefined || windows ? await owner?.({ folder: pane.foreground_cwd || pane.cwd || "", shell, processes: running }).catch(() => undefined) : undefined;
     const who = { agent: own ?? agent, pid: running[by ?? 0]?.pid };
     // herdr's word alone is kept for no other look: a launcher may give way to the agent, as none can on Windows
-    if (seen) inside.set(id, { said, at: Date.now(), lasts: !told || (by === undefined && windows) ? KNOWN_MS : by === undefined ? 0 : isOf(told, who.agent!) ? MEANT_MS : KNOWN_MS, who });
+    if (seen) inside.set(id, { of, said, at: Date.now(), lasts: !told || (by === undefined && windows) ? KNOWN_MS : by === undefined ? 0 : isOf(told, who.agent!) ? MEANT_MS : KNOWN_MS, who });
     return who;
   };
   /** What is known of an agent that herdr has no word for: what its title says, or nothing, until its own record does. */

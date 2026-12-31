@@ -16,6 +16,10 @@ export interface Told {
   /** Their numbers, and that of the pane's shell, where these are to be processes that somebody can look up. */
   pids?: readonly (number | undefined)[];
   shell?: number;
+  /** herdr cannot tell these just now. */
+  unread?: boolean;
+  /** Its terminal: another one where herdr has given the pane's id again. */
+  term?: string;
   title?: string;
   /** What it does and what it shows, by what was typed. */
   status?: Status | ((typed: readonly string[]) => Status);
@@ -38,14 +42,14 @@ export function telling(kind: Runtime["kind"], panes: readonly Told[], folder = 
   const pidOf = (at: number, n = 0): number => panes[at]!.pids?.[n] ?? NOBODY + at * 100 + n, shows = (at: number): string => panes[at]!.screen?.(typed[at]!) ?? "";
   const does = (at: number): Status => { const { status = "idle" } = panes[at]!; return typeof status === "string" ? status : status(typed[at]!); };
   const herdr = (method: string, at: number, params: { text?: string; keys?: string[] }): object | undefined => {
-    const paneOf = (at: number) => { const { told, title, session } = panes[at]!; return { pane_id: ids[at], terminal_id: `term${at + 1}`, tab_id: `w1:t${at + 1}`, workspace_id: "w1", agent: told, agent_status: told === null ? "unknown" : does(at), cwd: folder, foreground_cwd: folder, terminal_title: title ?? null, ...session && { agent_session: session } }; };
+    const paneOf = (at: number) => { const { told, title, session, term = `term${at + 1}` } = panes[at]!; return { pane_id: ids[at], terminal_id: term, tab_id: `w1:t${at + 1}`, workspace_id: "w1", agent: told, agent_status: told === null ? "unknown" : does(at), cwd: folder, foreground_cwd: folder, terminal_title: title ?? null, ...session && { agent_session: session } }; };
     const agentOf = (at: number) => ({ ...paneOf(at), state_change_seq: (panes[at]!.change ?? 0) + typed[at]!.length + 1 }), agents = panes.flatMap(({ told }, at) => told === null ? [] : [agentOf(at)]);
     switch (method) {
       case "session.snapshot": return { snapshot: { version: "0.9.5", focused_pane_id: null, workspaces: [{ workspace_id: "w1", label: "shop", active_tab_id: null }], tabs: ids.map((_, at) => ({ tab_id: `w1:t${at + 1}`, workspace_id: "w1", label: `${at + 1}` })), layouts: ids.map((id, at) => ({ tab_id: `w1:t${at + 1}`, zoomed: false, focused_pane_id: id, panes: [{ pane_id: id }], splits: [] })), panes: ids.map((_, at) => paneOf(at)), agents } };
       case "agent.get": return panes[at]!.told === null ? undefined : { agent: agentOf(at) };
       case "agent.list": return { agents };
       case "pane.get": return { pane: paneOf(at) };
-      case "pane.process_info": return { process_info: { pane_id: ids[at], shell_pid: panes[at]!.shell ?? pidOf(at, 99), foreground_process_group_id: pidOf(at), foreground_processes: panes[at]!.commands.map((argv, n) => ({ pid: pidOf(at, n), name: called(argv), argv })) } };
+      case "pane.process_info": return panes[at]!.unread ? undefined : { process_info: { pane_id: ids[at], shell_pid: panes[at]!.shell ?? pidOf(at, 99), foreground_process_group_id: pidOf(at), foreground_processes: panes[at]!.commands.map((argv, n) => ({ pid: pidOf(at, n), name: called(argv), argv })) } };
       case "pane.read": return { read: { text: shows(at) } };
       case "pane.send_text": typed[at]!.push(params.text!); return {};
       case "pane.send_keys": typed[at]!.push(...params.keys!); return {};

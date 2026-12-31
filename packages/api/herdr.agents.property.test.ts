@@ -128,6 +128,32 @@ it("follows whoever comes and goes in a pane, at once where herdr says something
   } finally { setSystemTime(); }
 }, 60_000);
 
+it("tells all other panes as they are while herdr cannot say what runs in one, and that one as it was for as long as its terminal and herdr's word are the same (#8900)", async () => {
+  const pane = fc.record({ told: fc.constantFrom(null, "pi", "claude", "newcomer"), agent: fc.option(start, { freq: 5 }), title: fc.constantFrom("", TITLE), change: fc.nat(2), unread: fc.boolean(), term: fc.constantFrom("a", "a", "b") });
+  const steps = fc.integer({ min: 2, max: 5 }).chain((panes) => fc.array(fc.array(pane, { minLength: panes, maxLength: panes }), { minLength: 2, maxLength: 5 }));
+  const one: typeof pane extends fc.Arbitrary<infer One> ? One : never = { told: "newcomer", agent: null, title: "", change: 0, unread: false, term: "a" }, two: typeof one = { ...one, told: "claude", agent: { id: "claude", argv: ["claude"] } };
+  try {
+    await fc.assert(fc.asyncProperty(steps, async (steps) => {
+      const panes: Told[] = steps[0]!.map(() => ({ told: null, commands: [] })), known: { of: string; who: string | null }[] = [];
+      using there = telling("herdr", panes);
+      const runtime = herdr(there.socket, undefined, false), list = new List(runtime, "desk", 1_000);
+      let time = Date.parse("2026-12-30T10:00:00Z");
+      for (const step of steps) {
+        const now = step.map(({ agent, term, ...said }, at) => {
+          Object.assign(panes[at]!, said, { term: `${term}${at}`, commands: [agent?.argv ?? ["/bin/zsh"]] });
+          // of a shell alone, and where nothing can be read, there is herdr's word, and the title
+          const { told, title, unread } = said, of = `${term} ${told}`, word = title === TITLE && ["pi", "claude"].includes(told!) ? "omo" : told;
+          if (!unread) known[at] = { of, who: agent ? agent.id : word };
+          return known[at]?.of === of ? known[at].who : word;
+        });
+        setSystemTime(time += 12_000);
+        await list.refresh();
+        expect(await Promise.all(there.ids.map(async (id) => [list.pane(id)?.agent?.id ?? null, (await runtime.state(id))?.agent ?? null]))).toEqual(now.map((who) => [all(who).list, all(who).list]));
+      }
+    }), { numRuns: 30, examples: [[[[one, two], [{ ...one, told: null, unread: true }, { ...two, told: "codex", agent: { id: "codex", argv: ["codex"] } }]]]] });
+  } finally { setSystemTime(); }
+}, 60_000);
+
 it("has a question of OmO stay the same one while the Claude that works for it comes and goes, so that an answer goes to it (#287, #2424)", async () => {
   const step = fc.record({ told: fc.constantFrom("claude", null), status: fc.constantFrom<Status[]>("idle", "blocked", "done", "unknown", "working"), change: fc.nat(9), beside: fc.subarray([FED["claude"]![0]!]) });
   try {
