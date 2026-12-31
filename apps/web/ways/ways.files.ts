@@ -212,6 +212,37 @@ export const FILE_WAYS: Ways = {
     await files.click();
     await see(heading);
   } },
+  "whoever closes with the keys what they opened beside a chat goes on where they opened it, at a link or at the button of a menu, and at the tab in its place where that is gone": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.files.set(`${SHOP}/README.md`, "# Read me");
+    pc.files.set(`${SHOP}/plan.md`, "# A plan");
+    pc.chats.set("pay", talk({ type: "user", text: "Where?" }, { type: "text", text: "In [README.md](README.md), and in [plan.md](plan.md)." }));
+    await open("/pane/pay/chat");
+    const has = (on: Locator): Promise<void> => until(() => on.evaluate((one) => one === document.activeElement)), files = page.getByRole("navigation", { name: "Open files" });
+    const link = (name: string): Locator => page.getByRole("log").getByRole("link", { name }), title = (name: string): Locator => files.getByRole("button", { name, exact: true }), closes = async (): Promise<void> => { await files.getByRole("button", { name: "Close", exact: true }).press("Enter"); };
+    await link("README.md").press("Enter");
+    await see(title("README.md"));
+    await closes();
+    await gone(files);
+    await has(link("README.md"));
+    const more = page.getByRole("main").getByRole("button", { name: "More", exact: true }).first();
+    await more.press("Enter");
+    await page.getByRole("menuitem", { name: /^Changed files/ }).press("Enter");
+    await see(files.getByRole("button", { name: /^Changed files/ }));
+    await closes();
+    await gone(files);
+    await has(more);
+    // the words that had the link are gone by then
+    await link("README.md").press("Enter");
+    await see(title("README.md"));
+    await link("plan.md").press("Enter");
+    await see(title("plan.md"));
+    pc.another("pay", talk({ type: "user", text: "Something else" }));
+    await gone(link("plan.md"));
+    await closes();
+    await gone(title("plan.md"));
+    await has(title("README.md"));
+  } },
   "a folder that is asked for before what draws it is here has its room at once, and on the whole page nobody waits for that": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const comes = await held(page, /\/assets\/boxes-[^/]+\.js$/), files = page.getByRole("link", { name: "Files", exact: true }), path = (): string => decodeURIComponent(new URL(page.url()).pathname);
@@ -799,5 +830,41 @@ export const FILE_WAYS: Ways = {
     await open("/pane/pay/file/README.md");
     await see(page.getByRole("button", { name: "Edit", exact: true }));
     equal(await page.getByRole("button", { name: "Copy image" }).count(), 0);
+  } },
+  "a link to a session leads there in the same window, on the PC where it was written, and a dev server's page stays a page": { ...PC, async walk({ page, pc, pcs, open }) {
+    using dev = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("<h1>Dev server</h1>", { headers: { "content-type": "text/html" } }) });
+    const mini = pcs.get("mini")!, chat = page.getByRole("log"), at = (): string => { const { pathname, search } = new URL(page.url()); return pathname + search; }, windows: string[] = [];
+    page.context().on("page", (other) => windows.push(other.url()));
+    const link = (words: string): ReturnType<typeof chat.getByRole> => chat.getByRole("link", { name: words, exact: true });
+    pc.another("count", talk({ type: "user", text: "Who needs me?" }, { type: "text", text: `[pay](http://127.0.0.1:7317/?machine=local&pane=pay), [flag](http://127.0.0.1:7317/?machine=mini&pane=flag), [gone](http://127.0.0.1:7317/?pane=w9%3Ap9), [moved](http://127.0.0.1:7317/?ws=refund&pane=log&view=chat), [dev](http://localhost:${dev.port}/?pane=left)\n\n\`\`\`\nhttp://127.0.0.1:7317/?pane=pay\n\`\`\`` }));
+    mini.another("flag", talk({ type: "user", text: "And here?" }, { type: "text", text: "[here](http://127.0.0.1:7317/?machine=local&pane=flag&view=terminal)" }));
+    await open("/pane/count");
+    await page.evaluate("window.stays = true");
+    for (const [words, to] of [["pay", "/pane/pay"], ["http://127.0.0.1:7317/?pane=pay", "/pane/pay"], ["moved", "/pane/refund/terminal"]] as const) {
+      await link(words).click();
+      await until(() => at() === to);
+      await page.goBack();
+      await see(link("pay"));
+    }
+    // one that is closed is told of, and opens no page of Ovis in a box
+    await link("gone").click();
+    await until(() => at().startsWith("/pane/w9%3Ap9"));
+    equal(await page.locator("iframe").count(), 0);
+    await page.goBack();
+    // on another PC, whose own words say `local` for it
+    await link("flag").click();
+    await until(() => at() === "/pc/mini/pane/flag");
+    await link("here").click();
+    await until(() => at() === "/pc/mini/pane/flag/terminal");
+    await open("/pane/count");
+    await link("dev").click();
+    await see(page.frameLocator("iframe").getByRole("heading", { name: "Dev server" }));
+    deepEqual(windows, []);
+    // with Ctrl it is the browser's
+    await open("/pane/count");
+    const [other] = await Promise.all([page.context().waitForEvent("page"), link("pay").click({ modifiers: ["ControlOrMeta"] })]);
+    await until(() => new URL(other.url()).pathname === "/pane/pay");
+    equal(at(), "/pane/count");
+    await other.close();
   } },
 };

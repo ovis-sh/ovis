@@ -8,6 +8,7 @@ import { Chat, entriesIn } from "../../../../packages/wire/v1.ts";
 import { Helps, troubleAt } from "../away.tsx";
 import { addressOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
+import { sessionAt } from "../box/session.ts";
 import { draftBehind, isCommand, MOST } from "../chat/comments.ts";
 import { GONE_MS } from "../chat/rows.ts";
 import { useShown } from "../chat/task.tsx";
@@ -118,13 +119,13 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, behind: cov
           return entriesIn(Chat.parse(await answer.json()).entries).flatMap((one) => one.type === "text" ? [one.text] : []);
         },
         link: (target) => {
-          const named = "url" in target ? addressIn(target.url) : target.file;
-          if ("url" in target && !isLocalPage(named)) return void window.open(named, "_blank", "noopener");
+          const named = "url" in target ? addressIn(target.url) : target.file, session = "url" in target && !isLocalPage(named) ? sessionAt(named) : null;
+          if ("url" in target && !isLocalPage(named) && !session) return void window.open(named, "_blank", "noopener");
           // a device that may only watch is given no files
-          if (watch.current && !isLocalPage(named)) return;
+          if (watch.current && !isLocalPage(named) && !session) return;
           // as a click on a link that stands in it: on a PC the box opens beside
           const link = document.createElement("a");
-          link.href = addressOf(pc, id, named);
+          link.href = session ?? addressOf(pc, id, named);
           host.current!.append(link);
           link.click();
           link.remove();
@@ -492,7 +493,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   return <>
     {box && shown.marks?.at && createPortal(<Marks box={box} marks={shown.marks} room={room} into={types ? { answer: t.password, line: t.inputLine, screen: t.terminal }[where] : null} paste={() => void paste()} quote={quote} read={() => setPlain(box.view.plain())} />, room.current!)}
     {box && plain !== null && createPortal(<PlainText text={plain} box={box} close={() => setPlain(null)} />, room.current!.parentElement!)}
-    {!types && <p className="border-t border-hair bg-panel px-safe-3 pt-2 pb-[max(.5rem,env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
+    {!types && <p className="border-t border-hair bg-panel px-safe-3 py-2 max-wide:pb-[max(.5rem,env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
     {types && hidden !== null && <div className="relative"><HiddenLine field={answer} question={hidden} send={over || state !== "live" || !caught ? null : (text) => { if (!box.view.asks()) return; box.view.send(text); count("terminal_password_field"); }} cancel={() => { if (box?.view.asks()) box.press("ctrl-c", NO_MODIFIER_LATCH.held); }} /></div>}
     {types && open && <InputLine line={typed} drafts={drafts} draftKey={draftKey} send={over ? null : send} folded={folds ? { open: unfolded, turn: () => unfold(!unfolded) } : null} />}
     {types && bar && (box ? <KeyBar box={box} shown={shown} pc={pc} does={{

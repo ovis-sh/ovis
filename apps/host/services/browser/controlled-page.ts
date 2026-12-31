@@ -15,7 +15,7 @@
  */
 import { type Barred, siteOf } from "../../../../packages/browser/gate.ts";
 import { onAccessibleNode, readAccessibility } from "./page-accessibility.ts";
-import { type Script, turnScript, whereScript, WORLD } from "../../../../packages/browser/page-scripts.ts";
+import { drawsScript, type Script, turnScript, whereScript, WORLD } from "../../../../packages/browser/page-scripts.ts";
 import { CONTROL_VIEWPORT, type ControlFrame, type PageDialog, type PageFile } from "../../../../packages/protocol/browser-control.ts";
 import { AGENT_CALL_WAIT_MS, CALL_WAIT_MS, type Cdp, type CdpEvent, type CdpReply, inTime } from "./chrome-cdp.ts";
 import { DialogOpen, Dialogs, WindowDialogs } from "./page-dialogs.ts";
@@ -81,6 +81,8 @@ export interface PageWindow {
   go(to: { readonly url: string } | "back" | "forward" | "reload"): Promise<void>;
   /** waits for the page's load, unless `signal` ends the wait first (the person took the page) */
   navigate(url: string, signal?: AbortSignal): Promise<void>;
+  /** the same for what stands in a copy of another tab (PageOptions `of`), which goes there by itself */
+  arrives(signal?: AbortSignal): Promise<void>;
   /** asks the page itself for its address and title, which waits for one on its way: what was just done there may have changed them */
   look(): Promise<void>;
   /**
@@ -159,6 +161,8 @@ export interface PageEvents {
 export interface PageOptions {
   /** an empty profile of the page's own, gone with it, instead of the agent profile */
   readonly fresh?: boolean | undefined;
+  /** In the person's own browser: a copy of that tab of theirs, in place of an empty page. */
+  readonly of?: string | undefined;
 }
 
 export type OpenPage = (events: PageEvents, options?: PageOptions) => Promise<ControlledPage>;
@@ -208,6 +212,11 @@ const ASK_MS = 200;
 const LATE_MS = 500;
 /** So long after a page has come Chrome may draw the one before, by its own time: a 60th of a second (measured: 15 ms; the new one from 14 on, mostly later). */
 const STILL_MS = 17;
+/**
+ * How long at most a page has to draw itself anew after a picture in another scale than its own (drawsScript). Until then Chrome takes a press
+ * in a frame of another site for one beside what is there, and says nothing of that.
+ */
+const REDRAWS_MS = 1_000;
 /** How long the page has to say where it is scrolled to (a very busy one: 120 ms), before its last frame is taken at its word. */
 const SAYS_MS = 200;
 /** The page's own size and sharpness, while no window gives it another. */
@@ -266,8 +275,8 @@ export interface Browser extends News {
   /** what is told as it ends on its own */
   readonly exits: Set<() => void>;
   readonly downloads: Pick<Downloads, "begins" | "saves">;
-  /** makes an empty page, in a profile of its own where it is to be `fresh` */
-  makes(fresh: boolean): Promise<Made>;
+  /** makes an empty page, in a profile of its own where it is to be `fresh`, or a copy `of` another one */
+  makes(fresh: boolean, of?: string): Promise<Made>;
 }
 
 /** A window goes to the page that opened it. One that names none goes to the only page that has just asked for one: of two it might be the other's. */
@@ -465,13 +474,14 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, isLooked }: Co
   };
   const way = () => ({ loading, back: beside(-1) !== undefined, forward: beside(1) !== undefined });
   const look = async (): Promise<void> => {
-    const answer = await said(async () => {
-      const said = await call("Runtime.evaluate", { expression: whereScript, returnByValue: true });
-      // a file that it asks for since what was done there last is known then, too
+    await said(async () => {
+      const others = Promise.race([frames.answered(), Bun.sleep(SAYS_MS)]), said = await call("Runtime.evaluate", { expression: whereScript, returnByValue: true });
+      // a file that it asks for since what was done there last is known then, too, also one of a frame of another site, unless that is busy
+      // the address as it was said: by the time that the others have answered the page may have told of another
+      [url, title] = (said["result"] as { value: [string, string] }).value;
+      await others;
       await files.known();
-      return said;
     });
-    [url, title] = (answer["result"] as { value: [string, string] }).value;
   };
   const is = ({ targetInfo }: Record<string, unknown>): void => {
     const info = targetInfo as { targetId: string; url: string; title: string };
@@ -682,12 +692,23 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, isLooked }: Co
     new Promise<{ x: number; y: number }>((resolve) => { setTimeout(() => resolve(scrolled ?? { x: 0, y: 0 }), SAYS_MS); }),
   ]);
   /** A picture as an agent asks for it, of one pixel to each of the page's where a window has it sharper: what it sees there is where it clicks. */
-  const seen = (params: Record<string, unknown>, waits?: boolean) => taken(async () => {
-    const { width, height, sharpness } = view;
-    if (sharpness === 1) return params;
-    const clip = params["clip"] as Record<string, unknown> | undefined ?? { ...await place(), width, height };
-    return { ...params, clip: { ...clip, scale: (typeof clip["scale"] === "number" ? clip["scale"] : 1) / sharpness } };
-  }, waits);
+  const seen = async (params: Record<string, unknown>, waits?: boolean) => {
+    let scaled = false, its = document;
+    const picture = await taken(async () => {
+      const { width, height, sharpness } = view, given = params["clip"] as Record<string, unknown> | undefined;
+      its = document;
+      scaled = sharpness !== 1 || (typeof given?.["scale"] === "number" && given["scale"] !== 1);
+      if (sharpness === 1) return params;
+      const clip = given ?? { ...await place(), width, height };
+      return { ...params, clip: { ...clip, scale: (typeof clip["scale"] === "number" ? clip["scale"] : 1) / sharpness } };
+    }, waits);
+    // whoever has it presses by it, and that is not to be lost
+    const draws = (): Promise<unknown> => Promise.race([call("Runtime.evaluate", { expression: drawsScript, awaitPromise: true }).catch(() => gone.signal.aborted ? undefined : new Promise(() => undefined)), Bun.sleep(REDRAWS_MS)]);
+    if (scaled) await (waits ? draws() : said(draws));
+    if (gone.signal.aborted) throw new Error("the window closed");
+    if (document !== its) throw new Error("another page came");
+    return picture;
+  };
   const wire: PageWire = {
     targetId,
     attach: (begins) => new Promise((resolve, reject) => {
@@ -902,6 +923,12 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, isLooked }: Co
         await look();
       }).finally(() => load.stop());
     },
+    async arrives(given) {
+      const signal = given ? AbortSignal.any([given, gone.signal]) : gone.signal, load = loaded(cdp, sessionId, signal);
+      // where it is there already nothing more is told of it
+      try { if (document === "" || loading) await load.promise; } catch (error) { if (signal.aborted || document === "") throw error; } finally { load.stop(); }
+      await look();
+    },
     async evaluate(script) {
       const answer = await said(() => call("Runtime.evaluate", { expression: script, returnByValue: true, awaitPromise: true }));
       if (answer["exceptionDetails"] !== undefined) throw new Error("the page's script failed");
@@ -932,8 +959,8 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, isLooked }: Co
 }
 
 /** A page of the browser for one control, with the windows that it opens; `released` is told once it is closed. */
-export async function openTab(browser: Browser, { onFrame, onChange, onWindow, onExit }: PageEvents, fresh: boolean, released: () => void): Promise<ControlledPage> {
-  const { cdp } = browser, made = await browser.makes(fresh);
+export async function openTab(browser: Browser, { onFrame, onChange, onWindow, onExit }: PageEvents, fresh: boolean, released: () => void, of?: string): Promise<ControlledPage> {
+  const { cdp } = browser, made = await browser.makes(fresh, of);
   const offs: (() => void)[] = [];
   const pages = new Map<string, Driven>(), known = new Set<string>();
   let closed = false;

@@ -5,7 +5,7 @@ import type { Change, Cuts, Pane, Pc, Tab, Workspace } from "../../../../package
 import { useBackMeanwhile } from "../back.ts";
 import { tellClosed } from "../closed.ts";
 import type { Drafts } from "../drafts.ts";
-import { go } from "../go.ts";
+import { go, isPlain } from "../go.ts";
 import { useNeedsList } from "../list-live.ts";
 import { composes, written } from "../keys.ts";
 import { later } from "../later.ts";
@@ -16,13 +16,14 @@ import { type Choice, More, useKept } from "../more.tsx";
 import { joins } from "../moves.ts";
 import { uuid } from "../outbox.ts";
 import { Mark, SMALL, StatusSign, TOOL, useNarrow } from "../parts.tsx";
+import { lastAgent } from "../last-agent.ts";
 import { isLocked, lock, lockedBy, useLocks } from "../locks.ts";
 import type { PcView } from "../pc.ts";
-import { linkTo, orderOf, paneOf, tabsOf } from "../pcs.ts";
+import { agentsFace, beginsIn, linkTo, linkToNew, orderOf, paneOf, pcOf, tabsOf } from "../pcs.ts";
 import { place, placings } from "../placing.ts";
 import { standOf } from "../read.ts";
 import { countOf } from "../run.ts";
-import { settingsVersion, subscribeSettings, touch } from "../settings.ts";
+import { settings, settingsVersion, subscribeSettings, touch } from "../settings.ts";
 import { isPinned, pinsOf, rowOf } from "../tab-pins.ts";
 import { used } from "../used.ts";
 import { isOwn, screenAt } from "../way.ts";
@@ -46,6 +47,10 @@ export interface Layout {
   may: boolean;
   /** Whether it was done. null: nobody can say. */
   change(what: Change): Promise<boolean | null>;
+  /** Starts the agent that was started last on this device in a new tab, or opens the form where that cannot be. */
+  begin(): void;
+  /** One is on its way since that. */
+  begins: boolean;
   /** Puts a tab before another one, or behind them all. */
   place(tab: string, before: string | null): void;
   /** Closes a tab, or one pane of it. Asked first where an agent ends with it, or the workspace. */
@@ -67,7 +72,7 @@ export interface Layout {
 
 /** `own`: the PC the page belongs to, which keeps the pins of the tabs. */
 export function useLayout(own: PcView, pc: PcView | undefined, workspace: Workspace | undefined, shown: Pane | undefined, drafts: Drafts): Layout {
-  const [made, setMade] = useState<{ pane: string; from: string; as: string } | null>(null), [named, setNamed] = useState<{ key: string; count: string } | null>(null);
+  const [made, setMade] = useState<{ pane: string; from: string; as: string; /** One is started there. */ agent: boolean } | null>(null), [named, setNamed] = useState<{ key: string; count: string } | null>(null);
   /** This PC as it counts now: in its next run its tabs and panes are others. */
   const count = `${pc?.address}|${pc && countOf(pc)}`, naming = named?.count === count ? named.key : null, name = (key: string | null): void => setNamed(key === null ? null : { key, count });
   const [failed, setFailed] = useState<string | null>(null), [asked, setAsked] = useState<{ tab: Tab; pane: string | undefined; ending: string; text: string; /** It says what an agent does there: the PC need not look once more. */ told: boolean; /** What was looked at then. */ on: string | undefined } | null>(null);
@@ -82,7 +87,9 @@ export function useLayout(own: PcView, pc: PcView | undefined, workspace: Worksp
     setMade(null);
     if (made.from !== screenAt(location.href)) return letGo(made.as);
     if (isPassed(made.as)) return;
-    const link = linkTo(pc, made.pane, "terminal");
+    // not every PC tells at once that an agent runs there
+    if (made.agent) beginsIn(pc.address, made.pane);
+    const link = linkTo(pc, made.pane, made.agent ? agentsFace() : "terminal");
     go(link, true, leadTo(`${pc.address}/v1/panes/${encodeURIComponent(made.pane)}`, made.as, screenAt(link)) === false);
   });
   // one that ended at once is never told of
@@ -98,15 +105,17 @@ export function useLayout(own: PcView, pc: PcView | undefined, workspace: Worksp
   open.current = asked !== null;
   useEffect(() => { now.current = at; setAsked((asked) => asked?.on === at ? asked : null); }, [at]);
 
-  const send = async (what: Change): Promise<Outcome> => {
+  /** `from`: where it was asked for. Who has left that is not led away from where they are. */
+  const send = async (what: Change, from = screenAt(location.href)): Promise<Outcome> => {
     setFailed(null);
-    const from = screenAt(location.href), as = uuid(), makes = what.do === "new_tab" || what.do === "split";
+    // an agent may ask something first: what is typed meanwhile is not for that
+    const as = uuid(), agent = "start" in what && what.start !== undefined, makes = !agent && (what.do === "new_tab" || what.do === "split");
     if (makes) typeAhead(as);
     const outcome = await ask(pc!.address, what);
     if (makes && !("pane" in outcome && outcome.pane)) letGo(as);
     // the answer to an earlier one may come last
     const passed = isPassed(as);
-    if ("pane" in outcome && outcome.pane !== null) { const { pane } = outcome; setMade((later) => passed && later ? later : { pane, from, as }); }
+    if ("pane" in outcome && outcome.pane !== null) { const { pane } = outcome; setMade((later) => passed && later ? later : { pane, from, as, agent }); }
     return outcome;
   };
   const change = async (what: Change): Promise<boolean | null> => {
@@ -115,6 +124,19 @@ export function useLayout(own: PcView, pc: PcView | undefined, workspace: Worksp
     return "unsure" in outcome ? null : "pane" in outcome;
   };
   const say = (outcome: Outcome): void => { if ("unsure" in outcome) setFailed(t.maybeDone); else if ("failed" in outcome) setFailed(`${t.notDone} ${outcome.failed}`); };
+  const beginning = useRef(false), [begins, setBegins] = useState(false);
+  const begin = async (): Promise<void> => {
+    // a second press comes before this is drawn
+    if (beginning.current || made?.agent || !pc || !workspace) return;
+    beginning.current = true;
+    setBegins(true);
+    const from = screenAt(location.href);
+    try {
+      const start = await import("../last-start.ts").then(({ lastStart }) => lastStart(pc.address, pcOf(own)?.settings, pcOf(pc)?.settings), () => null);
+      if (start) say(await send({ do: "new_tab", workspace: workspace.id, start }, from));
+      else if (screenAt(location.href) === from) go(linkToNew(pc, workspace.id));
+    } finally { beginning.current = false; setBegins(false); }
+  };
   const looks = (pc?.entities.get("pc") as Pc | undefined)?.looks === true;
   const unsent = (panes: readonly string[]): string | false => panes.some((id) => drafts.holds(`${pc?.address}|${id}`)) && t.losesUnsent;
   /** What closing it does as things are now. null: there is no such tab any more. `text`: what is to be asked first. */
@@ -181,7 +203,7 @@ export function useLayout(own: PcView, pc: PcView | undefined, workspace: Worksp
     const why = await import("../tab-pins-edit.ts").then(({ pinTab }) => pinTab(own, pc!, tab, on), () => t.notDone);
     if (why !== null) setFailed(why); else if (isOwn(pc!.address)) used("tab_pin");
   };
-  return { may: pc?.watch === false, change, place: move, close, ends: (tab) => asked?.tab.id === tab || going.includes(`${pc?.address}|${tab}`), pin: pc && !own.watch ? (tab, on) => void pin(tab, on) : undefined, lock: (pane, on) => { setFailed(null); void lock(pc!, pane, on).then(setFailed); }, unsent, naming, name, said: <>
+  return { may: pc?.watch === false, change, begin: () => void begin(), begins: begins || made?.agent === true, place: move, close, ends: (tab) => asked?.tab.id === tab || going.includes(`${pc?.address}|${tab}`), pin: pc && !own.watch ? (tab, on) => void pin(tab, on) : undefined, lock: (pane, on) => { setFailed(null); void lock(pc!, pane, on).then(setFailed); }, unsent, naming, name, said: <>
     {failed !== null && <Failed why={failed} onClose={() => setFailed(null)} />}
     {/* before it is taken away the other PC is drawn, whose tab may have the same number */ asked?.on === at && asked && sureOf && !stale && <Ask title={sureOf.title} text={/* one that came to rest meanwhile leaves the question to whoever reads it */ sureOf.told ? sureOf.text! : asked.text} yes={asked.pane === undefined ? t.closeTab : t.closePane} act={() => void end(asked.tab.id, asked.pane, !asked.told && !sureOf.told)} onClose={() => setAsked(null)} />}
   </> };
@@ -244,6 +266,9 @@ function pastesNot(): void {
   addEventListener("mouseup", () => setTimeout(() => removeEventListener("paste", none, true)), { once: true, capture: true });
 }
 
+/** What the plus of the tabs makes. Where no agent was started here yet there is none to start: the form is opened then. */
+export const plusMakes = () => settings.newTab === "agent" && lastAgent() === "" ? "choose" : settings.newTab;
+
 /** The tabs of a workspace, one tap apart. A tab shows the pane of it that was looked at last. */
 export function Strip({ pcs, pc, away, workspace, pane, read, layout, asks }: { pcs: readonly PcView[]; pc: PcView; away: boolean; workspace: Workspace; pane: Pane; read: ScreenProps["read"]; layout: Layout; /** The menu of a tab is here, with all that can be done with it. */ asks: boolean }) {
   useLocks();
@@ -252,7 +277,8 @@ export function Strip({ pcs, pc, away, workspace, pane, read, layout, asks }: { 
     const ids = panesIn(tab.shape), on = ids.includes(pane.id), panes = ids.flatMap((id) => paneOf(pc, id) ?? []), front = on ? pane : paneOf(pc, lastOf(pc.address, ids, were)!);
     if (!front) return [];
     const states = panes.filter(({ agent }) => agent).map((one) => standOf(seen, `${pc.address}|${one.id}`, one));
-    const agent = front.agent ? front : panes.find((one) => one.agent), background = panes.every((one) => one.status !== "working" || one.background);
+    // a phone shows but the open pane of it, and calls it by that one
+    const agent = front.agent || (narrow && on && ids.length > 1) ? front : panes.find((one) => one.agent), background = panes.every((one) => one.status !== "working" || one.background);
     return [{ tab, ids, on, panes, front, agent, pinned: isPinned(pc, tab), label: nameOfTab(pc, tab, counted.indexOf(tab), agent), sign: away || states.length === 0 ? null : <StatusSign {...panes.find((one) => one.backgroundCount)} status={PRESSING.find((state) => states.includes(state)) ?? (states.includes("idle") ? "idle" : "unknown")} failed={panes.some((one) => one.failed)} background={background} /> }];
   });
   /** The tab that the middle button closes, which took the focus, and those beside it, the next one first: that has it once this one is gone. */
@@ -328,6 +354,7 @@ export function Strip({ pcs, pc, away, workspace, pane, read, layout, asks }: { 
   const of = useRef<Parameters<NonNullable<typeof part>["orders"]>[2]>(undefined);
   of.current = (id) => { const it = tabs.find(({ tab }) => tab.id === id); return it && { pcs: () => all.current, pc, workspace, layout, ...it }; };
   useEffect(() => part?.orders(row.current!, layout.may && ((...given) => put.current!(...given)), (id) => of.current!(id)), /* a tab that is held is another one in the next run */ [part, layout.may, countOf(pc)]);
+  const plus = plusMakes(), makes = { terminal: t.newTab, choose: t.newAgentTab, agent: t.lastAgentTab }[plus];
   return (
     <nav className="flex bg-chrome max-wide:flex-none max-wide:border-b max-wide:border-line wide:items-center" aria-label={workspace.name}>
       <div ref={row} onPointerEnter={useOrder.want} onFocus={useOrder.want}
@@ -353,7 +380,9 @@ export function Strip({ pcs, pc, away, workspace, pane, read, layout, asks }: { 
               onAuxClick={layout.may && !named ? (event) => { if (event.button !== 1 || /* its menu is drawn elsewhere */ !event.currentTarget.contains(event.target as Node)) return; event.preventDefault(); if (event.detail < 2) { leaves.current = { tab: tab.id, to: [...tabs.slice(index + 1), ...tabs.slice(0, index).reverse()].map(({ tab }) => tab.id) }; layout.close(tab); } } : undefined}
               className={`group relative flex h-11 max-w-56 flex-none items-center text-sm text-dim data-drawn:opacity-55 data-on:bg-tab data-on:font-semibold data-on:text-strong data-line:before:absolute data-line:before:inset-y-1 data-line:before:w-0.5 data-line:before:bg-accent data-[line=after]:before:right-0 data-[line=before]:before:left-0 wide:h-7.25 wide:rounded-sm wide:border wide:border-transparent wide:tracking-tight wide:hover:bg-row-hover wide:data-on:border-hair-strong wide:data-on:shadow-edge ${small ? "min-w-11" : `wide:min-w-30 ${named ? "" : "wide:shrink"}`}`}>
               {named ? <span className="flex w-40 px-1.5"><Naming label={t.renameTab} name={label} onName={(name) => { layout.name(null); if (name) void layout.change({ do: "name_tab", tab: tab.id, name }); }} /></span> : <>
-                <a href={linkTo(pc, front.id)} data-replace title={narrow ? undefined : label} aria-description={pinned ? t.pinned : undefined} aria-current={on ? "page" : undefined} aria-keyshortcuts={!dots && choices.length > 0 ? "Shift+F10" : undefined} onMouseDown={(event) => { if (event.button !== 1) event.preventDefault(); }} onDoubleClick={layout.may ? () => layout.name(key) : undefined} className={`flex h-full min-w-0 flex-1 items-center gap-1 wide:gap-1.5 ${small ? "justify-center px-2" : "pl-2"}`}>
+                <a href={linkTo(pc, front.id)} data-replace title={narrow ? undefined : label} aria-description={pinned ? t.pinned : undefined} aria-current={on ? "page" : undefined} aria-keyshortcuts={!dots && choices.length > 0 ? "Shift+F10" : undefined} onMouseDown={(event) => { if (event.button !== 1) event.preventDefault(); }} onDoubleClick={layout.may ? () => layout.name(key) : undefined}
+                  // on a phone a tap on it lists its panes, as the dots beside it do. Those keep a press for which the menu is not here yet
+                  onClick={narrow && on && panes.length > 1 ? (event) => { if (!isPlain(event)) return; event.preventDefault(); event.currentTarget.nextElementSibling!.firstElementChild!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); } : undefined} className={`flex h-full min-w-0 flex-1 items-center gap-1 wide:gap-1.5 ${small ? "justify-center px-2" : "pl-2"}`}>
                   {agent ? <Mark agent={agent.agent} size={14} /> : (!narrow || small) && <Terminal size={14} className="flex-none" aria-hidden />}<span className={small ? "sr-only" : "truncate"}>{label}</span>
                   {panes.length > 1 && !small && <small className="flex-none text-xs font-normal text-dim tabular-nums">{ids.indexOf(front.id) + 1}/{ids.length}</small>}
                   <span className={`grid flex-none place-items-center empty:hidden ${small ? "" : "wide:ml-auto"}`}>{sign}</span>
@@ -368,7 +397,8 @@ export function Strip({ pcs, pc, away, workspace, pane, read, layout, asks }: { 
           );
         })}
       </div>
-      {layout.may && <button type="button" className={`${TOOL} wide:ml-1 wide:size-7.25`} aria-label={t.newTab} title={written("newTab", t.newTab)} onMouseDown={(event) => event.preventDefault()} onClick={() => void layout.change({ do: "new_tab", workspace: workspace.id })}><Plus size={16} /></button>}
+      {layout.may && <button type="button" className={`${TOOL} disabled:opacity-50 wide:ml-1 wide:size-7.25`} disabled={plus === "agent" && layout.begins} aria-label={makes} title={/* its keys open a terminal */ plus === "terminal" ? written("newTab", makes) : makes} onMouseDown={(event) => event.preventDefault()}
+        onClick={() => { if (plus === "terminal") void layout.change({ do: "new_tab", workspace: workspace.id }); else if (plus === "agent") layout.begin(); else go(linkToNew(pc, workspace.id)); }}><Plus size={16} /></button>}
       {rest.length > 0 && <span data-rest className="flex-none"><More label={t.moreTabs(rest.length)} look="flex h-7.25 flex-none items-center gap-0.5 rounded-sm px-1.5 text-xs text-dim tabular-nums hover:bg-hover hover:text-strong aria-expanded:bg-hover touch:h-11" trigger={<><ChevronDown size={14} />{rest.length}</>}
         choices={rest.map(({ tab, front, agent, pinned, label, sign, on }): Choice => ({ id: tab.id, icon: agent ? () => <Mark agent={agent.agent} size={16} /> : Terminal, label, sign, ...pinned && { hint: t.pinned }, ...on ? { on, act: () => bring() } : { href: linkTo(pc, front.id), replace: true } }))} /></span>}
     </nav>

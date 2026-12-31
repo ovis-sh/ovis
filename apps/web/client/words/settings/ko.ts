@@ -58,7 +58,7 @@ export const words: SettingsWords = {
       waiting: "다음 응답 필요 패널 열기", search: "패널과 명령 검색", face: "채팅 / 터미널 전환", quote: "메시지에 인용", find: "터미널에서 찾기", mine: "위의 내 말로",
       write: "패널 입력창으로 이동", up: "패널 위로 스크롤", down: "패널 아래로 스크롤", list: "사이드바 열기·닫기", begin: "새 워크스페이스", settings: "설정", tabBefore: "이전 탭", tabAfter: "다음 탭",
       paneBefore: "이전 패널", paneAfter: "다음 패널", workspaceBefore: "이전 워크스페이스", workspaceAfter: "다음 워크스페이스", agentBefore: "이전 에이전트", agentAfter: "다음 에이전트",
-      newTab: "새 탭", renameTab: "탭 이름 바꾸기", splitRight: "패널을 오른쪽으로 분할", splitDown: "패널을 아래로 분할", zoom: "패널 확대 또는 해제", closePane: "패널 닫기", closeTab: "탭 닫기", reopen: "닫은 패널 다시 열기",
+      newTab: "새 탭", renameTab: "탭 이름 바꾸기", splitRight: "패널을 오른쪽으로 분할", splitDown: "패널을 아래로 분할", zoom: "패널 확대 또는 해제", closePane: "패널 닫기", closeTab: "탭 닫기", reopen: "닫은 패널 다시 열기", hold: "채팅에서 메시지 보류",
     },
   },
   about: {
@@ -159,6 +159,9 @@ export const words: SettingsWords = {
     agentTree: { label: "워크스페이스 아래에 에이전트",
       help: "이 기기의 PC 목록에서 각 워크스페이스 아래에 그 안의 에이전트를 함께 보여 줍니다." },
     hideAgents: { label: "에이전트 목록 숨기기" },
+    newTab: { label: "탭 줄의 + 버튼",
+      help: "이 기기에서 탭 줄 끝의 +를 누르면 무엇을 할지 정합니다. 터미널은 새 터미널을 엽니다. 에이전트 고르기는 새 탭 창을 엽니다. 마지막 에이전트는 이 기기에서 마지막으로 시작한 에이전트를 설정해 둔 대로 바로 시작하고, 그 에이전트가 PC에 없으면 새 탭 창을 엽니다. 새 탭 단축키는 항상 터미널을 엽니다.",
+      options: { terminal: "터미널", choose: "에이전트 고르기", agent: "마지막 에이전트" } },
     agentMoves: { label: "웹 페이지의 에이전트",
       help: "에이전트가 웹 페이지에서 하는 일을 이 기기에서 페이지 위에 보여 줍니다. 전부는 포인터가 움직이고 누른 곳을 표시합니다. 조용히는 어디서 무엇을 하는지만 보여 줍니다. 끔은 페이지 위에 아무것도 그리지 않습니다.",
       options: { full: "전부", quiet: "조용히", off: "끔" } },

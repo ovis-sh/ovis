@@ -2068,7 +2068,8 @@ export const TERMINAL_WAYS: Ways = {
       await open(`/pane/${pane}/terminal`);
       await shows(page, "$");
       await page.mouse.click(...await middle(canvas(page)));
-      for (const [key, goes] of [["Control+Enter", bytes], ["Enter", "\r"], ["Shift+Enter", "\x1b\r"]] as const) {
+      // the line editor of Windows' own PowerShell (5.1) reads ^H as Ctrl and Backspace, and has no ^W
+      for (const [key, goes] of [["Control+Enter", bytes], ["Enter", "\r"], ["Shift+Enter", "\x1b\r"], ["Control+Backspace", "\b"]] as const) {
         terminal.typed = "";
         await page.keyboard.press(key);
         await page.keyboard.press("x");
@@ -4019,8 +4020,9 @@ export const TERMINAL_WAYS: Ways = {
 
   "two fingers that draw the page larger and its zoom are taken for no keyboard while somebody types, and a window that is shorter for a moment leaves the terminal as large as it is": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), isUp = (): Promise<boolean> => page.evaluate(() => document.documentElement.hasAttribute("data-keyboard"));
+    // two fingers narrow what is seen as much as they make it lower
     const shows = (height: number, scale: number): Promise<void> => page.evaluate(([height, scale]) => {
-      for (const [name, value] of [["height", height], ["scale", scale]] as const) Object.defineProperty(visualViewport, name, { configurable: true, get: () => value });
+      for (const [name, value] of [["height", height], ["scale", scale], ["width", innerWidth / scale]] as const) Object.defineProperty(visualViewport, name, { configurable: true, get: () => value });
       visualViewport!.dispatchEvent(new Event("resize"));
     }, [height, scale] as const);
     terminal.print("$ ");
@@ -4045,10 +4047,43 @@ export const TERMINAL_WAYS: Ways = {
     deepEqual(terminal.sizes, sizes);
     ok(await typing(page), "the keyboard went elsewhere");
     // the page drawn half as large again has as much less room both ways
-    await page.evaluate(() => { for (const name of ["height", "scale"]) delete (visualViewport as unknown as Record<string, unknown>)[name]; });
+    await page.evaluate(() => { for (const name of ["height", "scale", "width"]) delete (visualViewport as unknown as Record<string, unknown>)[name]; });
     await page.setViewportSize({ width: 260, height: 563 });
     await page.waitForTimeout(300);
     ok(!await isUp(), "a zoom is taken for it");
+  } },
+
+  "in half of the screen the terminal in the app of an Android phone is as large as that, also while its line has the focus and no keyboard is up (#6625)": { on: "chromium", device: ANDROID, size: { width: 412, height: 914 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // the only tab there, whose row goes while the window is so low
+    pc.put({ ...pc.entities.get("workspace:checkout") as Workspace, panes: ["pay"], tabs: ["pay-tab"] });
+    const said: number[] = [], terminal = pc.terminal("pay"), isUp = (): Promise<boolean> => page.evaluate(() => document.documentElement.hasAttribute("data-keyboard"));
+    page.on("websocket", (socket) => { socket.on("framesent", ({ payload }) => { const rows = typeof payload === "string" && /^\{"type":"size","columns":\d+,"rows":(\d+)\}$/.exec(payload)?.[1]; if (rows) said.push(Number(rows)); }); });
+    /** The app tells how much its keyboard takes, before and behind each change of its window (MainActivity.java). */
+    const window = async (height: number, keyboard: number): Promise<void> => {
+      const tells = (): Promise<void> => page.evaluate((keyboard) => { Object.assign(globalThis, { __ovisNativeIme: keyboard }); dispatchEvent(new CustomEvent("ovis-native-ime", { detail: keyboard })); }, keyboard);
+      await tells();
+      await page.setViewportSize({ width: 412, height });
+      await tells();
+      await page.waitForTimeout(300);
+    };
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    await window(914, 0);
+    await tap(canvas(page));
+    await until(() => typing(page));
+    said.length = 0;
+    await window(580, 334);
+    deepEqual([await isUp(), said], [true, []], "over the keyboard");
+    // Android's Back puts it away, and the line keeps the focus
+    await window(914, 0);
+    deepEqual([await isUp(), said], [false, []], "without it again");
+    ok(await typing(page));
+    await window(457, 0);
+    equal(await isUp(), false, "half of the screen is taken for a keyboard");
+    await until(() => said.length > 0);
+    ok(said.at(-1)! < 25, `${said.at(-1)} rows in half of the screen`);
   } },
 
   "a terminal of a light theme is light to its edges, and dark once the theme is": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
@@ -6278,6 +6313,28 @@ export const TERMINAL_WAYS: Ways = {
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await see(menu.getByText("/home/me/two"));
     await page.mouse.up();
+  } },
+  "the words of a link that lost its address on the way open what the agent said (#8922)": { async walk({ page, pc, open }) {
+    pc.chats.set("pay", talk({ type: "text", text: "Only Chrome is left. The [Mac screen](https://mac.example/) still asks, and so does docs/guide.md." }));
+    const terminal = pc.terminal("pay");
+    terminal.grid = { columns: 40, rows: 20 };
+    // herdr-core paints a screen anew without the targets (herdrdev/herdr-core#460)
+    terminal.print("Only Chrome is left.\r\nThe \x1b[38;5;12mMac screen\x1b[0m still asks\r\n$ ");
+    await page.addInitScript("window.went = []; window.open = (...to) => { window.went.push(to[0]); return null; }");
+    await open(TERMINAL);
+    const row = face(page).locator(".ghostty-row", { hasText: "Mac screen" }).first();
+    await see(row);
+    const went = (): Promise<string[]> => page.evaluate(() => (window as unknown as { went: string[] }).went);
+    await until(async () => {
+      const at = await row.boundingBox(), screen = (await face(page).locator(".xterm-screen").boundingBox())!;
+      const x = screen.x + screen.width * 8.5 / 40, y = at!.y + at!.height / 2;
+      await page.mouse.move(x, y + at!.height * 3);
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.up();
+      return (await went()).length > 0;
+    });
+    equal((await went())[0], "https://mac.example/");
   } },
   "Claude's record and pause signs draw with text presentation while copy and find stay plain": { async walk({ page, pcs, open }) {
     const terminal = pcs.get("mini")!.terminal("flag");

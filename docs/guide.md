@@ -153,6 +153,8 @@ Its PID and log live under `HERDR_PLUGIN_STATE_DIR`. For persistent settings (se
 
 ### Uninstall
 
+This takes off an install on herdr. For one on herdr-core, with no herdr, follow [INSTALL.md](../INSTALL.md#uninstall).
+
 On Windows the actions end in `-windows` (`devswha.ovis.stop-windows`). Where `install.ps1` set herdr to start at your sign-in, remove that too, only when it is the installer's (the Ovis app's **Remove** takes away its own); herdr keeps running: `$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'; if ("$((Get-ItemProperty $run -Name Ovis -ErrorAction SilentlyContinue).Ovis)" -like '*\ovis\start-herdr.ps1"') { Remove-ItemProperty $run -Name Ovis }`.
 
 ```bash
@@ -275,6 +277,7 @@ once, when that work's turn ends.
 | **Search** | **Search conversation**, from the pane's menu, finds a word in what you wrote and in the agent's answers. **More → Find in terminal** or Mod+Shift+F searches the terminal. On herdr-core it searches the output loaded on your device and moves only your view. On herdr TUI it moves the shared viewport. |
 | **Find a pane on any PC** | **Search Ovis**, atop the sidebar (Mod+Shift+K), narrows the list on all connected PCs at once by PC, workspace, branch, pull request, tab, folder, pane title or agent. **Settings** has a search of its own. |
 | **See each PC's load** | The status bar shows the selected PC's CPU, memory and fullest disk; click it for details. Turn it off in **Settings → PCs & devices → More → PC load in the status bar**. |
+| **Keep the PC awake** | While an agent works, or somebody uses Ovis on a device, the PC does not fall asleep by itself, and for a minute after. Its screen still turns off; closing the lid, or sending it to sleep yourself, still does that. On battery it sleeps as usual unless you turn on **Also on battery**, which holds down to 20%. Turn it off in **Settings → PCs & devices → More → Keep this PC awake while agents work**, which also says how it stands now. Linux needs `systemd-inhibit`, or GNOME's or KDE's own helper; a server that nobody is logged in to may not be allowed it. In WSL it is not offered, as Windows puts the PC to sleep there. |
 | **Answer prompts** | Approval, question and plan menus become cards. Tap an option, or type its number in the composer. The server checks that the menu is still current before answering. |
 | **Compose** | `/` commands and `@` file mentions, any file or image up to 32 MB attached by path, and a draft per pane. [Send a follow-up](#send-a-follow-up) while the agent works. `/resume` opens **Earlier sessions…**. |
 | **Follow every agent** | Live Working / Needs you / Done / Ready / Background status for all panes, and alerts when an agent needs input, finishes, stops on an error or its terminal ends. A plain shell that ends alerts nobody. |
@@ -285,6 +288,7 @@ once, when that work's turn ends.
 | **Manage sessions** | Start an agent in a folder you type or pick with **Browse**, add a tab (as herdr's prefix+c), rename and reorder workspaces (drag a row; Alt+Up/Down on a focused one). |
 | **Start agents again after a restart** | A restart of the PC, herdr or herdr-core ends every agent. Ovis then says how many it stopped, with **Restore all**, **Choose…** and **Not now**. A restore starts the same agent new in its own pane and folder. It never reopens a conversation by itself: pick one with **Earlier sessions…**. |
 | **Work in a worktree** | A workspace row's **⋯** menu offers **New worktree**, which checks a branch out as a git worktree and opens it as a workspace, named after its first message until you change the name (one made without a message takes the name of its first agent's conversation, unless you turn off **Settings → Appearance → Name worktrees after their conversation**), and **Open worktree…**. **Delete worktree checkout…** deletes the folder but keeps the branch; a checkout with unsaved changes asks a second time. |
+| **Go on after a usage limit** | Where a chat ends with a usage limit whose time is known, **Go on when it resets** has the agent told to continue two minutes after that, once. **Settings → Usage → Go on after a usage limit** does so at every limit that lasts up to a day, with no page open and nothing to press; it is off until you turn it on. The chat says when, with **Cancel**. Nothing is said where somebody has written since, the agent asks something, or words stand in its line. Known for Claude Code signed in with a plan, Codex, and Pi with a ChatGPT account. |
 | **Watch your plan limits** | Beside the Settings gear, how much of each AI subscription signed in on your connected PCs is left, or used. See [Subscription usage](#subscription-usage). |
 | **Make it yours** | English, Korean, Japanese or Simplified Chinese. Dark, light or system mode, with a dark theme and a light theme picked from Codex (the default), Amber, Charcoal, Catppuccin and Tokyo Night, or imported from a [theme file](themes.md) of colors (a Base16 scheme works as it is); density, fonts and sizes, Enter behavior and thinking visibility. |
 
@@ -332,20 +336,24 @@ is on this PC, or on another computer that this PC reaches over SSH without a pa
 be a Mac or run Linux.
 
 1. Open **Settings → Browser → My browsers**, press **Connect**, and choose the browser and the computer. Ovis puts nothing on it.
-2. The Chrome there shows its store: add **Playwright Extension**, by Microsoft. Choose no tab in the window
-   that opens next, and press **Allow** in it.
+2. The Chrome there shows its store: add **Playwright Extension**, by Microsoft. In Aside an ad for Chrome
+   may cover the button **Add to Aside**: dismiss that first. Choose no tab in the window that opens next, and
+   press **Allow** in it.
 3. Tell an agent to do something "in my Chrome" or "in my Aside", and answer **Yes**. An agent may also ask for it by
    itself, where a task needs your sign-ins. Ovis asks once for each conversation, or
    once for each turn where it cannot tell the agent's conversations apart. After a restart of Ovis it asks
    once more. Answer **Yes, always** and no agent asks for that browser again, also after a restart: turn on
    **Ask me before a chat uses it** under **My browsers** to be asked again.
 
-The agent gets only the tabs that Ovis opened for it, in a window of their own: no other tab, no cookies, no
-files, and nothing but sites of the internet. What it does there is done as you: what a site lets you do without
-asking again, it lets the agent do. **Take over** gives you the page, and the agent sees nothing of it until you
-press **Give back**. In the settings, **Take back** ends it for one conversation while you are asked for each, and the switch beside that
-browser keeps all agents out of it for as long as it is off: the browser stays connected, their pages stay open, and
-you can still use it. **Disconnect** ends it for good.
+The agent gets only the tabs that Ovis opened for it, in a window of their own: no cookies and no files. Where your
+Chrome is connected by Ovis's own extension, it also hears the titles and addresses of your open tabs, and can work
+in a copy of one, as for "fill in the form that I have open". Your own tab stays as it is. It gets to every site
+that your Chrome does, also in your company's or your home's network, but not to Ovis itself. What it does there is
+done as you: what a site lets you do without asking again, it lets the agent do. **Take over** gives you the page,
+and the agent sees nothing of it until you press **Give back**. In the settings, **Take back** ends it for one
+conversation while you are asked for each, and the switch beside that browser keeps all agents out of it for as
+long as it is off: the browser stays connected, their pages stay open, and you can still use it. **Disconnect**
+ends it for good.
 
 An agent runs as you on its PC, so all this is a rule that Ovis keeps, not a lock: a program that runs there as you
 could get at that Chrome without Ovis, on the same PC or over the same SSH.
@@ -546,6 +554,12 @@ An alert for an approval or a question with two short options (**Allow** / **Den
 **No**) carries them as buttons on desktop browsers and Android: a tap answers it without opening
 the app, unless the question changed or was answered elsewhere meanwhile. Other questions, and
 alerts on iOS, in the relay app and on a device paired to watch only, open the pane.
+
+An alert lies on a locked phone, where others may read it. What looks like a secret in its title or
+text shows as `•••`: the keys of well-known services, `Authorization` lines, the values of `--token`,
+`password=` and the like, a password in an address, private keys and card numbers. Such an alert has
+no buttons, as it does not show all that you would allow: open the pane for that. A secret that looks
+like any other word is not found.
 
 ### Using the app
 
@@ -1039,7 +1053,8 @@ workspace, sidebar, settings or picker action runs the same action here. The Set
 what it read; every other binding stays herdr's, and a key with no action behind it goes to the pane
 as typed, so the prefix pressed twice sends it.
 
-On a phone, use the header, the tab's ⋯ and the More menu for app actions. The terminal key bar is configured under
+On a phone, use the header, the tab's ⋯ and the More menu for app actions. On one with little height, a workspace's only
+tab takes no row: More has **New tab** and that tab's menu then. The terminal key bar is configured under
 **Settings → Terminal**. Plain PageUp/PageDown scroll the chat transcript, even while its message
 box is focused; in the terminal they belong to the running program. For an iPad keyboard without
 PageUp/PageDown, assign letters to **Scroll pane up** and **Scroll pane down**.

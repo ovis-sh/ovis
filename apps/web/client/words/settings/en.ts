@@ -43,7 +43,7 @@ export const words = {
       waiting: "Open next waiting pane", search: "Command palette", face: "Switch chat / terminal", quote: "Quote it in your message", find: "Find in terminal", mine: "Jump to my message",
       write: "Focus pane input", up: "Scroll pane up", down: "Scroll pane down", list: "Toggle sidebar", begin: "New workspace", settings: "Settings", tabBefore: "Previous tab", tabAfter: "Next tab",
       paneBefore: "Previous pane", paneAfter: "Next pane", workspaceBefore: "Previous workspace", workspaceAfter: "Next workspace", agentBefore: "Previous agent", agentAfter: "Next agent",
-      newTab: "New tab", renameTab: "Rename tab", splitRight: "Split pane right", splitDown: "Split pane down", zoom: "Zoom or unzoom pane", closePane: "Close pane", closeTab: "Close tab", reopen: "Reopen closed panel",
+      newTab: "New tab", renameTab: "Rename tab", splitRight: "Split pane right", splitDown: "Split pane down", zoom: "Zoom or unzoom pane", closePane: "Close pane", closeTab: "Close tab", reopen: "Reopen closed panel", hold: "Hold message in chat",
     },
   },
   about: {
@@ -146,6 +146,9 @@ export const words = {
     agentTree: { label: "Agents under workspaces",
       help: "On this device, the PCs list shows each workspace's agents under it." },
     hideAgents: { label: "Hide the Agents list" },
+    newTab: { label: "Tab row + button",
+      help: "What + at the end of the tabs does, on this device. Terminal: opens one. Choose agent: opens the form for a new tab. Last agent: starts the agent you started last on this device at once, as your settings say; the form opens where that agent is not on the PC. The New tab shortcut always opens a terminal.",
+      options: { terminal: "Terminal", choose: "Choose agent", agent: "Last agent" } },
     agentMoves: { label: "Agents on a web page",
       help: "What an agent does on a web page is shown over it, on this device. Full: its pointer moves, and a press is marked. Quiet: only where it is and what it does. Off: nothing over the page.",
       options: { full: "Full", quiet: "Quiet", off: "Off" } },
