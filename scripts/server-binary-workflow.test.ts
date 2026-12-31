@@ -47,7 +47,7 @@ test("the signing key reaches one step, on GitHub's runner, with no package inst
 const SERVER_FILES = [...SERVER_PLATFORMS.map(releaseFile), DIST_ARCHIVE, "ovis-server.json", "ovis-server.json.sig", "ovis-server.SHA256SUMS", "ovis-launcher-server.json", "ovis-launcher-server.json.sig"];
 const LAUNCHERS = LAUNCHER_ASSETS.map(launcherFile);
 /** The desktop app as its workflow gathers it (.github/workflows/desktop.yml): an installer for each system, and what an installed one updates itself from. */
-const DESKTOP_FILES = ["x64", "arm64"].flatMap((cpu) => [`Ovis-linux-${cpu}.AppImage`, `Ovis-linux-${cpu}.deb`, `Ovis-mac-${cpu}.dmg`, `Ovis-mac-${cpu}.zip`]).concat("Ovis-win-x64.exe", "Ovis-win-x64.exe.blockmap", "latest.yml", "latest-mac.yml", "latest-linux.yml", "latest-linux-arm64.yml");
+const DESKTOP_FILES = ["x64", "arm64"].flatMap((cpu) => [`Ovis-linux-${cpu}.AppImage`, `Ovis-linux-${cpu}.deb`, `Ovis-mac-${cpu}.dmg`, `Ovis-mac-${cpu}.zip`, `Ovis-mac-${cpu}.zip.blockmap`]).concat("Ovis-win-x64.exe", "Ovis-win-x64.exe.blockmap", "latest.yml", "latest-mac.yml", "latest-linux.yml", "latest-linux-arm64.yml");
 const sources = { server: "a".repeat(40), shared: "b".repeat(40) };
 
 function signedFolder(temp: string): { publicKey: string; privateKeyPem: string } {

@@ -72,11 +72,11 @@ jobs:
         with:
           name: ovis-server
           path: ${{ runner.temp }}/ovis-server
-      # Off until the repository variable DESKTOP_MAC_SIGN is 'true'. electron-builder signs the app and scripts/notarize-dmg.mjs
-      # has Apple notarize it, and fails rather than let one go that is not
+      # electron-builder signs the app, and scripts/notarize-dmg.mjs has Apple notarize it. No Mac opens one that is neither, or puts
+      # it in the place of the one that it has: rather than let such a one go, there is none
       - name: Mac signing
         id: sign
-        if: startsWith(matrix.target, 'darwin-') && vars.DESKTOP_MAC_SIGN == 'true'
+        if: startsWith(matrix.target, 'darwin-')
         env:
           MAC_NOTARY_KEY_P8: ${{ secrets.MAC_NOTARY_KEY_P8 }}
           HAS_MAC_DEVELOPER_ID_P12: ${{ secrets.MAC_DEVELOPER_ID_P12 != '' }}
@@ -90,7 +90,7 @@ jobs:
             has="HAS_$name"; [ "${!has}" = true ] || missing="$missing $name"
           done
           if [ -n "$missing" ]; then
-            echo "::error::DESKTOP_MAC_SIGN is on, but these repository secrets are not set:$missing." >&2
+            echo "::error::The Mac app cannot be signed: these repository secrets are not set:$missing." >&2
             exit 1
           fi
           (umask 077 && printf '%s' "$MAC_NOTARY_KEY_P8" | base64 --decode > "$RUNNER_TEMP/notary-key.p8")

@@ -262,7 +262,7 @@ jobs:
           latest=$([ "$newest" = "v$RELEASE_VERSION" ] && echo true || echo false)
           # the desktop app by name, and only whole: ovis.sh hands out its installers of the latest release (ovis-site/_redirects),
           # and an installed one reads the feeds there
-          desktop_files=(Ovis-linux-x64.AppImage Ovis-linux-x64.deb Ovis-linux-arm64.AppImage Ovis-linux-arm64.deb Ovis-mac-arm64.dmg Ovis-mac-arm64.zip Ovis-mac-x64.dmg Ovis-mac-x64.zip Ovis-win-x64.exe Ovis-win-x64.exe.blockmap latest.yml latest-mac.yml latest-linux.yml latest-linux-arm64.yml)
+          desktop_files=(Ovis-linux-x64.AppImage Ovis-linux-x64.deb Ovis-linux-arm64.AppImage Ovis-linux-arm64.deb Ovis-mac-arm64.dmg Ovis-mac-arm64.zip Ovis-mac-arm64.zip.blockmap Ovis-mac-x64.dmg Ovis-mac-x64.zip Ovis-mac-x64.zip.blockmap Ovis-win-x64.exe Ovis-win-x64.exe.blockmap latest.yml latest-mac.yml latest-linux.yml latest-linux-arm64.yml)
           for file in "${desktop_files[@]}"; do
             test -s "$RUNNER_TEMP/desktop/$file" || { echo "::error::No $file among the desktop app's builds." >&2; exit 1; }
           done
