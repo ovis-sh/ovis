@@ -5,7 +5,7 @@ import { AGENTS, agentOf, mayRun } from "../agents/index.ts";
 import { type Drawing, DRAWINGS, drawn, type Held, isKnown, stored, type View } from "../agents/pastes.fixture.ts";
 import { recordings } from "../agents/recordings.ts";
 import { fc } from "../protocol/property.test-helpers.ts";
-import { pane } from "./talk.fixture.ts";
+import { inNoTime, pane } from "./talk.fixture.ts";
 
 /** Words as people send them, and as the screens of agents have them too. */
 const PLAIN = ["Fix the login", "hi", "y", "ok", "no", "this", "cancel", "환불 버튼을 누르면", "안녕하세요", "환불되는 문제가 있어요.", "ログイン画面を直して", "请修复登录页面", "Look at this:", "1", "42"];
@@ -24,13 +24,6 @@ const view: fc.Arbitrary<View> = fc.record({ columns: fc.integer({ min: 40, max:
 });
 const nameOf = ({ agent, of }: Drawing): string => `${agent} ${of}`, drawing = fc.constantFrom(...DRAWINGS.map(nameOf)), drawingOf = (name: string): Drawing => DRAWINGS.find((one) => nameOf(one) === name)!;
 
-/** No time passes in it but what it waits, and that is soon over. */
-async function inNoTime<T>(act: () => Promise<T>): Promise<T> {
-  let now = 1_790_000_000_000;
-  using _ = spyOn(Bun, "sleep").mockImplementation(async (ms) => { setSystemTime(now += 30 * Number(ms)); });
-  setSystemTime(now);
-  try { return await act(); } finally { setSystemTime(); }
-}
 /** What Ovis types to send `text` where the terminal shows `empty` first, and this by the time the words are in it. `kept`: what it has stored then, which is no more than that for a program on its alternate screen. */
 const typedFor = (agent: string, text: string, empty: string, screen: (paste: string) => string, { files = [], kept = screen }: { files?: string[]; kept?: (paste: string) => string } = {}): Promise<string[]> => inNoTime(async () => {
   // nobody knows what this one makes of a "!", so none goes there
@@ -202,7 +195,7 @@ const others = {
 };
 /** Its end may read like the sign of a paste, and have the size of ours by chance. */
 const SIGN = /^\[paste[^\]]*\]$/i;
-it("sends nothing where the line of an agent holds anything but those words, as far as that is in sight or the terminal has it stored (#8910, #7506)", async () => {
+it("sends nothing where the line of an agent holds anything but those words, as far as that is in sight or the terminal has it stored (#8910)", async () => {
   await fc.assert(fc.asyncProperty(drawing, view, message, fc.constantFrom(...Object.keys(others) as (keyof typeof others)[]), async (of, view, text, other) => {
     const drawing = drawingOf(of), kept = (paste: string): string => stored(drawing, view, others[other](paste));
     let isSeen = true;
@@ -221,9 +214,43 @@ it("sends nothing where the line of an agent holds anything but those words, as 
     ["omp 18.14.0", HIGH, "one\ntwo\nthree\nfour", "its end"], ["omp 18.14.0", HIGH, "Look at the page where somebody logs in, and say what is wrong with it there", "its end"],
     // of each agent
     ...AGENTS.flatMap(({ id }) => DRAWINGS.find(({ agent }) => agent === id) ?? []).flatMap((one) => ([["Fix the login", "before"], ["Fix the login", "its end"], ["!important in the style sheet, please look", "!"], ["a = b", "a sign within"]] as const).map(([text, other]): [string, View, string, typeof other] => [nameOf(one), HIGH, text, other]))] });
-  // as Claude drew it in a terminal of twelve rows
-  const [name, low] = ["2.1.354-draft-low-62-before", (name: string) => (): string => recording("claude", name)], [first = "", ...ours] = inLow(name).split(" ");
-  expect([first, await typedFor("claude", ours.join(" "), recording("claude", "2.1.358-idle"), low(name), { kept: low(`${name}-stored`) })]).toEqual(["zz", ["words"]]);
+});
+
+/** Those that draw every row of their line: in a low terminal the first ones leave it at the top. */
+const leaving = DRAWINGS.filter((one) => one.line({ paste: "" }, SMALL).all !== undefined).map(nameOf);
+it("sends nothing along that somebody typed before our words, in a pane of any height, and the words alone (#7506)", async () => {
+  const pane: fc.Arbitrary<View> = fc.record({ columns: fc.integer({ min: 40, max: 120 }), rows: fc.integer({ min: 8, max: 50 }), over: fc.constant([]) }), some = fc.array(fc.constantFrom(...PLAIN), { minLength: 1, maxLength: 30 });
+  const sent = fc.oneof(some.map((all) => all.join(" ")), some.map((all) => all.join("\n")), fc.integer({ min: 1, max: 70 }).map(much)), before = fc.oneof(fc.constantFrom(...["zz ", "1", ...SIGNS, "look\n"]), words.map((one) => `${one} `)).filter((one) => /[\p{L}\p{N}!&/]/u.test(one));
+  await fc.assert(fc.asyncProperty(fc.constantFrom(...leaving), pane, sent, before, async (of, view, text, before) => {
+    const drawing = drawingOf(of), types = (held: (paste: string) => Held): Promise<string[]> => typedFor(drawing.agent, text, drawn(drawing, view), (paste) => drawn(drawing, view, held(paste)), { kept: (paste) => stored(drawing, view, held(paste)) });
+    expect([await types((paste) => ({ paste })), await types((paste) => ({ paste, before }))]).toEqual([["words", "enter"], ["words"]]);
+    // one is nearly as long as what is asked of the terminal
+  }), { numRuns: 60, examples: [...leaving.map((of): [string, View, string, string] => [of, SMALL, much(60), "zz "]), ["devin 3000.18.13", SMALL, rowsOf(995, (at) => `line ${at}`), "zz "]] });
+  // and of a longer one the beginning is nowhere: it goes all the same
+  const drawing = drawingOf("devin 3000.18.13"), low = (paste: string): string => drawn(drawing, SMALL, { paste });
+  expect(await typedFor("devin", rowsOf(1_002, (at) => `line ${at}`), drawn(drawing, SMALL), low, { kept: (paste) => stored(drawing, SMALL, { paste }) })).toEqual(["words", "enter"]);
+});
+
+it("finds words before ours in what the terminal of a real low pane has stored, sends where that does not tell, and presses no Enter into a dialog that comes up meanwhile (#7506)", async () => {
+  const [idle, dialog] = ["2.1.358-idle", "2.1.354-approve-write-tall"].map((name) => recording("claude", name)) as [string, string];
+  // Claude in twelve rows of herdr, and in fourteen of herdr-core
+  for (const low of ["2.1.354-draft-low-62", "2.1.354-draft-low-45"]) {
+    const [shows, kept, behind, all] = [low, `${low}-stored`, `${low}-before`, `${low}-before-stored`].map((name) => recording("claude", name)) as [string, string, string, string];
+    const ours = inLow(low), theirs = inLow(`${low}-before`).replace(/^zz /, ""), plain = Bun.stripANSI(shows), half = (rows: string): string => rows.split("\n").slice(0, -6).join("\n"), earlier = Bun.stripANSI(idle);
+    // what the terminal has stored each time that is asked, the last one from then on, and what it shows once it was
+    for (const [what, text, screen, reads, then, typed] of [
+      ["alone", ours, shows, [kept], shows, ["words", "enter"]], ["behind other words", theirs, behind, [all], behind, ["words"]],
+      ["under an earlier line", ours, shows, [`${earlier}\n${kept}`], shows, ["words", "enter"]], ["under an earlier line, behind other words", theirs, behind, [`${earlier}\n${all}`], behind, ["words"]],
+      ["half drawn at first", ours, shows, [half(kept), half(kept), kept], shows, ["words", "enter"]], ["half drawn at first, behind other words", theirs, behind, [half(all), half(all), all], behind, ["words"]],
+      ["no more stored than is shown", ours, shows, [plain], shows, ["words", "enter"]], ["the first rows never written", ours, shows, [`${earlier}\n${plain}`], shows, ["words", "enter"]],
+      ["a dialog comes up", ours, shows, [kept], dialog, ["words"]],
+    ] as const) for (const conversation of [{ conversation: null }, {}]) {
+      let times = 0;
+      const { talk, typed: got } = pane("claude", (after) => after !== 1 ? idle : times ? then : screen, (after) => ({ mark: after > 1 ? "3" : "1" }), (after) => { if (after !== 1) throw new Error("Nobody asks for it yet"); return reads[Math.min(times++, reads.length - 1)]!; });
+      await inNoTime(() => talk.message("p", { request: crypto.randomUUID(), text, files: [], ...conversation }));
+      expect([low, what, conversation, got.map((input) => "key" in input ? input.key : "words")]).toEqual([low, what, conversation, [...typed]]);
+    }
+  }
 });
 
 /** The line that somebody has given to the shell, or to Devin's cloud, as it was recorded: what stands there gives way to our words. For gjc the name of a mode is put into a recorded line, with and without the letter that it stands for. */

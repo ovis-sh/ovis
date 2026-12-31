@@ -1,3 +1,4 @@
+import type { Agent } from "../agents/agent.ts";
 import { cells } from "../agents/screen.ts";
 
 /** What it says, wrapped or not: without blanks, the lines of boxes, and what a terminal draws in its own way. */
@@ -115,4 +116,14 @@ export function fills(screen: string, words: string): boolean {
   const text = Bun.stripANSI(those.join("\n")), of = telling(text), drawn = drawnIn(those, of), here = drawn.map(({ sign }) => sign).join("");
   // its sign stands before the first one where all of them are in sight
   return here !== "" && of(words).endsWith(here) && begins(text.replace(/^\s*(?:[^\s!-~]|>)?\s*/, ""), words) && new Set(drawn.map(({ look }) => look)).size === 1 && (those.length >= ENDS || here.length >= MANY);
+}
+
+/**
+ * Whether these words stand in the line alone, by the rows that its terminal has stored: where they fill the screen, the first rows of the line have
+ * left it at the top, and somebody may have typed there right before. undefined where the stored rows do not tell: a program may run on the
+ * alternate screen, never have written the rows that have no room, or be drawing.
+ */
+export function standAlone(agent: Agent | null | undefined, stored: string, words: string, paths: readonly string[]): boolean | undefined {
+  const typed = agent?.typed?.(stored) ?? "", of = telling(words);
+  return holds(typed, words, paths) || (of(typed).endsWith(of(words)) ? false : undefined);
 }
