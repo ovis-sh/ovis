@@ -1076,6 +1076,8 @@ export const WAYS: Ways = {
 
   "an answer can also be typed by its name, and a name that two have is one's own words": { async walk({ page, pc, open }) {
     const asks = (id: string, labels: string[]): Question => inWords({ id, write: true, options: labels.map((label, i) => ({ id: String(i + 1), label, detail: null })) });
+    let gave: unknown;
+    pc.onAnswer = ({ id }, { options, text }) => { gave = [options, text]; pc.gone(`question:${id}`); };
     pc.put(asks("q1", ["Postgres (Recommended)", "SQLite"]));
     await open();
     for (const [id, words, answer, labels] of [["q1", "sqlite", "2", []], ["q2", " postgres ", "1", ["**Postgres** (Recommended)", "SQLite"]], ["q3", "Plain", "Plain", ["**[Plain](https://example.com)**", "plain"]], ["q4", "Plain", "Plain", ["***Plain***", "plain"]], ["q5", "2", "1", ["2", "4"]], ["q6", "4", "2", ["2", "4"]], ["q7", "Plain", "Plain", ["Plain", "**[plain](https://example.com \"Docs\")**"]], ["q8", "init.py", "init.py", ["__init__.py", "main.py"]], ["q9", "__init__.py", "1", ["__init__.py", "main.py"]], ["q10", "A & B", "A & B", ["A & B", "**A &amp; B**"]], ["q11", "user_id", "1", ["user_id", "userid"]], ["q12", "SQLite", "SQLite", ["[SQLite](https://example.com)", "Postgres"]], ["q13", "Postgres (Recommended)", "2", ["Postgres", "**Postgres (Recommended)**"]], ["q14", "logo.png", "logo.png", ["logo.png", "**![](logo.png)**"]], ["q15", "Keep production", "Keep production", ["Keep pr\u043eduction", "Keep production"]], ["q16", "8", "3", ["2", "4", "8"]], ["q17", "3", "3", ["2", "4", "8"]]] as const) {
@@ -1084,7 +1086,7 @@ export const WAYS: Ways = {
       await ready(option(page, 1));
       await write(page, words);
       await gone(card(page));
-      equal(pc.typed.at(-1), `pay answers ${id}: ${answer}`);
+      deepEqual([id, gave], [id, /^\d+$/.test(answer) ? [[answer], null] : [[], answer]]);
     }
   } },
 
