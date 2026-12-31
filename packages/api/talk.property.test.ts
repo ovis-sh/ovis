@@ -115,6 +115,8 @@ const odd: { of: string; text: string }[] = [
   { of: "hermes 0.21.5", text: `${"x".repeat(37)}\ty` }, { of: "hermes 0.21.5", text: `Look\n? for shortcuts\n${"Fix it. ".repeat(30).trim()}\n${"─".repeat(40)}` },
   // rules in sight and no letter, or none at all
   { of: "grok 1.0.116", text: `Fix the login\n${"─".repeat(400)}` }, { of: "pi 1.4.0", text: `Fix the login\n${"─".repeat(400)}` }, { of: "omp 18.14.0 as box", text: "?\n…" },
+  // a table has the sides of such a box itself
+  ...["box", "rule"].flatMap((shape) => ["| a | b |\n| - | - |\n|\t1 | 2 |", "/mo"].map((text) => ({ of: `omp 19.4.5 as ${shape} with plain signs`, text }))),
   { of: "claude 2.1.358", text: "\x1b[31mred\x1b[0m" },
   // somebody's words that read like the sign of a paste
   { of: "claude 2.1.358", text: "[Pasted text #1 +3 lines]" },

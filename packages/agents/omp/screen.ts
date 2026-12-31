@@ -178,14 +178,21 @@ function lineOn(lines: readonly string[]): { top: number; from: number; to: numb
  * Where the list of commands begins that is open while the name of one is written, or -1. Its first row has the pointer, and stands right
  * under the name, or under the lower one of two rules around that.
  */
-const listAt = (lines: readonly string[]): number => lines.findLastIndex((line, at) => /^[❯\uf054] /.test(line) && !lines.slice(at).some(isRule)
-  && (isRule(lines[at - 1]) ? /^─{4,}.*─$/.test(lines[at - 3] ?? "") && /^(?:❯ | )\/\S*$/.test(lines[at - 2]!) : /^(?:╰─|[❯▎▐]) \/\S*(?: +(?:─╯|▌))?$/.test(lines[at - 1] ?? "")));
+const listAt = (lines: readonly string[]): number => lines.findLastIndex((line, at) => /^[❯\uf054>] /.test(line) && !lines.slice(at).some(isRule)
+  && (isRule(lines[at - 1]) ? /^(?:─{4,}.*─|-{4,}.*-)$/.test(lines[at - 3] ?? "") && /^(?:❯ | )\/\S*$/.test(lines[at - 2]!) : /^(?:(?:╰─|[❯▎▐]) \/\S*(?: +(?:─╯|▌))?|\+- \/\S* +-\+)$/.test(lines[at - 1] ?? "")));
+/** Its status begins with omp's own sign, another one in each of its three sets, behind the frame of a box or the round end of a band. */
+const SIGN = /^(?:[╭+][─-]+|\ue0b6)? *(?:π|\u{f0d57}|pi(?=[ -]))/u;
+/** The faint colour that this has while it rests: a hint has it too, and all that omp proposes. */
+function faintIn(row: readonly Cell[] = []): string | undefined {
+  const sign = SIGN.exec(row.map(({ char }) => char).join(""))?.[0];
+  return sign && row[Array.from(sign).length - 1]!.color;
+}
 
 /** What it draws beside a row of its line: `│ │` or `╰─ ─╯` of a box, `▐ ▌`, or a sign; and with plain signs, whose `| |` may be somebody's own in any other line. */
 const EDGES = /^(?:│(.*)│|▐(.*?)▌?|(?:╰─|[❯▎])(.*?)(?:─╯)?)$/, PLAIN_EDGES = /^(?:\|(.*)\||\+-(.*)-\+)$/;
 /**
  * The rows of its line without what is omp's own there: a hint at the right, and what it proposes to say next, or how a word may
- * go on, in the faint colour of the `π` the status starts with, its list of commands, and a cursor that it draws itself, in the
+ * go on, in the faint colour of the sign the status starts with, its list of commands, and a cursor that it draws itself, in the
  * terminal's own colour. null where the line is not on the screen.
  */
 function rowsOn(screen: Screen): string[] | null {
@@ -195,11 +202,11 @@ function rowsOn(screen: Screen): string[] | null {
   const all = screen.trimEnd().split(/\r?\n/).map((row) => cells(row).filter(({ char, dim, color }) => !dim && (char !== "▏" || color)));
   const words = (row: readonly Cell[]) => row.map(({ char }) => char).join("").trimEnd(), lines = all.map(words), list = listAt(lines);
   // its rows begin with the pointer or two blanks, and the status, which may stand under them, with one
-  const rows = all.filter((_, at) => list < 0 || at < list || !/^(?:[❯\uf054]| ) /.test(lines[at]!)), at = lineOn(rows.map(words));
+  const rows = all.filter((_, at) => list < 0 || at < list || !/^(?:[❯\uf054>]| ) /.test(lines[at]!)), at = lineOn(rows.map(words));
   if (!at) return null;
-  const isUnder = at.to === rows.length, from = isUnder ? at.top + 1 : at.from, faint = rows.at(isUnder ? at.top : -1)?.find(({ char }) => !/[╭─ ]/.test(char));
+  const isUnder = at.to === rows.length, from = isUnder ? at.top + 1 : at.from, faint = faintIn(rows.at(isUnder ? at.top : -1));
   const isPlain = isUnder && /^\+-/.test(words(rows[at.from] ?? []));
-  const own = rows.slice(from, at.to).map((row) => words(faint?.char === "π" && faint.color ? row.filter(({ color }) => color !== faint.color) : row).replace(isPlain ? PLAIN_EDGES : EDGES, isPlain ? "$1$2" : "$1$2$3"));
+  const own = rows.slice(from, at.to).map((row) => words(faint ? row.filter(({ color }) => color !== faint) : row).replace(isPlain ? PLAIN_EDGES : EDGES, isPlain ? "$1$2" : "$1$2$3"));
   // the hint is no word of theirs: it has another colour than the blanks before it
   const first = rows[from] ?? [], hint = first.findIndex(({ char }, at) => at > 9 && char !== " ");
   return /^ {10,}\S/.test(own[0] ?? "") && (!first[hint]?.color || first[hint].color !== first[hint - 1]!.color) ? [] : own;
