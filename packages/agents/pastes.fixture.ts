@@ -122,8 +122,8 @@ const omo: Drawing = {
   },
 };
 
-/** The sign for a long paste says nothing of it: a card over the line tells how it begins, and its size. `goesOn`: of a word that somebody has begun it proposes the rest. `cursor`: one that it draws itself, where the terminal's is turned off. */
-const omp = (of: string, faint: string, goesOn: boolean, cursor = "", shape: "band" | "box" | "claude" | "pi" | "borderless" | "rule" | "field" | "rail" = "band"): Drawing => {
+/** The sign for a long paste says nothing of it: a card over the line tells how it begins, and its size. `goesOn`: of a word that somebody has begun it proposes the rest. `cursor`: one that it draws itself, where the terminal's is turned off. `works`: its status begins with a turning sign then, and has no `π`, by whose colour its reader knows what it proposes. */
+const omp = (of: string, faint: string, goesOn: boolean, cursor = "", shape: "band" | "box" | "claude" | "pi" | "borderless" | "rule" | "field" | "rail" = "band", works = false): Drawing => {
   const sign = "📄 #1", sizeOf = ({ paste }: Held): string | undefined => /(?:\+\d+ lines|\d+ chars)/.exec(asPi(paste.normalize("NFC"), "   ") ?? "")?.[0];
   return {
     agent: "omp", of,
@@ -138,7 +138,7 @@ const omp = (of: string, faint: string, goesOn: boolean, cursor = "", shape: "ba
       const [accent, grey] = ["38;2;0;180;255", "38;2;156;163;176"], list = offered(view, 10, (name, does, isAt) => rowOf(columns - 1, isAt ? [[accent, `❯ ⬢  ${name} ${does}`]] : [["", "  "], [grey, "⬢  "], ["", name], [grey, ` ${does}`]], true) + sgr(isAt ? accent : grey, isAt ? "█" : "│"));
       const edge = look("61;66;74", "─".repeat(columns)), signed = behind(rows, look("0;180;255", "❯ "), "  "), boxed = (row: string): string => padded(row, columns - 5);
       return [...over, "", ...card.map((row) => look("105;220;158", row)), ...{
-        band: [`${sgr(`38;2;${faint};48;2;15;18;22`, " π")}${look("42;48;56;48;2;15;18;22", " > ")}${what}`, ...behind(rows, look("0;180;255", "╰─ "), look("0;180;255", "   ")), ...list, ""],
+        band: [`${works ? look("0;180;255;48;2;15;18;22", " ⠸ 1s") : sgr(`38;2;${faint};48;2;15;18;22`, " π")}${look("42;48;56;48;2;15;18;22", " > ")}${what}`, ...behind(rows, look("0;180;255", "╰─ "), look("0;180;255", "   ")), ...list, ""],
         box: [`${look("61;66;74", "╭── ")}${look(faint, "π")} > ${what}${look("61;66;74", "───╮")}`, ...rows.slice(0, -1).map((row) => `│  ${boxed(row)} │`), `${look("61;66;74", "╰─ ")}${boxed(rows.at(-1)!)}${look("61;66;74", "─╯")}`, ...list],
         claude: [edge, ...signed, edge, ...list, foot], pi: [edge, ...rows.map((row) => ` ${row}`), edge, ...list, foot], borderless: [...signed, ...list, foot], rule: [edge, ...signed, ...list, "", foot],
         field: [...rows.map((row) => `▐ ${padded(row, columns - 3)}▌`), ...list, "", foot], rail: [...rows.map((row) => `▎ ${row}`), ...list, "", foot],
@@ -272,7 +272,7 @@ const dsh: Drawing = {
 
 export const DRAWINGS: readonly Drawing[] = [
   claude("2.1.358", false), claude("2.1.354 on the whole screen", true), codex("0.180.0", true), codex("0.179.0 on a ground of its own", false), pi, omo, omp("18.14.0", "107;114;128", false), omp("19.4.5", "141;148;163", true),
-  omp("18.18.3 with a cursor of its own", "107;114;128", false, "▏"),
+  omp("18.18.3 with a cursor of its own", "107;114;128", false, "▏"), omp("19.4.5 at work", "141;148;163", true, "", "band", true),
   // somebody may set these. They were recorded empty only: further rows, and a list, are drawn here as its default shape has them
   ...(["box", "claude", "pi", "borderless", "rule", "field", "rail"] as const).map((shape) => omp(`18.14.0 as ${shape}`, "107;114;128", false, "", shape)),
   opencode, grok, grokMinimal, hermes("0.21.5", false), hermes("0.23.6", true), agy, devin, dsh, gjc, kimi, muse, gemini,

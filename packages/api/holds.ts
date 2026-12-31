@@ -93,12 +93,13 @@ export function holds(line: string, words: string, paths: readonly string[] = []
 const drawnIn = (rows: readonly string[], of: (text: string) => string): { sign: string; look: string }[] => rows.flatMap(cells).flatMap(({ char, dim, italic, inverse, color }) =>
   of(char).split("").map((sign) => ({ sign, look: dim || italic || inverse || color ? `${dim} ${italic} ${inverse} ${color}` : "" })));
 
-/** Whether what stands there behind these words looks otherwise than they do: the program proposes how they may go on, or left a letter of its own, and nobody typed that. */
+/** Whether it holds them with something behind that looks otherwise: the program proposes how the last word may go on, or left a letter of its own, and nobody typed that. */
 export function proposes(screen: string, line: string, words: string): boolean {
-  const of = telling(words), here = of(line), ours = of(words);
-  if (here.length <= ours.length || !here.startsWith(ours) || !begins(line, words)) return false;
-  const drawn = drawnIn(screen.split(/\r?\n/), of), at = drawn.map(({ sign }) => sign).join("").lastIndexOf(here) + ours.length;
-  return at >= ours.length && drawn.slice(at, at + here.length - ours.length).every(({ look }) => look !== "" && look !== drawn[at - 1]?.look);
+  const of = telling(words), here = of(line), drawn = drawnIn(screen.split(/\r?\n/), of), at = drawn.map(({ sign }) => sign).join("").lastIndexOf(here), looks = drawn.slice(at, at + here.length).map(({ look }) => look), own = looks.at(-1);
+  if (at < 0 || !own || looks.every((look) => look === own)) return false;
+  const typed = Array.from(line.trimEnd());
+  for (let left = looks.length - 1 - looks.findLastIndex((look) => look !== own); left > 0 && typed.length > 0;) left -= of(typed.pop()!).length;
+  return holds(typed.join(""), words);
 }
 
 /**
