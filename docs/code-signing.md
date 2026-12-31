@@ -31,7 +31,8 @@ start.
 
 ## Removing Ovis
 
-[Uninstall](guide.md#uninstall) takes Ovis off a computer.
+[Uninstall](../INSTALL.md#uninstall) takes Ovis off a Linux, macOS or Windows computer, whichever way it
+was installed.
 
 ## Reporting a problem
 
