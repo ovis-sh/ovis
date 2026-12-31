@@ -30,6 +30,12 @@ const asks = (page: Page): Locator => page.getByRole("alertdialog");
 /** What is pressed goes there. */
 const has = async (on: Locator): Promise<void> => { await see(on); await until(() => on.evaluate((on) => on.contains(document.activeElement))); };
 
+/** `retry` stands beside `pay` in one tab. */
+function besidePay(pc: ScriptedPc): void {
+  pc.put({ kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "retry" } }, alone: null }, { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "retry", "export"], tabs: ["pay-tab", "export-tab"] });
+  pc.gone("tab:retry-tab");
+}
+
 /** The Enter with which an input method ends the syllable that somebody writes there: to the field it is none. */
 async function endsSyllable(field: Locator): Promise<void> {
   equal(await enters(field, { isComposing: true, keyCode: 229 }), false);
@@ -924,6 +930,54 @@ export const MENU_WAYS: Ways = {
     equal(pc.terminal("pay").typed, "");
   } },
 
+  "the pane of an agent in a split tab is closed from its row, and the one beside it stays": { ...PC, async walk({ page, pc, open }) {
+    pc.onChange = () => null;
+    besidePay(pc);
+    pc.change("retry", { title: "Retry tests" });
+    await open("/pane/pay/terminal");
+    await menuOf(page, row(page, "agent", "|retry"));
+    // what is done to the pane stands between two lines, as in the menu of its tab on a phone
+    deepEqual(await menu(page).locator("[role=menuitem], [role=separator]").evaluateAll((all) => all.map((one) => one.textContent || "—")), ["Mute alerts", "—", "Rename pane", "Close pane", "—", "New tab with agent…", "Rename tab", "—", "Close tab (2 panes)"]);
+    await entry(page, "Close pane").click();
+    // it works: that ends with it
+    await see(asks(page).getByText("Close Retry tests?"));
+    await asks(page).getByRole("button", { name: "Close pane" }).click();
+    await until(() => pc.layouts.length === 1);
+    deepEqual(pc.layouts, [{ do: "close", pane: "retry" }]);
+    ok(page.url().endsWith("/pane/pay/terminal"));
+  } },
+
+  "the pane of an agent in a split tab gets a name from its row, and loses it when that is left empty": { ...PC, async walk({ page, pc, open }) {
+    pc.onChange = () => null;
+    besidePay(pc);
+    pc.change("retry", { title: "Retry tests" });
+    await open("/pane/pay/terminal");
+    const agent = row(page, "agent", "|retry"), name = page.getByRole("dialog").getByRole("textbox", { name: "Pane name" });
+    for (const given of ["Backoff", ""]) {
+      await menuOf(page, agent);
+      await entry(page, "Rename pane").click();
+      equal(await name.inputValue(), "Retry tests");
+      await name.fill(given);
+      await page.keyboard.press("Enter");
+      await gone(name);
+    }
+    await until(() => pc.layouts.length === 2);
+    deepEqual(pc.layouts, [{ do: "name", pane: "retry", name: "Backoff" }, { do: "name", pane: "retry", name: "" }]);
+    ok(page.url().endsWith("/pane/pay/terminal"));
+  } },
+
+  "a locked agent in a split tab is not closed by the Close pane of its row, which says why": { ...PC, async walk({ page, pc, open }) {
+    pc.onChange = () => null;
+    besidePay(pc);
+    pc.change("retry", { title: "Retry tests", locked: true });
+    await open("/pane/pay/terminal");
+    await menuOf(page, row(page, "agent", "|retry"));
+    await entry(page, "Close pane").click();
+    await see(page.getByRole("alert").getByText("Retry tests is locked. Unlock it in its menu first."));
+    equal(await asks(page).count(), 0);
+    deepEqual(pc.layouts, []);
+  } },
+
   "a workspace is renamed, a tab goes one place on, a pane loses the name it was given, and the middle button closes a tab": { ...PC, async walk({ page, pc, open }) {
     pc.onChange = () => null;
     pc.change("retry", { agent: null, title: "Logs", named: true });
@@ -1555,8 +1609,7 @@ export const MENU_WAYS: Ways = {
 
   "a new name that is being written in the head of a pane goes to none of another PC that has the same number": { ...PC, async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
-    pc.put({ kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "retry" } }, alone: null }, { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "retry", "export"], tabs: ["pay-tab", "export-tab"] });
-    pc.gone("tab:retry-tab");
+    besidePay(pc);
     const mini = pcs.get("mini")!, field = page.getByRole("textbox", { name: "Rename pane" });
     mini.put(...["pane:pay", "pane:export", "pane:retry", "tab:pay-tab", "tab:export-tab", "workspace:checkout"].map((key) => pc.entities.get(key)!), { ...mini.entities.get("pc") as Pc, workspaces: ["cli", "checkout"] });
     await open("/pane/pay/chat");
@@ -2179,8 +2232,7 @@ export const MENU_WAYS: Ways = {
   } },
 
   "the Enter that ends a syllable saves no name that is written in its place": { ...PC, async walk({ page, pc, open }) {
-    pc.put({ kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "retry" } }, alone: null }, { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "retry", "export"], tabs: ["pay-tab", "export-tab"] });
-    pc.gone("tab:retry-tab");
+    besidePay(pc);
     pc.onChange = () => null;
     await open("/pane/pay");
     const places = [[row(page, "tab", "pay-tab"), "Rename tab"], [row(page, "workspace", "|checkout"), "Rename workspace"], [row(page, "pc", "/pc/mini|"), "Rename…"], [page.locator('[data-menu="pane:pay"] header').first(), "Rename pane"]] as const;

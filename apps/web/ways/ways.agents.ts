@@ -964,6 +964,20 @@ export const AGENT_WAYS: Ways = {
     ok(!(await menuOf(page, stock)).includes("Expand"));
   } },
 
+  "the row of a worktree closes the pane of the agent that it shows, and not the one beside it": { ...DESK, async walk({ page, pc, open }) {
+    pc.onChange = () => null;
+    pc.put({ kind: "tab", id: "count-tab", name: null, shape: { split: "right", share: 0.5, first: { pane: "count" }, second: { pane: "log" } }, alone: null }, { ...pc.entities.get("workspace:stock") as Workspace, tabs: ["count-tab"] });
+    pc.gone("tab:log-tab");
+    await planted(page, true);
+    await open("/pane/pay/terminal");
+    const choices = await menuOf(page, page.locator('.pc [data-menu="workspace:|stock"]').first());
+    deepEqual(choices.filter((choice) => /pane|tab/.test(choice)), ["Rename pane", "Close pane", "Rename tab", "Close tab (2 panes)"]);
+    await entry(page, "Close pane").click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Close pane" }).click();
+    await until(() => pc.layouts.length === 1);
+    deepEqual(pc.layouts, [{ do: "close", pane: "count" }]);
+  } },
+
   "while the pointer is over the agents under their workspaces a new workspace moves no row, and nobody who was there is lost": { ...DESK, async walk({ page, pc, pcs, open }) {
     const mini = pcs.get("mini")!, far = mini.entities.get("pc") as Pc, own = page.locator(".pc").first(), heads = own.locator(".workspace > div .title"), now = (): Pc => pc.entities.get("pc") as Pc, shop = (): Workspace => pc.entities.get("workspace:checkout") as Workspace;
     const without = (pane: string): Workspace => ({ ...shop(), panes: shop().panes.filter((one) => one !== pane), tabs: shop().tabs.filter((one) => one !== `${pane}-tab`) });
