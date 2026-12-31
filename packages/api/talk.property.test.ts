@@ -1,4 +1,4 @@
-import { expect, it, setSystemTime, spyOn } from "bun:test";
+import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { AGENTS, agentOf, mayRun } from "../agents/index.ts";
@@ -362,22 +362,20 @@ it("gives Codex on Windows one Enter, once all words are there and it takes an E
   Object.defineProperty(process, "platform", { ...platform, value: "win32" });
   try {
     await fc.assert(fc.asyncProperty(fc.constantFrom(...codex.map(nameOf)), message.map((text) => text.slice(0, 900)).filter((text) => text.trim() !== ""), fc.integer({ min: 1, max: 9 }), async (of, text, each) => {
-      let now = 1_790_000_000_000, begun = 0, all = 0;
-      using _ = spyOn(Bun, "sleep").mockImplementation(async (ms) => { setSystemTime(now += Number(ms)); });
-      setSystemTime(now);
-      try {
+      let begun = 0, all = 0;
+      await inNoTime(async () => {
         const entered: number[] = [], { talk, typed } = pane("codex", (after) => {
           const [first] = typed;
           if (after === 0 || !first || !("text" in first)) return drawn(drawingOf(of), size);
-          begun ||= now;
+          begun ||= Date.now();
           all = begun + each * first.text.length;
-          if (after > 1 && entered.push(now) && now >= all + LAST_MS) return drawn(drawingOf(of), size);
-          return drawn(drawingOf(of), size, { paste: first.text.slice(0, Math.floor((now - begun) / each)) });
+          if (after > 1 && entered.push(Date.now()) && Date.now() >= all + LAST_MS) return drawn(drawingOf(of), size);
+          return drawn(drawingOf(of), size, { paste: first.text.slice(0, Math.floor((Date.now() - begun) / each)) });
         }, (after) => ({ mark: after > 1 ? "3" : "1" }));
         expect((await talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null })).result).toBe("delivered");
         expect(typed.map((input) => "key" in input ? input.key : "words")).toEqual(["words", "enter"]);
         expect(entered[0]! - all).toBeGreaterThanOrEqual(LAST_MS);
-      } finally { setSystemTime(); }
+      }, 1);
     }), { numRuns: 25, examples: [["codex 0.180.0", "word ".repeat(170), 4], ["codex 0.179.0 on a ground of its own", "hi", 4]] });
   } finally { Object.defineProperty(process, "platform", platform); }
 });
