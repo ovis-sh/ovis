@@ -173,14 +173,15 @@ testers need a short beta review.
 | Copyright | `2026 devswha` |
 | Price | Free |
 
-**Screenshots** (in `apps/mobile/store/ios/`, from the iOS simulator: the connect screen and the
-bundled demo, no real PC). The connect screens in them predate the hosted Connect a PC screen and its
-look: take them again from a current build before the next upload.
+**Screenshots** (in `apps/mobile/store/ios/`, no real PC in them): the screens of 0.6, taken in the iOS
+simulator on 2026-12-31 from a build of main at `d962eb73`. 1 is the first screen, Connect a PC; 2 a chat of
+the bundled demo, with a finished answer, the file it changed and the agent's question; 3 the demo's list of
+workspaces and agents, which the iPad shows beside the chat. The bar with Demo and Exit is the demo's own.
 
 | Display | Files | Size | Simulator |
 |---|---|---|---|
-| iPhone 6.9" | `iphone-1-connect.png`, `iphone-2-chat.png`, `iphone-3-workspaces.png` | 1320 x 2868 | iPhone 18 Pro Max, iOS 27 |
-| iPad 13" | `ipad-1-connect.png`, `ipad-2-chat.png` | 2064 x 2752 | iPad Pro 13-inch (M5), iOS 27 |
+| iPhone 6.9" | `iphone-1-connect.png`, `iphone-2-chat.png`, `iphone-3-workspaces.png` | 1320 x 2868 | iPhone 18 Pro Max, iOS 27.3 |
+| iPad 13" | `ipad-1-connect.png`, `ipad-2-chat.png` | 2064 x 2752 | iPad Pro 13-inch (M5), iPadOS 27.3, set to Full Screen Apps |
 
 App Store Connect scales these down for the smaller displays it asks about. All are RGB PNGs
 without transparency, with the status bar set to 9:41.

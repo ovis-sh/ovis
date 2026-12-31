@@ -175,9 +175,10 @@ Grow users > Store presence > Main store listing. Default language: English (Uni
 | Feature graphic | `feature-graphic.png` | 1024 x 500, no transparency |
 | Phone screenshots | `screenshots/phone-*.png` | 2 to 8, 1080 x 1920 here (9:16) |
 
-The screenshots are the app's own connect screen and its bundled demo, taken in an Android 16
-emulator; no real PC or session is in them. The connect screens in them predate the hosted Connect a PC
-screen and its look: take them again from a current build before the next upload.
+The screenshots show the screens of 0.6, taken in an Android 16 emulator on 2026-12-31 from a build of main
+at `d962eb73`; no real PC or session is in them. 1 is the first screen, Connect a PC; 2 a chat of the bundled
+demo, with a finished answer, the file it changed and the agent's question; 3 the demo's list of workspaces
+and agents. The bar with Demo and Exit is the demo's own.
 
 **Store settings:** category Tools; contact email: yours (Play shows it publicly); website
 `https://ovis.sh`; privacy policy `https://ovis.sh/privacy/`.
