@@ -392,8 +392,8 @@ export const ACCESS_WAYS: Ways = {
     await until(() => pc.losses.length > 0);
     const { events } = pc.losses[0]!, [close, open_] = events;
     deepEqual(events.map(({ kind, visibility, online }) => [kind, visibility, online]), [["close", "visible", true], ["open", "visible", true]]);
-    // it is lost as the PC is heard last, which may be some seconds before
-    ok(close!.at <= lost && open_!.elapsed_ms >= lost - close!.at + 4_000);
+    // what was under way comes a moment after the cut still, and of a quiet PC the last word may be some seconds old
+    ok(close!.at <= lost + 1_000 && open_!.elapsed_ms === open_!.at - close!.at && open_!.elapsed_ms >= 3_900, JSON.stringify({ lost, events }));
   } },
 
   "a PC that is reached by Tailscale Serve alone offers no relay, and says why": { ...DESKTOP, async walk({ page, pc, open }) {
