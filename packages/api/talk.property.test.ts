@@ -174,7 +174,7 @@ it("sends a picture whose path the agent has taken for a sign, beside a long tex
 
 const read = (text: string): string => text.normalize("NFC").replaceAll("^I", " ").replace(/[^\p{L}\p{N}]+/gu, "");
 /** A screen without the beginning of a long paste, which omp shows on a card: nobody compares more of such a paste than its size. */
-const sized = (screen: string): string => screen.replace(/^\x1b\[0;38;2;105;220;158m│.*$/gm, "");
+const sized = (screen: string): string => screen.split("\n").filter((row) => !/^│.{12}│$/.test(Bun.stripANSI(row))).join("\n");
 /** What each program counts in its own way, so that the size of a paste does not tell it from one with a few letters more. */
 const COUNTED = /\t|\p{M}|\p{Extended_Pictographic}/u;
 /** What else a line may hold in that moment: words that somebody typed there too, a sign that makes a command of ours or hands them on, other ones, a part of ours, or none. */
