@@ -224,10 +224,13 @@ function lineOn(lines: readonly string[]): { top: number; from: number; to: numb
  */
 const listAt = (lines: readonly string[]): number => lines.findLastIndex((line, at) => /^[❯\uf054>] /.test(line) && !lines.slice(at).some(isRule)
   && (isRule(lines[at - 1]) ? /^(?:─{4,}.*─|-{4,}.*-)$/.test(lines[at - 3] ?? "") && /^(?:❯ | )\/\S*$/.test(lines[at - 2]!) : /^(?:(?:╰─|[❯▎▐]) \/\S*(?: +(?:─╯|▌))?|\+- \/\S* +-\+)$/.test(lines[at - 1] ?? "")));
-/** `Agent.takes`. A sign may stand before the name. One that it has is its own best match. Since 19.3.0 a paste opens that list no more. */
+/** `Agent.takes`. A sign without a letter may stand before the name, or `[M]`. One that it has is its own best match, and so is one that is begun. Since 19.3.0 a paste opens that list no more. */
 export function takes(screen: Screen, name: string, isWhole: boolean): number | null {
   const lines = linesOf(screen), at = isWhole ? -1 : listAt(lines);
-  return at < 0 ? null : Number(isNamed(/^. *(?:[^\p{L}\p{N}\s]\S* +)?(\S*)/u.exec(lines[at]!)![1]!, name, false));
+  if (at < 0) return null;
+  const [first = "", next = ""] = lines[at]!.slice(1).trim().split(/ +/), shown = /^(?:[^\p{L}\p{N}]+|\[.*\])$/u.test(first) ? next : first;
+  // of `skill:deploy` the last part is enough
+  return Number(isNamed(shown, name, false) || shown.endsWith(`:${name}`));
 }
 /** Whether the row `at` is of the list that begins at `list`. Such a row begins with the pointer or two blanks, and the status, which may stand under them, with one. */
 const isListed = (line: string, at: number, list: number): boolean => list >= 0 && at >= list && /^(?:[❯\uf054>]| ) /.test(line);

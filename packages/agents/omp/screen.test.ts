@@ -56,8 +56,9 @@ it("tells which command the pointer of its open list is at, whatever sign stands
   const open = recorded("18.14.0-slash.ansi"), own = "⬢  model             Model: none selected";
   for (const name of readdirSync(new URL("recordings", import.meta.url)).filter((name) => /\.(?:ansi|txt)$/.test(name))) expect([name, takes(recorded(name), "mo", false)]).toEqual([name, name === "18.14.0-slash.ansi" ? 1 : null]);
   expect(["model", "mode", "modelpreset", "move", "Model:", "none"].map((name) => takes(open, name, false))).toEqual([1, 1, 0, 0, 0, 0]);
-  // one that somebody has added has no sign, and says of itself what they like
-  expect(["restart", "start"].map((name) => takes(open.replace(own, "restart  start all of it anew".padEnd(own.length)), name, false))).toEqual([1, 0]);
+  // what somebody has added says of itself what they like, has a name that may begin with a sign, and before that one as the others or, among plain signs, none
+  const named = (shown: string, name: string): number | null => takes(open.replace(own, `${shown}  start all of it anew`.padEnd(own.length)), name, false);
+  expect(["restart", "✦  restart", "[M]  restart", "_restart", "✦  _restart", "-restart", "✦  skill:restart"].map((shown) => ["restart", "_restart", "-restart", "start"].map((name) => named(shown, name)))).toEqual([[1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [1, 0, 0, 0]]);
   const running = { folder: "/none", processes: [], session: null };
   expect(await Promise.all(["model", "Exit", "force:write", "forced", "nobodys"].map((name) => hasRow(name, running, true)))).toEqual(["own", "own", "own", null, null]);
   expect(takes(open, "exit", true)).toBeNull();
