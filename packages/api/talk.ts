@@ -544,7 +544,7 @@ export class Talk {
         return null;
       };
       // Enter takes the chosen row of an open list, which is another command where it has none of this name. Where none was ever open for it, nobody can tell
-      const [, name = ""] = /^\/(\S+)$/.exec(words) ?? [], own = (now: Look | null): number | null => now && name ? agent?.takes?.(now.screen, name, hasRow !== null, original) ?? null : null;
+      const [, name = ""] = /^\/(\S+)$/.exec(words) ?? [], own = (now: Look | null): number | null => now && name ? agent?.takes?.(now.screen, name, hasRow !== null) ?? null : null;
       let wasOpen = own(pasted.look) !== null;
       const list = name && agent?.takes && (agent.opensList || hasRow === null) ? await this.#see(pane, (now) => { const rows = own(now); wasOpen ||= rows !== null; return ready(now) && Boolean(rows); }, 1, agent.opensList ? DRAWN_MS : 0) : undefined;
       if (list && !list.seen && wasOpen) return await stopped(list.look);

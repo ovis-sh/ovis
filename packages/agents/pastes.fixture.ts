@@ -174,10 +174,10 @@ const opencode: Drawing = {
   },
 };
 
-/** Its list was never recorded: here it stands as its source draws it, xai-grok-pager 1.0.45. */
+/** Its list of commands was never recorded: here it stands in the frame that its list of models has, as its source draws it, xai-grok-pager 1.0.45. */
 function grokList(view: View): string[] {
-  const room = view.columns - 8, edge = "─".repeat(room), list = offered(view, 8, (name, what, isAt) => `    ${rowOf(room, [[isAt ? "1;38;2;225;225;225;48;2;54;58;79" : "38;2;225;225;225;48;2;24;24;27", `${isAt ? "❯" : " "} /${name}`], [`38;2;120;120;130;48;2;${isAt ? "54;58;79" : "24;24;27"}`, `  ${what}`]], true)}    `);
-  return list.length > 0 ? [`  ${edge}─${list.length}──  `, ...list, `  ${edge}────  `] : [];
+  const edge = "─".repeat(view.columns - 4), list = offered(view, 8, (name, what, isAt) => `    ${rowOf(view.columns - 6, [[isAt ? "1;38;2;225;225;225;48;2;54;54;54" : "38;2;225;225;225;48;2;36;36;36", `${isAt ? "❯" : " "} /${name}`], [`38;2;108;108;108;48;2;${isAt ? "54;54;54" : "36;36;36"}`, `  ${what}`]], true)}  `), many = `${list.length}─`;
+  return list.length > 0 ? [`  ${edge.slice(many.length)}${many}  `, ...list, `  ${edge}  `] : [];
 }
 /** A bar stands beside a line that has more rows than room. */
 const grok: Drawing = {

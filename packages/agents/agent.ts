@@ -212,9 +212,9 @@ interface Known {
   /**
    * For one whose list of commands is open while one stands in its line, and whose Enter takes the chosen row then: how many rows are
    * `name` where the chosen one is, or begins so and is not `isWhole`; 0 where that is another command, which any may be where it has
-   * none of that name, and null where no such list is. `before`: its screen without the command.
+   * none of that name, and null where no such list is.
    */
-  takes?(screen: Screen, name: string, isWhole: boolean, before: Screen): number | null;
+  takes?(screen: Screen, name: string, isWhole: boolean): number | null;
   /** A paste opens that list for certain, so it is waited for. Others may open it for keys alone, or did for a paste in an older version: they are looked at for a moment, and only for a command that nobody here knows. */
   opensList?: true;
   /** What is to have words behind it that list only writes down, and closes: one more Enter carries it out. */

@@ -58,5 +58,16 @@ it("stops Grok only while it works, as the key quits it at rest", () => {
 it("takes a command that nobody knows for none of its own where no list came up, whatever stood there before", () => {
   const all = readdirSync(new URL("recordings", import.meta.url)).filter((name) => name.endsWith(".ansi")).map((name) => readFileSync(new URL(`recordings/${name}`, import.meta.url), "utf8"));
   expect(all.length).toBeGreaterThan(20);
-  for (const screen of all) expect([takes(screen, "save", false, screen), takes(screen, "quit", true, screen)]).toEqual([0, null]);
+  for (const screen of all) expect([takes(screen, "save", false), takes(screen, "quit", true)]).toEqual([0, null]);
+});
+
+it("reads its list of commands in the frame that is recorded for the models, and no row that it writes meanwhile", () => {
+  const open = recorded("model"), of = (first: string, second: string, over = ""): string => open.replace("Grok 4.6", () => first.padEnd(8)).replace("Grok 4.5", () => second.padEnd(8)).replace(/\n/, () => `\n${over}\n`), all = (screen: string): (number | null)[] => [takes(screen, "save", false), takes(screen, "new", false), takes(screen, "new", true)];
+  expect(all(open)).toEqual([0, 0, null]);
+  expect([of("/new", "/save"), of("/new", "/save", "  /save writes the file"), of("/new", "/save", "  ~/save        2.1k / 100k"), Bun.stripANSI(of("/new", "/save"))].map(all)).toEqual(Array.from({ length: 4 }, () => [0, 1, 1]));
+  // somebody's arrow may have gone on to the next one
+  expect(all(of("/new", "/save").replace("❯ /new", "  /new").replace("  /save", "❯ /save"))).toEqual([1, 0, 0]);
+  expect(["deploy-to-prod…", "team:save", "sav"].map((shown) => [takes(of(`/${shown}`, ""), "deploy-to-production", true), takes(of(`/${shown}`, ""), "save", true)])).toEqual([[1, 0], [0, 1], [0, 0]]);
+  // without its lower rule right over the box that is no list of its own
+  expect(all(of("/save", "/new").replace(/─{40,}(?=[^\n]*\n[^\n]*╭─)/, ""))).toEqual([0, 0, null]);
 });
