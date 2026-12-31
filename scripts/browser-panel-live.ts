@@ -488,13 +488,16 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await line.cuts();
     await composes("한");
     await ends("한");
-    await until("it is whole", () => told("compositionend").length === 1);
+    await until("it is whole", () => names("/opens").length === 4 && told("compositionend").length > 0);
+    // in a window Chrome ends it as the other one comes, and what follows goes over that
+    const whole = told("compositionend").length;
+    assert.ok(whole === 1 || process.env["OVIS_BROWSER_WINDOW"] === "1", `it ended ${whole} times`);
     assert.deepEqual([names("/opens"), names("/window")], [["ㅎ", "하", "한", "한"], []]);
     await page.mouse.click(...await on(page, 100, 60));
     await until("the press there", () => last("click")?.page === "/window");
     await composes("글");
     await ends("글");
-    await until("the next one is there", () => names("/window").at(-1) === "글" && told("compositionend").length === 2);
+    await until("the next one is there", () => names("/window").at(-1) === "글" && told("compositionend").length > whole);
     assert.equal(names("/opens").length, 4);
     await closesTab(page);
     await button(page, "돌려주기").click();
@@ -506,7 +509,7 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     for (const text of ["ㅎ", "하"]) await word.composes(text);
     await sees("/window");
     await word.ends("하");
-    await until("the word is whole", () => told("compositionend").length === 1);
+    await until("the word is whole", () => names("/opens").length === 3 && told("compositionend").length > 0);
     // it closes while there is no connection, and once there is one, there is no picture yet of what is behind it
     await line.away(true);
     ends.resolve();

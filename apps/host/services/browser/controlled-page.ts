@@ -15,11 +15,13 @@
  */
 import { type Barred, siteOf } from "../../../../packages/browser/gate.ts";
 import { onAccessibleNode, readAccessibility } from "./page-accessibility.ts";
-import { drawsScript, type Script, turnScript, whereScript, WORLD } from "../../../../packages/browser/page-scripts.ts";
+import { drawsScript, overScript, type Script, turnScript, whereScript, WORLD } from "../../../../packages/browser/page-scripts.ts";
 import { CONTROL_VIEWPORT, type ControlFrame, type PageDialog, type PageFile } from "../../../../packages/protocol/browser-control.ts";
 import { AGENT_CALL_WAIT_MS, CALL_WAIT_MS, type Cdp, type CdpEvent, type CdpReply, inTime } from "./chrome-cdp.ts";
 import { DialogOpen, Dialogs, WindowDialogs } from "./page-dialogs.ts";
 import type { Downloads, Saves } from "./page-downloads.ts";
+import { Composing } from "./page-composing.ts";
+import { LOAD_WAIT_MS, loaded } from "./page-loads.ts";
 import { notesLists, openField, type OpenField } from "./page-fields.ts";
 import { putFiles } from "./page-file-parts.ts";
 import { PageFiles } from "./page-files.ts";
@@ -173,7 +175,6 @@ export class NotStarted extends Error {
   constructor(readonly browser: string, why: unknown) { super(`${browser} did not start: ${why instanceof Error ? why.message : String(why)}`, { cause: why }); }
 }
 
-const LOAD_WAIT_MS = 30_000;
 /**
  * What somebody does in a page may lead to another one. That has so long to begin with it, so long to come, and what belongs to it, as its pictures, so
  * long after that. One whose address somebody gave is waited for as long as it may take, but once it is there so long for the rest.
@@ -287,19 +288,6 @@ export function comes({ cdp, tabs }: Pick<Browser, "cdp" | "tabs">, page: Came):
   else void shut(cdp, page);
 }
 
-/** The page's own events for one load: resolves at its `load`, rejects when it did not load. */
-function loaded(cdp: Cdp, sessionId: string, signal?: AbortSignal): { promise: Promise<void>; stop(): void } {
-  const { promise, resolve, reject } = Promise.withResolvers<void>();
-  const timer = setTimeout(() => reject(new Error("the page did not finish loading")), LOAD_WAIT_MS);
-  const off = cdp.on("Page.loadEventFired", () => resolve(), sessionId);
-  const abort = (): void => reject(new Error("the wait for the page was stopped"));
-  signal?.addEventListener("abort", abort, { once: true });
-  if (signal?.aborted) abort();
-  const stop = (): void => { clearTimeout(timer); off(); signal?.removeEventListener("abort", abort); };
-  void promise.then(stop, stop);
-  return { promise, stop };
-}
-
 /** What the windows of a page have in common. */
 interface Common extends Pick<Browser, "mac" | "far" | "windowed"> { readonly screen: Screen; readonly dialogs: Dialogs; /** somebody looks at the page */ readonly isLooked: () => boolean }
 
@@ -346,7 +334,11 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, windowed, isLo
     const heard = [
       // a session that has gone answers nothing any more
       ...files.hears(on), () => { for (const [over, its] of under) if (its === on) over(false); }, cdp.on("Page.downloadWillBegin", onDownload, on),
-      cdp.on("Page.windowOpen", () => { windows += 1; }, on),
+      cdp.on("Page.windowOpen", ({ windowFeatures }) => {
+        windows += 1;
+        // a headless one takes the keyboard for a tab alone
+        if (windowed || (!far && (windowFeatures as string[] | undefined)?.includes("toolbar"))) writes.disturbs();
+      }, on),
       // the load of the page may never end, and all that it shows may stand in a frame of it
       cdp.on("Page.lifecycleEvent", ({ name, frameId, loaderId }) => {
         if (name !== "firstPaint") return;
@@ -583,6 +575,7 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, windowed, isLo
     cdp.on("Page.frameRequestedNavigation", ({ disposition, frameId }) => {
       if (disposition === "newTab" || disposition === "newWindow") {
         windows += 1;
+        if (!far) writes.disturbs();
         onAsk();
       }
       if (disposition !== "currentTab" || frameId !== targetId) return;
@@ -819,6 +812,7 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, windowed, isLo
     await done;
   };
   const send = (one: InputCall, waitMs?: number): Promise<void> => does(one[0], inDots(...one, dots), waitMs), drags = windowed && new Drags(send);
+  const writes = new Composing((one, waitMs) => drags ? drags.sends(one, waitMs) : send(one, waitMs), (text) => frames.everywhere(overScript(text)));
   if (drags) offs.push(cdp.on("Input.dragIntercepted", ({ data }) => { drags.begins(data); }, sessionId));
   // all of it before it runs, for which whoever opened it stands still: it has its size and is heard from its first script on
   const begins = [call("Emulation.setFocusEmulationEnabled", { enabled: true })];
@@ -917,7 +911,7 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, windowed, isLo
       if (dialogs.first()) throw new DialogOpen();
       if (undrawn) await untilDrawn(given);
       for (const one of calls) if (files.passes(...one)) onAct();
-      await Promise.all(calls.map((one) => drags ? drags.sends(one, waitMs) : send(one, waitMs)));
+      await Promise.all(calls.map((one) => writes.sends(one, waitMs)));
     },
     async go(to) {
       onAct();
