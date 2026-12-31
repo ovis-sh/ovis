@@ -58,4 +58,7 @@ Ovis that it carries is held to the release's signature as it is set up. A Mac b
 (`scripts/notarize-dmg.mjs`), or the release fails; Windows: [code signing](../../docs/code-signing.md).
 
 Installed apps take a release in stages (`scripts/feed.ts`, [desktop-rollout.yml](../../.github/workflows/desktop-rollout.yml)).
-`OVIS_UPDATES=0` turns the look for updates off.
+`OVIS_UPDATES=0` turns the look for updates off, and `OVIS_UPDATE_URL=https://…` has the app look there instead of where it
+was built to: so a release is tried before it is out. The trials of CI do that with every build: the app of 0.5 and then this one
+find it by themselves and are replaced by it (`scripts/e2e.ts moves` and `updates`). On a Mac only a signed build can take the
+place of an app, so there `desktop.yml` alone tries it.

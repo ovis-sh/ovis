@@ -8,7 +8,7 @@ on:
   workflow_call:
     inputs:
       release:
-        description: 'Carry the server that this run has signed (its artifact ovis-server), and look for updates at the latest release'
+        description: 'Carry the server that this run has signed (its artifact ovis-server)'
         required: true
         type: boolean
     # only what signs the app, never the repository's others
@@ -112,7 +112,7 @@ jobs:
       - name: Build ${{ matrix.target }}
         env:
           OVIS_RELEASE_FILES: ${{ inputs.release && format('{0}/ovis-server', runner.temp) || '' }}
-          OVIS_UPDATE_FEED: ${{ inputs.release && format('https://github.com/{0}/releases/latest/download', github.repository) || '' }}
+          OVIS_UPDATE_FEED: https://github.com/${{ github.repository }}/releases/latest/download
           CSC_IDENTITY_AUTO_DISCOVERY: ${{ steps.sign.outputs.on == 'true' && 'true' || 'false' }}
           CSC_LINK: ${{ steps.sign.outputs.on == 'true' && secrets.MAC_DEVELOPER_ID_P12 || '' }}
           CSC_KEY_PASSWORD: ${{ steps.sign.outputs.on == 'true' && secrets.MAC_DEVELOPER_ID_P12_PASSWORD || '' }}

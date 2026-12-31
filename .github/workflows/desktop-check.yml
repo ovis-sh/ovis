@@ -1,7 +1,8 @@
 name: Desktop app check
 # Builds the desktop app for each system on a machine of its kind, and tries it there as its user does (apps/desktop/scripts/trial.sh):
-# it is installed, sets Ovis up, goes on without its window, takes over from the app of 0.5 and is removed. For a pull request that
-# changes the app, and from Actions. It carries an Ovis of the checkout and is not signed; desktop.yml builds a release's.
+# it is installed, sets Ovis up, goes on without its window, is removed, takes over from the app of 0.5 by that one's own updater, and
+# is replaced by a newer one. For a pull request that changes the app, and from Actions. It carries an Ovis of the checkout and is
+# not signed; desktop.yml builds a release's.
 on:
   pull_request:
     paths:
@@ -57,6 +58,8 @@ jobs:
       - name: Build ${{ matrix.target }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          # as a release's: only an app that looks for updates can be tried with one
+          OVIS_UPDATE_FEED: https://github.com/${{ github.repository }}/releases/latest/download
         run: bun scripts/build.ts dist
       - name: Try it as its user does
         run: scripts/trial.sh ${{ matrix.cpu }}

@@ -1,27 +1,29 @@
 /**
  * Tries a built app as its user does, by the windows that it shows:
  *
- *   first <app>         somebody with no Ovis yet: it is set up by one press, goes on without the app, and is opened again
- *   gone                after its removal nothing is left but settings and terminals
- *   left <old app>      somebody uses the app of 0.5, and quits it
- *   takes <app>         what that left goes on in this one, at the same address
+ *   first <app>             somebody with no Ovis yet: it is set up by one press, goes on without the app, and is opened again
+ *   gone                    after its removal nothing is left but settings and terminals
+ *   left <old app>          somebody uses the app of 0.5, and quits it
+ *   takes <app>             what that left goes on in this one, at the same address
+ *   moves <old app> <file>  the app of 0.5 finds `<file>` as a newer one of itself, takes it, and all goes on in that
+ *   updates <app> <file>    and so does this one
  *
  * It sets Ovis up for whoever runs it, with the service that starts it, so it runs only on a machine that is made for that
- * (CI). `<app>` is the program itself.
+ * (CI). `<app>` is the program itself, and `<file>` what its updater fetches, beside the feed that was built with it.
  */
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { installedIn, placesOf } from "../../cli/setup/places.ts";
 import { startsAtSignIn } from "../../cli/setup/service.ts";
 import { answers } from "../src/ovis.ts";
 
-const [what, program] = process.argv.slice(2), places = placesOf(), PORT = 9455;
+const [what, program, file] = process.argv.slice(2), places = placesOf(), PORT = 9455;
 if (!process.env["CI"]) throw new Error("This sets Ovis up for the user who runs it, and takes it off again: only for a machine that is made for that (CI=1)");
 const data = process.platform === "win32" ? join(process.env["APPDATA"]!, "Ovis") : join(homedir(), process.platform === "darwin" ? "Library/Application Support/Ovis" : ".config/Ovis");
 /** Without a systemd of the user, as in a container, Ovis starts all the same but not at sign-in. */
-const hasServices = process.platform !== "linux" || Bun.spawnSync(["systemctl", "--user", "show-environment"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+const hasServices = process.platform !== "linux" || (Bun.which("systemctl") !== null && Bun.spawnSync(["systemctl", "--user", "show-environment"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0);
 
 function check(is: boolean, what: string): void { if (!is) throw new Error(`NOT: ${what}`); console.log(`  ✓ ${what}`); }
 async function until<T>(what: string, look: () => T | Promise<T>, ms = 60_000): Promise<NonNullable<T>> {
@@ -34,9 +36,10 @@ async function until<T>(what: string, look: () => T | Promise<T>, ms = 60_000): 
 }
 
 interface Opened { browser: Browser; page: (is: (url: URL) => boolean, ms?: number) => Promise<Page>; quit: () => Promise<void> }
-async function open(program: string): Promise<Opened> {
-  const words = [program, `--remote-debugging-port=${PORT}`, "--lang=en-US", ...process.platform === "linux" ? ["--no-sandbox"] : []];
-  const app = Bun.spawn(process.platform === "linux" && !process.env["DISPLAY"] ? ["xvfb-run", "-a", ...words] : words, { stdin: "ignore", stdout: "inherit", stderr: "inherit", env: { ...process.env, OVIS_TELEMETRY: "0", OVIS_UPDATES: "0" } });
+/** `feed`: where it looks for a newer one of itself, which it does not without. */
+async function open(program: string, feed?: string): Promise<Opened> {
+  const words = [program, `--remote-debugging-port=${PORT}`, "--lang=en-US", ...process.platform === "linux" ? ["--no-sandbox"] : [], ...feed ? ["--ignore-certificate-errors"] : []];
+  const app = Bun.spawn(process.platform === "linux" && !process.env["DISPLAY"] ? ["xvfb-run", "-a", ...words] : words, { stdin: "ignore", stdout: "inherit", stderr: "inherit", env: { ...process.env, OVIS_TELEMETRY: "0", ...feed ? { OVIS_UPDATE_URL: feed } : { OVIS_UPDATES: "0" } } });
   const browser = await until("the app has a window", () => {
     if (app.exitCode !== null) throw new Error("NOT: the app stays open. Another one of it may run already");
     return chromium.connectOverCDP(`http://127.0.0.1:${PORT}`, { timeout: 5_000 }).catch(() => null);
@@ -93,13 +96,77 @@ async function left(old: string): Promise<void> {
   check(installedIn(places) === null, `the former app had an Ovis of its own, at ${port}, and installed none`);
 }
 
+async function isAt(app: Opened, port: number | undefined): Promise<void> {
+  check(new URL((await app.page(isMain)).url()).port === String(port), `it goes on at the same address, ${port}, by which a page keeps who is signed in`);
+  await app.quit();
+  check(readFileSync(join(data, "handed-on"), "utf8").trim() === "app" && readFileSync(join(places.settings, "env"), "utf8").includes(join("Ovis", "server").replaceAll("\\", "\\")), "with the state of the former app where it stood");
+}
 async function takes(program: string): Promise<void> {
   const { port } = saved(), app = await open(program), start = await app.page(isStart);
   await head(start, "Everything is as you left it");
   await start.getByRole("button", { name: "Get started" }).click();
-  check(new URL((await app.page(isMain)).url()).port === String(port), `it goes on at the same address, ${port}, by which a page keeps who is signed in`);
-  await app.quit();
-  check(readFileSync(join(data, "handed-on"), "utf8").trim() === "app" && readFileSync(join(places.settings, "env"), "utf8").includes(join("Ovis", "server").replaceAll("\\", "\\")), "with the state of the former app where it stood");
+  await isAt(app, port);
+}
+
+/** Offers `file` as GitHub does the latest release, by the feed that was built beside it but for its version: no app is newer than this one. */
+function offers(file: string): { url: string; sent: () => number; end: () => void } {
+  const folder = dirname(file), of = mkdtempSync(join(tmpdir(), "ovis-feed-")), key = join(of, "key.pem"), cert = join(of, "cert.pem");
+  const made = Bun.spawnSync(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1", "-keyout", key, "-out", cert]);
+  if (made.exitCode !== 0) throw new Error(`openssl made no certificate: ${made.stderr.toString()}`);
+  let sent = 0;
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 120, tls: { key: Bun.file(key), cert: Bun.file(cert) }, fetch: ({ url, headers }) => {
+    const path = join(folder, basename(new URL(url).pathname)), range = headers.get("range"), [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(range ?? "") ?? [];
+    if (!existsSync(path)) return new Response(null, { status: 404 });
+    if (path.endsWith(".yml")) return Response.json({ ...Bun.YAML.parse(readFileSync(path, "utf8")) as object, version: NEWER });
+    // one part of a file at a time, as there
+    if (range && from === undefined) return new Response(null, { status: 501 });
+    const part = Bun.file(path).slice(Number(from ?? 0), to === undefined ? undefined : Number(to) + 1);
+    sent += part.size;
+    return new Response(part, { status: range ? 206 : 200, headers: { "accept-ranges": "bytes", ...range && { "content-range": `bytes ${from}-${to}/${statSync(path).size}` } } });
+  } });
+  return { url: server.url.href, sent: () => sent, end: () => { void server.stop(true); } };
+}
+const NEWER = "99.0.0";
+
+/** How often this app has begun, by its own word. One that another one starts opens no port for a trial. */
+const begun = (): number => { try { return readFileSync(join(data, "logs", "app.log"), "utf8").split(" Ovis app ").length - 1; } catch { return 0; } };
+/** That one has begun, has Ovis up, and is ended again. */
+async function follows(before: number, url: string, isUp: () => boolean = () => true): Promise<void> {
+  await until("the newer app has begun", () => begun() > before, 180_000);
+  await until("and has Ovis up", async () => isUp() && await answers(url), 90_000);
+  const name = process.platform === "linux" ? "ovis" : "Ovis", windows = process.platform === "win32";
+  await until("and ends", () => {
+    Bun.spawnSync(windows ? ["taskkill", "/F", "/IM", `${name}.exe`] : ["pkill", "-x", name], { stdout: "ignore", stderr: "ignore" });
+    return windows ? !Bun.spawnSync(["tasklist", "/NH", "/FI", `IMAGENAME eq ${name}.exe`]).stdout.toString().includes(name) : Bun.spawnSync(["pgrep", "-x", name]).exitCode !== 0;
+  }, 20_000);
+}
+
+async function moves(old: string, file: string): Promise<void> {
+  const offer = offers(file), before = begun(), app = await open(old, offer.url), port = await until("the former app has its Ovis up", () => saved().server?.pid ? saved().port : undefined, 90_000), page = await app.page(isMain);
+  type Former = { ovisUpdate: { state(): Promise<{ phase: string }>; install(): Promise<void> } };
+  await until("the former app holds the newer one", () => page.evaluate(async () => (await (globalThis as unknown as Former).ovisUpdate.state()).phase === "ready").catch(() => false), 240_000);
+  check(true, "the former app finds this one by itself");
+  await page.evaluate(() => { setTimeout(() => { void (globalThis as unknown as Former).ovisUpdate.install(); }, 200); });
+  await follows(before, `http://127.0.0.1:${port}`, () => existsSync(join(data, "handed-on")));
+  offer.end();
+  check(true, "and by one press this one is there instead");
+  await isAt(await open(old), port);
+}
+
+async function updates(program: string, file: string): Promise<void> {
+  const offer = offers(file), before = begun(), stood = statSync(program), app = await open(program, offer.url), url = new URL((await app.page(isMain)).url()).origin, tray = await app.page(isTray);
+  const button = tray.getByRole("button", { name: `Restart to update to ${NEWER}` });
+  await button.waitFor({ state: "attached", timeout: 240_000 });
+  // a Mac holds what it once fetched against it, and nothing of what somebody brought themselves; a .deb comes whole
+  check(process.platform === "darwin" || file.endsWith(".deb") || offer.sent() < statSync(file).size / 2, `it finds a newer one, and fetches ${(offer.sent() / 1e6).toFixed(1)} MB of its ${(statSync(file).size / 1e6).toFixed(0)}`);
+  await button.evaluate((one) => { setTimeout(() => (one as HTMLElement).click(), 200); });
+  await follows(before + 1, url);
+  offer.end();
+  const stands = statSync(program);
+  check(stands.ino !== stood.ino || stands.birthtimeMs !== stood.birthtimeMs, "by one press that one is there instead");
+  const again = await open(program);
+  check(new URL((await again.page(isMain)).url()).origin === url, "and opens the same Ovis");
+  await again.quit();
 }
 
 async function gone(): Promise<void> {
@@ -109,11 +176,10 @@ async function gone(): Promise<void> {
   check(existsSync(join(places.settings, "env")), "its settings stay");
 }
 
-console.log([what, program].filter(Boolean).join(" "));
+console.log([what, program, file].filter(Boolean).join(" "));
+const alone = { first, left, takes }[what ?? ""], offered = { moves, updates }[what ?? ""];
 if (what === "gone") await gone();
-else {
-  const does = { first, left, takes }[what ?? ""];
-  if (!does || !program) throw new Error("usage: bun scripts/e2e.ts <first|left|takes> <app>, or gone");
-  await does(program);
-}
+else if (alone && program) await alone(program);
+else if (offered && program && file) await offered(program, file);
+else throw new Error("usage: bun scripts/e2e.ts <first|left|takes> <app>, <moves|updates> <app> <file>, or gone");
 process.exit(0);
