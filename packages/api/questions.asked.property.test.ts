@@ -21,13 +21,15 @@ const written = (most: number): fc.Arbitrary<{ raw: string; asked: string; under
   }));
 };
 const asks: fc.Arbitrary<Ask> = (() => {
-  const line = fc.string({ unit: fc.constantFrom("a", "e", "7", " "), minLength: 1, maxLength: 24 }).map((text) => `x${text.trimEnd()}`);
+  const line = fc.oneof({ weight: 8, arbitrary: fc.string({ unit: fc.constantFrom("a", "e", "7", " "), minLength: 1, maxLength: 24 }).map((text) => `x${text.trimEnd()}`) }, { weight: 1, arbitrary: fc.constantFrom("○ xa", "❯ ○ xa", "Other (type your own)") });
   const block = fc.oneof(
     { weight: 3, arbitrary: written(16).map(({ raw, asked }) => ({ raw, lines: [{ sign: "", text: asked }] })) },
     { weight: 2, arbitrary: fc.array(written(6), { minLength: 1, maxLength: 5 }).map((points) => ({ raw: points.map(({ raw }) => `- ${raw}`).join("\n"), lines: points.map(({ asked }) => ({ sign: "- ", text: asked })) })) },
     { weight: 1, arbitrary: fc.tuple(fc.constantFrom("", "sh", "mermaid"), fc.array(line, { minLength: 1, maxLength: 3 })).map(([language, code]) => ({ raw: ["```" + language, ...code, "```"].join("\n"), lines: code.map((text) => ({ sign: "", text })) })) },
   );
-  const option = fc.record({ name: written(9), description: fc.option(written(36), { nil: undefined, freq: 2 }), preview: fc.option(line, { nil: undefined, freq: 9 }) })
+  // what stands under an answer may read like the next one
+  const like = fc.constantFrom("○ xa", "❯ ○ xa", "◉ xa", "☐ xa", "Other (type your own)", "○ Other (type your own)").map((text) => ({ raw: text, asked: text, under: text }));
+  const option = fc.record({ name: written(9), description: fc.option(fc.oneof({ weight: 7, arbitrary: written(36) }, { weight: 1, arbitrary: like }), { nil: undefined, freq: 2 }), preview: fc.option(line, { nil: undefined, freq: 9 }) })
     .map(({ name, description, preview }) => ({ raw: name.raw, label: name.under, description: description && { raw: description.raw, text: description.under }, preview }));
   return fc.record({ header: fc.constantFrom("Route", "Targets", "Where to"), blocks: fc.array(block, { minLength: 1, maxLength: 4 }), many: fc.boolean(), options: fc.uniqueArray(option, { selector: ({ label }) => label, minLength: 1, maxLength: 4 }) })
     .map(({ header, blocks, many, options }) => ({ header, many, options, raw: blocks.map(({ raw }) => raw).join("\n\n"), lines: blocks.flatMap(({ lines }, i) => [...i > 0 ? [{ sign: "", text: "" }] : [], ...lines]) }));
@@ -57,7 +59,7 @@ function near(one: Ask, how: How, at: number): Ask {
     : { ...one, options: how === "one more" ? [...options, { raw: "yy", label: "yy" }] : how === "one fewer" ? options.slice(0, -1) : options };
 }
 
-test("the card of a question that omp cuts has all that its agent wrote, with each of its answers and nothing of another one, or says that there is more where nobody can tell which it is (#2220)", async () => {
+test("the card of a question that omp cuts has all that its agent wrote, with each of its answers and nothing of another one, or says that there is more where nobody can tell which it is, and the keys for an answer end on the row of that one (#2220)", async () => {
   const folder = mkdtempSync(join(tmpdir(), "asks-")), letters = (text: string): string => text.normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, ""), wordsOf = ({ lines }: Ask): string => letters(lines.map(({ text }) => text).join("")), namesOf = ({ options }: Ask): string => String(options.map(({ label }) => letters(label)));
   const boxOf = (screen: string): string => /[^]*(╭─ Ask [^]*?╯)/.exec(Bun.stripANSI(screen))![1]!;
   for (const [name, pane] of [["", 120], ["-60", 60]] as const) expect(boxOf(askDrawn(RECORDED, 1, pane, "unicode").screen)).toBe(boxOf(readFileSync(join(import.meta.dir, `../agents/omp/recordings/18.13.2-ask-cut${name}.txt`), "utf8")));
@@ -83,15 +85,24 @@ test("the card of a question that omp cuts has all that its agent wrote, with ea
   const some = fc.uniqueArray(asks, { selector: namesOf, minLength: 1, maxLength: 3 }), /** One that goes on where the first of them ends, with the same answers. */ longer = fc.option(written(9), { nil: undefined, freq: 3 });
   const other = fc.option(fc.tuple(fc.constantFrom<How>("begins", "ends", "name", "under", "one more", "one fewer"), fc.nat()), { nil: undefined, freq: 2 });
   try {
-    await fc.assert(fc.asyncProperty(some, longer, other, fc.nat(), fc.nat(), fc.integer({ min: 36, max: 130 }), fc.constantFrom("unicode", "nerd"), async (some, more, other, which, pointer, pane, signs) => {
+    await fc.assert(fc.asyncProperty(some, longer, other, fc.nat(), fc.nat(), fc.integer({ min: 36, max: 130 }), /* with letters for signs the rest of a name begins in the column of what stands under it */ fc.constantFrom("unicode", "nerd"), async (some, more, other, which, pointer, pane, signs) => {
       const [first] = some as [Ask], all = more && !other ? [...some, { ...first, raw: `${first.raw}\n\n${more.raw}`, lines: [...first.lines, { sign: "", text: "" }, { sign: "", text: more.asked }] }] : some, at = which % all.length, asked = all[at]!;
       const { screen, shown } = askDrawn(all, at, pane, signs, pointer % (asked.options.length + 1));
       if (other) {
         if (other[0] !== "ends" || !shown.endsWith("…")) expect(await cardOf(screen, all.with(at, near(asked, ...other)))).toEqual(await cardOf(screen, []));
         return;
       }
+      if (!asked.many) for (const chosen of [...asked.options.keys(), asked.options.length]) {
+        let on = pointer % (asked.options.length + 1), took: number | null = null;
+        for (let presses = 0; presses < 9 && took === null; presses++) {
+          const press = agentOf("omp")!.press!(askDrawn(all, at, pane, signs, on).screen, { options: [String(chosen + 1)], text: null });
+          if (press && "key" in press) { if (press.key === "enter") took = on; else on += press.key === "down" ? 1 : -1; }
+        }
+        expect(took).toBe(chosen);
+      }
       const card = await cardOf(screen, all), isCut = letters(shown) !== wordsOf(asked);
-      if (isCut && all.some((one) => one !== asked && namesOf(one) === namesOf(asked) && wordsOf(one).startsWith(letters(shown)))) {
+      // dots may be the agent's own
+      if (shown.endsWith("…") && all.some((one) => one !== asked && namesOf(one) === namesOf(asked) && wordsOf(one).startsWith(letters(shown)))) {
         // one whose name is cut is for the terminal, and by the screen alone that may be so where a name ends with dots
         const isKeyed = asked.options.some(({ label }) => label.endsWith("…"));
         return expect([card.text.slice(-1), card.options.length > 0, card.screen !== undefined]).toEqual(isKeyed ? ["", false, true] : ["…", true, false]);
