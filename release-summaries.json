@@ -22,14 +22,14 @@
         "Anonymous counts cover nearly every button and setting. Stop them in Settings > About."
       ],
       "fixed": [
+        "Security fixes for alerts, sign-in, watch-only devices and protected files. Update soon.",
         "A message from Chat no longer runs in the shell when its agent has just ended.",
         "Long messages and unusual characters no longer stay unsent in the agent's input box.",
         "Approval cards show the whole command, and an answer reaches only the card you answered.",
         "Alerts are no longer lost when Ovis restarts or the network drops.",
         "On Windows, Chat finds Codex and Claude Code chats again, and messages get sent.",
         "Very long conversations open in Chat, and no longer hold up the other terminals.",
-        "On Android, the terminal no longer loses letters as you type.",
-        "A phone connects again about 2 seconds after its screen comes back on."
+        "On Android, the terminal no longer loses letters as you type."
       ]
     },
     "ko": {
@@ -54,14 +54,14 @@
         "익명 사용 집계가 거의 모든 버튼과 설정을 셉니다. 설정 > 정보에서 내용을 보고 끌 수 있습니다."
       ],
       "fixed": [
+        "알림, 로그인, 보기 전용 기기, 파일 보호의 보안 문제를 고쳤습니다. 빨리 업데이트하세요.",
         "에이전트가 막 끝났을 때 Chat에서 보낸 메시지가 셸에서 실행되지 않습니다.",
         "긴 메시지나 특이한 글자가 든 메시지가 에이전트 입력창에 남지 않고 전송됩니다.",
         "승인 카드가 명령 전체를 보여 주고, 답은 그 카드에만 전달됩니다.",
         "Ovis가 다시 시작되거나 네트워크가 끊겨도 알림이 사라지지 않습니다.",
         "Windows의 Chat이 Codex와 Claude Code 대화를 다시 찾고, 메시지가 입력창에 남지 않습니다.",
         "아주 긴 대화도 Chat에서 열리고, 다른 터미널을 붙잡지 않습니다.",
-        "Android 터미널에서 입력한 글자가 빠지지 않습니다.",
-        "휴대폰 화면을 다시 켜면 약 2초 만에 다시 연결됩니다."
+        "Android 터미널에서 입력한 글자가 빠지지 않습니다."
       ]
     },
     "ja": {
@@ -86,14 +86,14 @@
         "匿名の利用統計が、ほぼすべてのボタンと設定を数えます。設定 > 情報 で内容を確認し、オフにできます。"
       ],
       "fixed": [
+        "通知、サインイン、閲覧専用の端末、ファイル保護のセキュリティ問題を修正しました。早めに更新してください。",
         "エージェントが終わった直後に Chat から送ったメッセージが、シェルで実行されなくなりました。",
         "長いメッセージや特殊な文字を含むメッセージが、エージェントの入力欄に残らず送られます。",
         "承認カードがコマンド全体を表示し、答えはそのカードだけに届きます。",
         "Ovis の再起動やネットワークの切断で、通知が失われなくなりました。",
         "Windows の Chat が Codex と Claude Code の会話を再び見つけ、メッセージが入力欄に残りません。",
         "とても長い会話も Chat で開き、ほかのターミナルを待たせません。",
-        "Android のターミナルで、入力した文字が抜けなくなりました。",
-        "スマートフォンの画面をつけ直すと、約 2 秒で再接続します。"
+        "Android のターミナルで、入力した文字が抜けなくなりました。"
       ]
     },
     "zh": {
@@ -118,14 +118,14 @@
         "匿名使用统计涵盖几乎所有按钮和设置。可在“设置 > 关于”中查看内容并关闭。"
       ],
       "fixed": [
+        "修复了提醒、登录、仅可查看的设备和文件保护方面的安全问题，请尽快更新。",
         "智能体刚结束时，从 Chat 发送的消息不会再在 shell 中运行。",
         "较长或含特殊字符的消息不会再滞留在智能体的输入框中。",
         "批准卡片会显示完整命令，您的回答只会送达该卡片。",
         "Ovis 重启或网络中断时，提醒不会再丢失。",
         "在 Windows 上，Chat 可再次找到 Codex 和 Claude Code 的对话，消息也不会滞留。",
         "很长的对话也能在 Chat 中打开，并且不会拖慢其他终端。",
-        "在 Android 终端中输入时不会再丢字母。",
-        "手机重新亮屏后，约 2 秒即可重新连接。"
+        "在 Android 终端中输入时不会再丢字母。"
       ]
     }
   },

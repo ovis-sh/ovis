@@ -120,7 +120,7 @@ how many are still working or waiting for you.
 
 **The phone address, again:** run the one-line installer again. On a PC where the app is installed it installs nothing and prints the address and its QR code, serving the app to your tailnet first if nothing does yet. From a checkout, `bun apps/cli/plugin.ts phone` does the same.
 
-**The `ovis` command:** the installer puts it in `~/.local/bin` (on Windows, `install.ps1` puts `ovis.cmd` on your PATH). It runs the installed Ovis's own command line, so it keeps working after an update or a reinstall. An `ovis` of your own already on your PATH is left as it is, and the installer says so. From a checkout, run `bun apps/cli/plugin.ts <command>` instead.
+**The `ovis` command:** the installer puts it in `~/.local/bin` (on Windows, `install.ps1` puts `ovis.cmd` on your PATH). Where herdr installed Ovis as its plugin, **Settings → Runtime** puts it there as it moves or switches the PC to herdr-core; where it cannot, or cannot read the PATH of your login and interactive shells to look for an `ovis` of your own, the move goes on without it and the server's log says why. It runs the installed Ovis's own command line, so it keeps working after an update or a reinstall. An `ovis` of your own already on your PATH is left as it is, and the installer (or, for a move, the server's log) says so. From a checkout, run `bun apps/cli/plugin.ts <command>` instead.
 
 ```bash
 ovis           # the same as ovis status
@@ -882,7 +882,7 @@ See [INSTALL.md](../INSTALL.md#2-choose-the-install-method).
   herdr's session report, OpenCode for example, use Terminal.
 - **Layout:** on a herdr-core no Herdr app arranges, Ovis keeps the layout itself
   ([its format](herdr-core-layout.md)); where the Herdr app arranges it, Ovis shows the app's
-  layout and hides the actions that would change it.
+  layout and can add tabs to an existing workspace. Use the Herdr app to split or rearrange tabs.
 - **Find in terminal** searches the current screen and the history loaded on this device.
   Use the arrows to go between matches. Swipe to scroll, then long-press and drag the
   selection handles to copy or quote text. Other viewers keep their own position.

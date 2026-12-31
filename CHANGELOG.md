@@ -7,7 +7,7 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 
 ## [Unreleased]
 
-## [0.6.0] - 2026-12-31
+## [0.6.0] - 2027-01-01
 
 ### Added
 - Agents can request an accessibility tree with browser.read, hover over an element and choose an option in a dropdown using a short page reference.
@@ -328,7 +328,7 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - The list of PCs at the foot of the sidebar shows every PC the phone app has saved, whether it opens over
   the Ovis relay, Tailscale or another address, and a tap switches to it. **Your PCs** there opens the page
   with all of them, now also in a browser. That page lists the PCs with an address of their own too: in the
-  app those it has saved, in a browser those opened from that page.
+  app those it has saved, in a browser those opened from that page. (by @mdobro)
   ([#8856](https://github.com/ovis-sh/ovis/pull/8856))
 - The new screens show text that was never sent: what stood in a box when your terminals were restarted, a message to a
   PC that is no longer in the list, and what the earlier screens could not send. Open **Recover unsent text** in a pane's
@@ -622,7 +622,8 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - PCs over SSH are added in a new way: this PC finds the other one's own Ovis over SSH, starts it and
   pairs with it, with no bridge of its own beside it. The PCs you had added over SSH before are not
   listed any more; add them again under **Settings → PCs & devices → Other PCs → Add**, with **SSH**
-  beside **Route**. Windows PCs are reached by address or through the relay. SSH in the phone apps stays.
+  beside **Route**. Windows PCs are reached by address or through the relay. SSH in the phone
+  apps stays, under **Address · Link** on their first screen.
   ([#7706](https://github.com/ovis-sh/ovis/pull/7706))
 - That something was copied or downloaded is told in a small notice over the page, everywhere the same one, and no longer
   in a line that moved a file down. It goes by itself, or with a swipe. On a phone it stands below the header.
@@ -805,6 +806,11 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   use that folder any more, and you can delete it. If it only opened them in Chrome, Chromium or Brave,
   nothing changes: keep the folder, as your sign-ins are still in it.
   ([#8462](https://github.com/ovis-sh/ovis/pull/8462))
+- You can sign in to a newly installed agent without restarting Ovis.
+  ([#8979](https://github.com/ovis-sh/ovis/pull/8979))
+- On Linux and macOS, Settings shows when an agent installer stops without installing the agent.
+  You can open its terminal or try again without waiting ten minutes.
+  ([#8979](https://github.com/ovis-sh/ovis/pull/8979))
 - Typing the first letters of an agent goes to it in the agent list of New workspace.
   ([#7670](https://github.com/ovis-sh/ovis/pull/7670))
 - **New work** offers an agent soon after it was installed, without a restart of Ovis, also where your
@@ -831,11 +837,11 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   OmO and omp from npm or bun are known from their start.
   ([#8900](https://github.com/ovis-sh/ovis/pull/8900))
 - An alert about an Antigravity pane names its conversation, as the list does, and not its folder or
-  "1 needs you".
+  "1 needs you". (by @jlapenna)
   ([#8855](https://github.com/ovis-sh/ovis/pull/8855))
 - Sending the first Chat message or task to a new Antigravity (`agy`) tab now works when a custom
   `statusLine` command in `settings.json` replaces or suppresses the `? for shortcuts` footer,
-  including Hindsight's `Hindsight · <bank>` status line and status commands that print nothing.
+  including Hindsight's `Hindsight · <bank>` status line and status commands that print nothing. (by @jlapenna)
   ([#8855](https://github.com/ovis-sh/ovis/pull/8855))
 - On Herdr 1, the first task for a new Antigravity worker, and the first Chat message to a new Antigravity, are no
   longer refused with nothing typed because Antigravity was drawing its screen again at that moment. Ovis looks again
@@ -857,16 +863,16 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - Show Antigravity’s own tool descriptions before commands and paths in chat, when it supplies
   them. (by @hump-back)
   ([#8735](https://github.com/ovis-sh/ovis/pull/8735))
-- Send a message in Antigravity when a suspended job's old prompt is still visible above the current input.
+- Send a message in Antigravity when a suspended job's old prompt is still visible above the current input. (by @hump-back)
   ([#8858](https://github.com/ovis-sh/ovis/pull/8858))
 - In the chat, a request to Antigravity that its provider's safety filters block is shown as failed, with the
   provider's own words. (by @hump-back)
   ([#8731](https://github.com/ovis-sh/ovis/pull/8731))
 - Keep Antigravity’s queue editing hint out of the model name in chat. (by @hump-back)
   ([#8733](https://github.com/ovis-sh/ovis/pull/8733))
-- Keep Antigravity chat visible after resuming a conversation whose earlier terminal job is suspended.
+- Keep Antigravity chat visible after resuming a conversation whose earlier terminal job is suspended. (by @hump-back)
   ([#8858](https://github.com/ovis-sh/ovis/pull/8858))
-- On Linux, send messages to a resumed Antigravity conversation when the foreground CLI confirms the active conversation and its earlier job is suspended.
+- On Linux, send messages to a resumed Antigravity conversation when the foreground CLI confirms the active conversation and its earlier job is suspended. (by @hump-back)
   ([#8858](https://github.com/ovis-sh/ovis/pull/8858))
 - `/swarm board` sent to Antigravity from Chat now says **Runs in the terminal** and offers to open
   it. Before, Chat showed it as an ordinary task, although it opens Antigravity's full-screen board
@@ -922,6 +928,8 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   ([#8889](https://github.com/ovis-sh/ovis/pull/8889))
 - In Korean, a working agent and a finished one have one name everywhere.
   ([#8889](https://github.com/ovis-sh/ovis/pull/8889))
+- Alerts go only to addresses on the internet, never into the PC's own network.
+  ([#8987](https://github.com/ovis-sh/ovis/pull/8987))
 - A phone that opens a PC by two addresses with a pairing for each, say one to drive and one to watch
   only, keeps the alerts of each pairing apart: neither changes the other's choices or turns its
   alerts off. The phone still rings once for one question, as long as one of the two wants to hear of
@@ -930,11 +938,14 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - An agent's error, an ended terminal or a lost terminal that comes while a window is open is held back and then told,
   instead of never reaching your phone.
   ([#7585](https://github.com/ovis-sh/ovis/pull/7585))
+- The Android app no longer closes by itself now and then a few seconds after it was opened for the first time, or for
+  the first time since its data was cleared.
+  ([#8984](https://github.com/ovis-sh/ovis/pull/8984))
 - On Android, the terminal no longer loses single letters typed on the phone's keyboard. A letter could go missing now
   and then, however slowly you typed, and so could the space right after a Korean syllable.
   ([#7887](https://github.com/ovis-sh/ovis/pull/7887))
 - Chat can open Antigravity histories whose conversation databases exceed the snapshot limit on Linux
-  x64. The latest page reads the end of the transcript and loads older entries on demand.
+  x64. The latest page reads the end of the transcript and loads older entries on demand. (by @hump-back)
   ([#8859](https://github.com/ovis-sh/ovis/pull/8859))
 - The phone apps keep their opening screen until a PC's new screens are drawn. It went as soon as the page was there, and
   left an empty one while the screens were still on their way.
@@ -1259,7 +1270,7 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   draw that character. An emoji made of several is still told from its parts.
   ([#7492](https://github.com/ovis-sh/ovis/pull/7492))
 - Chat reads Claude conversations again when `~/.claude/projects` is your own link to a folder of
-  yours, such as one on a faster disk. It showed the empty start screen for every Claude pane.
+  yours, such as one on a faster disk. It showed the empty start screen for every Claude pane. (by @vsem-azamat)
   ([#8857](https://github.com/ovis-sh/ovis/pull/8857))
 - A long message sent from Chat or the SDK to Claude Code no longer stays in its input box unsent. Ovis
   now reads the box by Claude's own line-breaking rule, so messages with long lines, repeated spaces, tabs or
@@ -1296,7 +1307,7 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   working: its preview stayed empty and could not be opened. (by @brett19)
   ([#7608](https://github.com/ovis-sh/ovis/pull/7608))
 - Chat no longer jumps up and down while Claude Code runs a command. The terminal's
-  `Running 1 shell command…` row was read as part of the reply on every other blink of its dot.
+  `Running 1 shell command…` row was read as part of the reply on every other blink of its dot. (by @osen77)
   ([#8857](https://github.com/ovis-sh/ovis/pull/8857))
 - With Claude Code's own panel of changes (`/diff`) open beside it, its questions and approvals have their
   cards, and no card has words of that panel in it. Code in the panel no longer counts as a message that
@@ -1335,7 +1346,7 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   draws its status line.
   ([#8840](https://github.com/ovis-sh/ovis/pull/8840))
 - A chat message sent to a working Claude Code right after another one is no longer refused because
-  the input box still shows the first.
+  the input box still shows the first. (by @adnankassem)
   ([#8857](https://github.com/ovis-sh/ovis/pull/8857))
 - Chat no longer refuses a message to Claude, by chance and most often on a busy PC, saying that the
   pane's terminal or agent session changed when nothing had.
@@ -1347,6 +1358,9 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   background work. The card comes when the subagent ends, with its report, also for a subagent that
   Claude asked again: its later reports were missing before. (by @brett19)
   ([#7591](https://github.com/ovis-sh/ovis/pull/7591))
+- Chat no longer shows a saved Claude reply again, on and off, while a command runs under it or after
+  Claude Code shortened it on its screen. (by @jlapenna)
+  ([#8976](https://github.com/ovis-sh/ovis/pull/8976))
 - Answering Claude Code's "Trust this folder?" card from the chat no longer fails with "The
   interactive prompt changed". Claude draws that check before it has a session, so Ovis had no
   session to pin the answer to and refused it; it now pins the pane's one Claude process instead,
@@ -1424,8 +1438,11 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - Closing Codex no longer leaves its temporary `ovis-codex-…` folder behind now and then.
   ([#7448](https://github.com/ovis-sh/ovis/pull/7448))
 - Opening a named Codex fork whose prompt mentions the parent thread no longer hides the
-  original chat and its clickable links.
+  original chat and its clickable links. (by @jlapenna)
   ([#8854](https://github.com/ovis-sh/ovis/pull/8854))
+- Messages go out again to a Codex whose `sessions` folder is a link, as where two accounts share their
+  conversations. Each one after the first was refused, because the terminal had gone on to another conversation. (by @Yoonwoo-Ha)
+  ([#8977](https://github.com/ovis-sh/ovis/pull/8977))
 - With a long history of Codex conversations, Ovis stops for less long after it starts and at each look at a Codex session:
   it no longer reads most of Codex's list of them to find a few.
   ([#8173](https://github.com/ovis-sh/ovis/pull/8173))
@@ -1444,11 +1461,11 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   ([#8564](https://github.com/ovis-sh/ovis/pull/8564))
 - Chat finds the conversation of a Codex tab started with `codex --remote` on an app server of the same
   PC, also when several tabs share that server or were started in another folder. It often showed only
-  recent terminal output. This works on Linux, and on a Mac for a server on a `unix://` address.
+  recent terminal output. This works on Linux, and on a Mac for a server on a `unix://` address. (by @satelite54 and @dudedagger42)
   ([#7640](https://github.com/ovis-sh/ovis/pull/7640))
 - Chat keeps the conversation of a Codex tab while another Codex tab is working or after you interrupted
   a turn there, as long as the last question and a reply to it are on the screen and no other open
-  conversation has the same question.
+  conversation has the same question. (by @satelite54 and @dudedagger42)
   ([#7640](https://github.com/ovis-sh/ovis/pull/7640))
 - Chat of a Codex with a side chat open shows the chat that is in front in the terminal, also in a
   narrow pane, while an agent works and with `--no-alt-screen`. It was empty most of that time.
@@ -1464,7 +1481,7 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   fits only one, held by this Codex process or, on Linux, by the shared daemon of its own Codex home.
   ([#7455](https://github.com/ovis-sh/ovis/pull/7455))
 - On Linux, Chat keeps showing the Codex conversation and its links while Codex holds
-  its SQLite maintenance lock alongside the launcher lock.
+  its SQLite maintenance lock alongside the launcher lock. (by @jlapenna)
   ([#8854](https://github.com/ovis-sh/ovis/pull/8854))
 - A new Claude Code that opens with a question on Herdr, such as its offer to make auto mode the
   default, no longer fails its task. The task waits until you answered, then sends itself.
@@ -1498,7 +1515,7 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - On Windows, a message you send to Codex no longer stays in its input box while Ovis says it was sent. Ovis now presses Enter
   once Codex shows the whole message, and says so when the message did not go. (by @dudedagger42)
   ([#7501](https://github.com/ovis-sh/ovis/pull/7501))
-- On Windows, a Codex chat can stay open while the same process holds its own subagents’ conversation files.
+- On Windows, a Codex chat can stay open while the same process holds its own subagents’ conversation files. (by @dudedagger42)
   ([#8860](https://github.com/ovis-sh/ovis/pull/8860))
 - A message or a terminal input line for Codex on another Windows PC, reached through this PC's herdr-core, no longer
   stays in Codex's input box while Ovis says it was sent. When Codex has ended there, a message is refused and not
@@ -1522,6 +1539,8 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - The composer's usage badge shows the account the pane's Claude is signed in to, not the first one listed. With
   several Claude accounts on a PC and none known for a pane, it shows no badge. (by @dudedagger42)
   ([#7544](https://github.com/ovis-sh/ovis/pull/7544))
+- A page on another port of the same host can no longer sign a device out of Ovis.
+  ([#8987](https://github.com/ovis-sh/ovis/pull/8987))
 - On Windows, installing an update of Ovis no longer fails where another program's `tar`, such as Git's, comes
   first on the PATH.
   ([#8934](https://github.com/ovis-sh/ovis/pull/8934))
@@ -1606,7 +1625,10 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - On another machine of herdr-core worktrees stand under their repository, pictures and files can be
   attached, and new work can start the agents it has.
   ([#8906](https://github.com/ovis-sh/ovis/pull/8906))
-- In the chat, code that Hermes runs is shown by its first line, not only as `execute_code`.
+- A new tab opens again on a herdr-core the Herdr app arranges, where it was refused since 0.5.17. It is
+  labeled into its workspace; the app's own layout document is not written. (by @jms830)
+  ([#8981](https://github.com/ovis-sh/ovis/pull/8981))
+- In the chat, code that Hermes runs is shown by its first line, not only as `execute_code`. (by @hump-back)
   ([#8666](https://github.com/ovis-sh/ovis/pull/8666))
 - On Linux and macOS, Chat sends to Hermes again at its first start after an update. It said that no
   agent was running in the pane.
@@ -1708,6 +1730,8 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - The pull request window now tracks queued merges across reloads and shows when a request is
   waiting, blocked, removed from the queue or confirmed merged.
   ([#8744](https://github.com/ovis-sh/ovis/pull/8744))
+- The file viewer keeps the sign-ins of more programs and of further accounts closed.
+  ([#8987](https://github.com/ovis-sh/ovis/pull/8987))
 - A tab opened by another terminal can move to Other terminals while its parent stays open. (by @jlapenna)
   ([#8736](https://github.com/ovis-sh/ovis/pull/8736))
 - After you accept the suggestion to move to herdr-core, the move's own dialog opens, so you see which panes
@@ -1848,13 +1872,13 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   shows another view, and keeps the message.
   ([#8798](https://github.com/ovis-sh/ovis/pull/8798))
 - A message sent to Codex behind a `/new` or `/clear` that still waits for the turn to end is no longer
-  lost. It goes to the new conversation once that is there, and until then the chat says that it waits.
+  lost. It goes to the new conversation once that is there, and until then the chat says that it waits. (by @Yoonwoo-Ha)
   ([#8652](https://github.com/ovis-sh/ovis/pull/8652))
 - A `/new` or another command sent while Codex works on the first message of a conversation goes into its
   queue. Often it stayed in Codex's line without being sent, and what came behind it was refused. (by @Yoonwoo-Ha)
   ([#8769](https://github.com/ovis-sh/ovis/pull/8769))
 - The chat of a Codex conversation that was gone back in keeps what was said before that point. With the
-  next message everything before it was gone from the chat, though Codex still had it.
+  next message everything before it was gone from the chat, though Codex still had it. (by @Yoonwoo-Ha)
   ([#8854](https://github.com/ovis-sh/ovis/pull/8854))
 - Collie: a file of keys is known by its name, such as `secrets.json`, `token.txt` or `.envrc`: it reads none by itself any more, and asks before a command or a change that names one, also where it is to do all without a question.
   ([#8699](https://github.com/ovis-sh/ovis/pull/8699))
@@ -2020,8 +2044,11 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   and its lines keep their width and move sideways.
   ([#8431](https://github.com/ovis-sh/ovis/pull/8431))
 - Every question that OmO waits for takes an answer in your own words on its card, also one that takes several
-  answers, together with these, and one that has none to choose from.
+  answers, together with these, and one that has none to choose from. (by @Yoonwoo-Ha)
   ([#8853](https://github.com/ovis-sh/ovis/pull/8853))
+- Chat keeps the message box open for a question that OmO asks while it works. Type a reply there
+  even when herdr-core says that OmO is waiting. (by @Yoonwoo-Ha)
+  ([#8975](https://github.com/ovis-sh/ovis/pull/8975))
 - The menu behind `/` offers the skills that come with OmO again, but for those that somebody turned off. It finds them however OmO was installed.
   ([#8680](https://github.com/ovis-sh/ovis/pull/8680))
 - The menu behind `/` offers for omp what its settings have it take in again: the skills and commands of Claude, Codex, OpenCode and of plugins, its prompts, those of its profile and of the folders that somebody names. What the settings turn off is in it no longer.
@@ -2395,6 +2422,9 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   seconds after the page shows, not 6. A tab that kept running in the background is asked as patiently as before.
   (by @dudedagger42)
   ([#7481](https://github.com/ovis-sh/ovis/pull/7481))
+- On a phone, the first screen has its own colour up to the top and the bottom of the screen, and the list has no thin
+  line at its right edge.
+  ([#8980](https://github.com/ovis-sh/ovis/pull/8980))
 - On a phone, a finger drawn along the empty message box takes what the agent suggests to say next.
   ([#8890](https://github.com/ovis-sh/ovis/pull/8890))
 - Shift+Enter makes a new line again while a Korean syllable is still open, and Ctrl+Backspace deletes a
@@ -2425,7 +2455,7 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   task now says `waiting` until somebody answers.
   ([#7673](https://github.com/ovis-sh/ovis/pull/7673))
 - The plan list above the message box no longer closes by itself a few seconds after you open it, for Claude Code on
-  herdr-core. Reading the list made its chip lose the plan until the next refresh.
+  herdr-core. Reading the list made its chip lose the plan until the next refresh. (by @AI-dmvanloenen)
   ([#8857](https://github.com/ovis-sh/ovis/pull/8857))
 - On a phone the number of a pull request in the list is whole in the new screens, also with four or
   five digits: a long name of a workspace gets shorter before it.
@@ -2433,6 +2463,9 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - On a PC that number is whole or not there: where the row was too small for it by less than a pixel,
   it broke into two lines and half of both was seen.
   ([#8477](https://github.com/ovis-sh/ovis/pull/8477))
+- A device that may only watch is no longer shown the pull requests that a PC finds with its own
+  GitHub sign-in, neither in the list of agents nor in the overview of them.
+  ([#8987](https://github.com/ovis-sh/ovis/pull/8987))
 - An alert that a push service could not take (no network, a busy or broken service) is tried again
   for about 13 minutes instead of being lost, as long as the agent still waits and the device may
   still be told.
@@ -2540,7 +2573,7 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   ([#8436](https://github.com/ovis-sh/ovis/pull/8436))
 - A new session on another PC reached through herdr-core starts in a folder written as `~/…`, as Browse
   fills it in. The `~` was sent to that PC as it stood, so the session failed with "That item no longer
-  exists on the PC", though the folder was there.
+  exists on the PC", though the folder was there. (by @jlapenna)
   ([#8853](https://github.com/ovis-sh/ovis/pull/8853))
 - Remote snapshots redact hidden token values even when JSON escapes the
   `tokens` property name.
@@ -2579,6 +2612,10 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   ([#7632](https://github.com/ovis-sh/ovis/pull/7632))
 - Where a half of a split view cannot be drawn, its bar now follows the pane's title.
   ([#7632](https://github.com/ovis-sh/ovis/pull/7632))
+- Moving or switching from herdr to herdr-core in **Settings → Runtime** now puts the `ovis` command
+  into `~/.local/bin`, as the installer does, where Ovis was installed as a herdr plugin. An `ovis` of
+  your own stays as it is. (by @mdobro)
+  ([#8978](https://github.com/ovis-sh/ovis/pull/8978))
 - In Safari on a Mac, Korean that a terminal drew before its font had come takes that font once it is here.
   It stayed in the Mac's own.
   ([#8093](https://github.com/ovis-sh/ovis/pull/8093))
@@ -2588,7 +2625,7 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - In Safari, the rows of a terminal are as high as in other browsers. They were lower, in the new screens by
   a fifth, so that the tops of Korean letters touched the row above or were cut.
   ([#8092](https://github.com/ovis-sh/ovis/pull/8092))
-- A file that Codex links as `sandbox:/…` opens like any other file on the PC, from the chat and from the terminal.
+- A file that Codex links as `sandbox:/…` opens like any other file on the PC, from the chat and from the terminal. (by @jlapenna)
   ([#8853](https://github.com/ovis-sh/ovis/pull/8853))
 - On Android, you can open a saved Tailscale address when another VPN routes traffic to the PC,
   even if the phone shows no Tailscale network interface.
@@ -2746,7 +2783,7 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - A file path in a terminal is a link also where a Korean particle stands right behind it, and keeps
   its line number there.
   ([#8922](https://github.com/ovis-sh/ovis/pull/8922))
-- The terminal reconnects as soon as you return to the page if its connection is already closing.
+- The terminal reconnects as soon as you return to the page if its connection is already closing. (by @demrom)
   ([#8853](https://github.com/ovis-sh/ovis/pull/8853))
 - Text that is put into a terminal without a key, as from an emoji panel or by dictation, right behind a syllable is typed
   behind it and once. It went in before the syllable, and once more after it.
