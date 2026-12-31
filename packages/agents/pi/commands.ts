@@ -60,6 +60,6 @@ export async function commands(folder: string, processes: Running["processes"] =
     clone: "Go on with a copy of the conversation", compact: "Summarize the conversation to free context", llama: "Manage the models of llama.cpp", mcp: "Look at and manage MCP servers", model: "Choose the model", name: "Name the conversation",
     new: "Start a new conversation", resume: "Go on with an earlier conversation", thinking: "Set how much it thinks",
   }), project ? await files(join(folder, ".pi", "prompts"), flat) : [], await files(join(place.agent, "prompts"), flat),
-  await skillsOf(project ? (await upwards(folder)).flatMap((at) => [join(at, ".pi", "skills"), join(at, ".agents", "skills")]) : []),
+  await skillsOf(project ? (await upwards(folder, place.home)).flatMap((at) => [join(at, ".pi", "skills"), join(at, ".agents", "skills")]) : []),
   await skillsOf([place.agent, join(place.home, ".agents")].map((at) => join(at, "skills")), off), await besides(added, place, off), await besides(forced, place));
 }

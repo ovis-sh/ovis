@@ -107,7 +107,7 @@ const OTHERS = new Set(["codex", "claude", "claude-plugins", "opencode"]);
 export async function commands(folder: string, processes: Running["processes"] = []): Promise<Command[]> {
   const { told, home: person, root, agent } = await placeOf({ folder, processes }, async (root) => { const { profile } = await yaml(join(root, "agent", "config.yml")); return typeof profile === "string" ? profile : undefined; });
   const expand = (path: string): string => resolve(folder, path.replace(/^~(?=\/|$)/, () => person));
-  const [theirs, ours, project] = await Promise.all([yaml(join(agent, "config.yml")), yaml(join(folder, ".omp", "config.yml")), upwards(folder)]);
+  const [theirs, ours, project] = await Promise.all([yaml(join(agent, "config.yml")), yaml(join(folder, ".omp", "config.yml")), upwards(folder, person)]);
   const said = { ...object(theirs["skills"]), ...object(ours["skills"]) }, files = { ...object(theirs["commands"]), ...object(ours["commands"]) }, either = (key: string): string[] => strings(Array.isArray(ours[key]) ? ours[key] : theirs[key]);
 
   const user = (at: string, of: string): Place => ({ at, level: "User", of }), near = (at: string, of: string): Place => ({ at, level: "Project", of }), above = (dir: string, of: string): Place[] => project.map((at) => near(join(at, dir), of));

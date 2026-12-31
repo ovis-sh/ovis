@@ -18,6 +18,13 @@ for (const [n, at] of FOLDERS.entries()) {
   mkdirSync(join(root, at, "skills", `of-${n}`), { recursive: true });
   writeFileSync(join(root, at, "skills", `of-${n}`, "SKILL.md"), "---\ndescription: Written here\n---\nDo it.\n");
 }
+// skills of the project, and of each folder above it, for whoever trusts that
+for (const at of ["one/shop", "one", "two", "."]) for (const [n, own] of [".agents", ".pi"].entries()) {
+  const skill = join(root, at, own, "skills", `near-${at.replace(/\W/g, "-")}-${n}`);
+  mkdirSync(skill, { recursive: true });
+  writeFileSync(join(skill, "SKILL.md"), "---\ndescription: Written beside it\n---\nDo it.\n");
+}
+for (const at of FOLDERS) writeFileSync(join(root, at, "settings.json"), JSON.stringify({ defaultProjectTrust: "always" }));
 /** How such a folder is told a program, "" for the usual one. omp takes one as it stands, and Pi alone an address. */
 const told = fc.constantFrom("", ...["one/moved", "elsewhere", "one/.omp/profiles/work/agent"].map((at) => join(root, at)), "near", "~/moved", pathToFileURL(join(root, "elsewhere")).href);
 const profile = fc.constantFrom("", "default", "work", "home"), given = fc.record({
@@ -25,15 +32,18 @@ const profile = fc.constantFrom("", "default", "work", "home"), given = fc.recor
 }, { requiredKeys: ["HOME"] });
 const command = fc.constantFrom<string[]>([], ["--profile", "work"], ["--profile=home"], ["--profile", "default"], ["--profile", ""], ["--", "--profile", "work"]);
 
-test.skipIf(process.platform !== "linux")("the menu of a pane has the skills of that folder which its own program keeps its conversations in, and of no other one, whatever moved that (#1229)", async () => {
+test.skipIf(process.platform !== "linux")("the menu of a pane has the skills of that folder which its own program keeps its conversations in, and of no other one, whatever moved that and whatever the server was given (#1229)", async () => {
   const usual = { HOME: join(root, "one") };
   await fc.assert(fc.asyncProperty(fc.constantFrom("omo", "omp", "pi"), given, command, given, async (id, given, args, server) => {
-    // the server itself may have been given others
-    ours.give(server);
     await beside(given, async (pid) => {
-      const processes = [{ pid, argv: [id, ...id === "omp" ? args : []] }], agent = agentOf(id)!;
-      const kept = (await agent.records!.of({ folder, processes, session: null })).map((path) => basename(path, ".jsonl")), offered = (await agent.commands!(folder, processes)).flatMap(({ name, about }) => about === "Written here" ? [name.replace("skill:of-", "")] : []);
-      expect([kept, offered]).toEqual([kept, kept]);
+      const processes = [{ pid, argv: [id, ...id === "omp" ? args : []] }], agent = agentOf(id)!, menu = async (): Promise<string[]> => (await agent.commands!(folder, processes)).map(({ name, about }) => `${name} ${about}`);
+      ours.give(given);
+      const own = await menu();
+      // the server itself may have been given others
+      ours.give(server);
+      const kept = (await agent.records!.of({ folder, processes, session: null })).map((path) => basename(path, ".jsonl")), offered = await menu();
+      expect([kept, offered.flatMap((one) => /^skill:of-(\d+) Written here$/.exec(one)?.[1] ?? [])]).toEqual([kept, kept]);
+      expect(offered).toEqual(own);
     });
-  }), { examples: [["omo", { ...usual, OMO_CODING_AGENT_DIR: join(root, "elsewhere") }, [], usual], ["omp", usual, ["--profile", "work"], usual], ["pi", { ...usual, PI_CODING_AGENT_DIR: "~/moved" }, [], usual]] });
+  }), { examples: [["omo", { ...usual, OMO_CODING_AGENT_DIR: join(root, "elsewhere") }, [], usual], ["omp", usual, ["--profile", "work"], usual], ["pi", { ...usual, PI_CODING_AGENT_DIR: "~/moved" }, [], usual], ["pi", usual, [], { HOME: join(root, "two") }]] });
 }, 30_000);
