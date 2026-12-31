@@ -5,15 +5,16 @@
  */
 import type { OvisApp } from "../../../../../packages/protocol/desktop-app.ts";
 import { AccountService } from "../../../../../packages/account/service.ts";
-import { beginSignIn, finishOwnSignIn, takePendingSignIn } from "../../../../../packages/account/signin.ts";
+import { beginSignIn, finishOwnSignIn, type FinishOptions, takePendingSignIn } from "../../../../../packages/account/signin.ts";
 import type { AccountProvider, AccountSession, AccountStore, LinkSignIn } from "../../../../../packages/account/store.ts";
 
-export async function appSignIn(provider: AccountProvider, { by, store, service, signal, link }: {
+export async function appSignIn(provider: AccountProvider, { by, store, service, signal, link, fetch }: {
   readonly by: OvisApp["signIn"];
   readonly store: AccountStore;
   readonly service: string;
   readonly signal?: AbortSignal;
   readonly link?: { readonly linkToken: string; readonly link: LinkSignIn; readonly generation: string };
+  readonly fetch?: FinishOptions["fetch"];
 }): Promise<AccountSession> {
   const generation = link?.generation ?? await AccountService.signInGeneration(store);
   const url = await beginSignIn(provider, { store, service, redirectUri: () => by.returns(), generation, ...link && { linkToken: link.linkToken, link: link.link } });
@@ -28,5 +29,5 @@ export async function appSignIn(provider: AccountProvider, { by, store, service,
     await takePendingSignIn(store, new URL(url).searchParams.get("state") ?? "");
     throw error;
   } finally { signal?.removeEventListener("abort", end); }
-  return finishOwnSignIn(url, back, { store });
+  return finishOwnSignIn(url, back, { store, fetch });
 }

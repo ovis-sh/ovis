@@ -1,13 +1,10 @@
 import type { AppAlert, OvisApp } from "../../../packages/protocol/desktop-app.ts";
 import { alertsNow } from "./alerts.ts";
 import { bring, type Shows } from "./alone.ts";
+import { leadsTo } from "./desktop.ts";
 import type { News } from "./news.ts";
 import type { Pcs } from "./pcs.ts";
 import { settings } from "./settings.ts";
-
-/** Where a press on an alert leads, as the worker of the page has it for one that a PC sent (sw.js). */
-export const leadsTo = ({ pane, pc, page }: { pane?: string; pc?: string; page?: true }): string =>
-  `${pc === undefined ? "" : `/pc/${encodeURIComponent(pc)}`}${pane === undefined ? "/" : `/pane/${encodeURIComponent(pane)}${page ? "/web/-" : ""}`}`;
 
 const byApp = (app: OvisApp): Shows => ({
   mine: () => alertsNow() === "on",
