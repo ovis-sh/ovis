@@ -76,7 +76,7 @@ export async function urlOf(installed: Installed, places: Places, env: Record<st
 async function byService(places: Places, env: Record<string, string>): Promise<void> {
   if (places.platform === "darwin") {
     const user = `gui/${process.getuid?.() ?? 0}`, file = agentFile(places);
-    if (existsSync(file) && !(await runs("/bin/launchctl", ["kickstart", `${user}/sh.ovis.server`], env, STARTS_MS)).ok) await runs("/bin/launchctl", ["bootstrap", user, file], env, STARTS_MS);
+    if (existsSync(file) && !(await runs("launchctl", ["kickstart", `${user}/sh.ovis.server`], env, STARTS_MS)).ok) await runs("launchctl", ["bootstrap", user, file], env, STARTS_MS);
   } else if (places.platform === "win32") {
     const shell = join(env["SystemRoot"] ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     if (existsSync(launcherFile(places))) await runs(shell, ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", launcherFile(places)], env, STARTS_MS);

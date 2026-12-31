@@ -8,9 +8,10 @@ import { dirname, join } from "node:path";
 import { type Env, type Places, serverIn } from "./places.ts";
 
 export type Run = (program: string, args: readonly string[]) => { readonly ok: boolean; readonly out: string };
-export const run: Run = (program, args) => {
+/** By the PATH of `env`, as everything else of a setup. */
+export const runIn = (env: Env): Run => (program, args) => {
   try {
-    const done = Bun.spawnSync([program, ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true, timeout: 30_000 });
+    const done = Bun.spawnSync([program, ...args], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true, timeout: 30_000 });
     return { ok: done.exitCode === 0, out: `${done.stdout.toString()}${done.stderr.toString()}`.trim() };
   } catch (error) { return { ok: false, out: error instanceof Error ? error.message : String(error) }; }
 };
@@ -106,7 +107,7 @@ export const powershell = (env: Env): string => join(env["SystemRoot"] || "C:\\W
 export const signInCommand = (places: Places, env: Env): string => `"${powershell(env)}" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${launcherFile(places)}" -AtSignIn`;
 const writeLauncher = (places: Places): void => write(launcherFile(places), launcherFor(places));
 /** Now, by the script of the sign-in start: in a hidden console of its own, so that Ovis holds nothing of whoever asked for it. */
-export function startOnWindows(places: Places, env: Env, runs: Run = run): { ok: boolean; out: string } {
+export function startOnWindows(places: Places, env: Env, runs = runIn(env)): { ok: boolean; out: string } {
   writeLauncher(places);
   return runs(powershell(env), ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", launcherFile(places)]);
 }
@@ -115,7 +116,7 @@ const isOurs = (value: string): boolean => /[\\/]powershell\.exe" .*-File "[^"]*
 const user = (): string => `gui/${process.getuid?.() ?? 0}`;
 
 /** Whether Ovis starts at the next sign-in. `other`: something that is not ours stands at its place, and is left alone. */
-export function startsAtSignIn(places: Places, env: Env = process.env, runs: Run = run): "yes" | "no" | "other" {
+export function startsAtSignIn(places: Places, env: Env = process.env, runs = runIn(env)): "yes" | "no" | "other" {
   if (places.platform === "darwin") return existsSync(agentFile(places)) ? "yes" : "no";
   if (places.platform !== "win32") return existsSync(unitFile(places, env)) && runs("systemctl", ["--user", "is-enabled", UNIT]).ok ? "yes" : "no";
   const value = /REG_(?:EXPAND_)?SZ\s+(.+?)\s*$/m.exec(runs("reg.exe", ["query", RUN_KEY, "/v", RUN_NAME]).out)?.[1];
@@ -123,7 +124,7 @@ export function startsAtSignIn(places: Places, env: Env = process.env, runs: Run
 }
 
 /** Null once it does; else why not, in the system's own words. Ovis runs all the same then, until somebody signs out. */
-export function startAtSignIn(places: Places, path: string, env: Env = process.env, runs: Run = run): string | null {
+export function startAtSignIn(places: Places, path: string, env: Env = process.env, runs = runIn(env)): string | null {
   if (places.platform === "darwin") {
     const file = agentFile(places);
     mkdirSync(join(places.home, "Library", "Logs", "Ovis"), { recursive: true });
@@ -149,7 +150,7 @@ export function startAtSignIn(places: Places, path: string, env: Env = process.e
 }
 
 /** Takes that away again, and leaves what runs. */
-export function noStartAtSignIn(places: Places, env: Env = process.env, runs: Run = run): void {
+export function noStartAtSignIn(places: Places, env: Env = process.env, runs = runIn(env)): void {
   if (places.platform === "darwin") {
     // the agent has ended by now and Ovis runs apart from it
     runs("launchctl", ["bootout", `${user()}/${AGENT}`]);
