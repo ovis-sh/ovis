@@ -6314,7 +6314,7 @@ export const TERMINAL_WAYS: Ways = {
     await see(menu.getByText("/home/me/two"));
     await page.mouse.up();
   } },
-  "the words of a link that lost its address on the way open what the agent said (#8912)": { async walk({ page, pc, open }) {
+  "the words of a link that lost its address on the way open what the agent said (#8922)": { async walk({ page, pc, open }) {
     pc.chats.set("pay", talk({ type: "text", text: "Only Chrome is left. The [Mac screen](https://mac.example/) still asks, and so does docs/guide.md." }));
     const terminal = pc.terminal("pay");
     terminal.grid = { columns: 40, rows: 20 };
