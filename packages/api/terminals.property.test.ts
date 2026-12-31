@@ -145,14 +145,16 @@ const opens = (opens: number, fit: "always" | "alone", here: boolean, soon = fal
 it("gives the size of a terminal to no page that nobody is at, while somebody is at another one or has it open on the PC itself, and at once to whoever comes (#1130, #658)", async () => {
   await fc.assert(fc.asyncProperty(fc.constantFrom("herdr" as const, "herdr-core" as const), fc.array(step, { minLength: 1, maxLength: 12 }), async (kind, steps) => {
     const visit = new Visit(kind), waits = async (ms: number): Promise<void> => { for (let left = ms; left > 0; left -= 1_000) { visit.now += 1_000; jest.advanceTimersByTime(1_000); await settled(); } };
-    /** Of things that happen at once nobody can say which was first. */
-    let isAlone = true;
+    /** Of things that happen at once nobody can say which was first. `begins`: the server has only just begun, and who had the size before may have to leave it to the PC. */
+    let isAlone = true, begins = false;
     try {
       for (const step of steps) {
         // whoever types sees the terminal, which is open then
         const does = "of" in step ? step.does : "", types = does === "is typed into";
         if (types) await settled();
-        const before = isAlone ? visit.holder : undefined;
+        const before = isAlone && !begins ? visit.holder : undefined;
+        // whoever is on the PC goes on there meanwhile
+        if ("waits" in step) { await settled(); visit.isUsedThere(); }
         let comes: Page | undefined;
         if ("opens" in step) { visit.opens(step.opens, step.fit, step.here); if (step.here) comes = visit.pages[step.opens]; }
         else if ("of" in step) { if (visit.does(step)) comes = visit.pages[step.of]; }
@@ -160,8 +162,9 @@ it("gives the size of a terminal to no page that nobody is at, while somebody is
         else if ("anew" in step) visit.beginsAnew(step.anew);
         else await waits(step.waits);
         const wasAlone = isAlone;
-        // the server was there before all that comes to it, and has begun to look who is there
-        if ("anew" in step && step.soon) { await turns(5); continue; }
+        // it was there before all that comes to it, and has begun to look who is on the PC
+        begins = "anew" in step && step.soon === true;
+        if (begins) { await turns(5); continue; }
         isAlone = types || does === "is to yield" || !("soon" in step && step.soon);
         if (!isAlone) continue;
         await settled();
@@ -189,6 +192,8 @@ it("gives the size of a terminal to no page that nobody is at, while somebody is
     ["herdr", [{ own: true }, opens(0, "always", false), { own: false }, { anew: true }]],
     // somebody comes to it just as it is looked whether herdr's window is open
     ["herdr", [opens(0, "always", false), { anew: true, soon: true }, page(0, "is come to")]],
+    // or the page that had it is gone, and nobody is at the other one
+    ["herdr", [opens(0, "always", false), opens(1, "always", false), { anew: true, soon: true }, page(0, "leaves")]],
     ["herdr", [opens(0, "always", false, true), opens(1, "alone", true)]],
     ["herdr", [opens(0, "always", true), opens(1, "always", false), page(1, "is come to")]],
     ["herdr", [opens(0, "always", false), opens(1, "always", true), page(0, "is lost"), page(0, "is to fit"), page(0, "is back", true)]],
