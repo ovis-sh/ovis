@@ -67,7 +67,7 @@ export function installedIn(places: Places): Installed | null {
 
 /** What the settings file says of `name`, or nothing. */
 export function settingOf({ settings }: Places, name: string): string | undefined {
-  const said = line(join(settings, "env")).split("\n").findLast((one) => one.startsWith(`${name}=`));
+  const said = line(join(settings, "env")).split("\n").filter((one) => one.startsWith(`${name}=`)).at(-1);
   return said?.slice(name.length + 1).trim().replace(/^(["'])(.*)\1$/, "$2") || undefined;
 }
 /** Where the Ovis that is installed keeps its settings, its account and its devices. */
