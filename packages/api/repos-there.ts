@@ -6,7 +6,8 @@ import type { Runtime } from "./runtime.ts";
  * what HEAD says: as `checkoutOf` finds them, and nothing of git is started, which a Mac without its tools offers to
  * install. Each ends with a NUL, which no path has.
  */
-const LOOK = `line() { l=; [ -f "$1" ] && { IFS= read -r l < "$1" || :; } && [ -n "$l" ]; }
+const LOOK = `cr=$(printf '\\r')
+line() { l=; [ -f "$1" ] && { IFS= read -r l < "$1" || :; } && l=\${l%"$cr"} && [ -n "$l" ]; }
 real() { (cd -P -- "$1" 2>/dev/null && pwd -P) || printf '%s\\n' "$1"; }
 for top do
   top=$(real "$top"); common=
