@@ -81,6 +81,8 @@ export class OpenCode {
   get words(): string { return this.#parts.map(({ text }) => text).join(""); }
   /** The letters behind the `@` whose list is open. */
   get lists(): string | null { return this.#list && this.words.slice(this.#list.from + 1); }
+  /** Whether a paste is still on its way in. */
+  get waits(): boolean { return this.#waits.length > 0; }
   /** Whether it has taken that skill, which stays a word a second time. */
   has(skill: string): boolean { return this.#parts.some(({ as, of }) => as === "skill" && of === skill); }
 
@@ -148,7 +150,8 @@ export class OpenCode {
   /** The rows of the list, if it is open, and those of the line under it, the last ones in sight. */
   box(): { list: Ink[][]; line: Ink[][] } {
     const { columns, rows, look, breaks = "blanks" } = this.view, { ground, side, text, grey, taken, folded, around } = LOOKS[look], isNarrow = columns < 44, width = columns - (isNarrow ? 2 : 4), pad = " ".repeat(isNarrow ? 1 : 2), room = width - 1 - 2 * pad.length;
-    const written = this.#parts.flatMap(({ text: words, as }) => as === "paste" || as === "picture" ? inked(words, around, folded, true) : inked(words.replaceAll("\t", "  "), as ? taken : text, ground, as !== undefined));
+    // for what has no width a terminal has no place, nor does each one join the signs around it
+    const written = this.#parts.flatMap(({ text: words, as }) => as === "paste" || as === "picture" ? inked(words, around, folded, true) : inked(words.replaceAll("\t", "  ").replace(/\p{Cf}/gu, ""), as ? taken : text, ground, as !== undefined));
     const line = wrapped(written, room, breaks).slice(-Math.max(6, Math.floor(rows / 3)));
     const offers = this.#offers(), high = Math.min(10, Math.max(1, offers.length), Math.max(1, rows - line.length - 6)), { at: chosen = 0 } = this.#list ?? {}, first = Math.max(0, chosen - high + 1);
     return {

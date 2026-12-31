@@ -97,8 +97,8 @@ export async function typesRest(parts: readonly Part[], pastes: string[], start:
   let all: Seen = { seen: true, look: start }, isTaken = false, open: string | undefined;
   for (const [at, { text: words, skill }] of parts.entries()) {
     if (parts.length === 1 && skill === undefined) break;
-    // the agent puts a blank behind what it has taken. Nobody can see one at an end
-    const text = isTaken ? words.replace(/^ /, "") : words, hasSigns = text.trim() !== "", before = lineOf(all.look), name = open;
+    // the agent puts a blank behind what it has taken. Nobody can see one at an end, or what has no width
+    const text = isTaken ? words.replace(/^ /, "") : words, hasSigns = /[^\s\p{Cf}]/u.test(text), before = lineOf(all.look), name = open;
     if (at > 0 && text) {
       if (hasSigns) pastes.push(text);
       if (!await hands.type({ text })) return { seen: false, look: null };

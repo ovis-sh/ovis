@@ -37,10 +37,10 @@ it("knows from its recordings how OpenCode 2 draws its list behind an @, and wha
 
 /**
  * Something else that comes up: what the terminal shows from then on in place of OpenCode, and what the runtime says; or what somebody does there. `isListed`:
- * its list was seen with a skill that it is to take, and nothing has gone in since that closes it. `where` it changes the
- * line: nobody sees that for certain where more than five rows are in it by then, as its first ones may be out of sight. Null where nothing changes just then.
+ * its list was seen with a skill that it is to take, and nothing has gone in since that closes it. `areSigns`: the last words that it sees now have no letter, or are folded. `where` it
+ * changes the line: nobody sees that for certain where more than five rows are in it by then, as its first ones may be out of sight. Null where nothing changes just then.
  */
-type Other = (program: OpenCode, isListed: boolean) => { screen?: string; state?: Partial<State>; where?: "front" | "end" } | null;
+type Other = (program: OpenCode, isListed: boolean, areSigns: boolean) => { screen?: string; state?: Partial<State>; where?: "front" | "end" } | null;
 /** `known`: the skills that its folders have. `behind`: by so many looks what it draws is late. `other`: from which look on, once something was typed, it may come up, `late` only right after that look. The rest is as the model has it. */
 interface How { files?: readonly string[]; known?: readonly string[]; behind?: number; slow?: number; mute?: boolean; other?: { at: number; late: boolean; does: Other } }
 /** What comes of a message to OpenCode 2 whose list has these rows. `after`: how many inputs went in once the other thing could be seen; null where that never came. */
@@ -57,7 +57,7 @@ async function sends(text: string, view: View, rows: readonly Row[], { files = [
     const before = listed, last = at.typed.findLast((input) => "text" in input), words = last && "text" in last ? last.text.trim() : "", isOurs = program.lists !== null && skillsOf(rows).includes(program.lists) && !program.has(program.lists) && words !== "";
     listed = program.lists;
     if (!other || instead || at.typed.length === 0 || program.sent.length > 0 || ++looks < other.at) return instead?.screen ?? drawn[Math.max(0, drawn.length - 1 - behind)]!;
-    instead = other.does(program, isOurs && (other.late || before === listed));
+    instead = other.does(program, isOurs && (other.late || before === listed), !other.late && words !== "" && (!lettersOf(words) || words.split("\n").length > 2 || words.length > 150));
     if (!instead || other.late) return drawn.at(-1)!;
     if (isSeen()) since = at.typed.length;
     return instead.screen ?? program.screen();
@@ -76,7 +76,7 @@ const skillsOf = (rows: readonly Row[]): string[] => rows.flatMap(({ name, kind 
 
 /** What there is of these in the folder that it works in: a paste of nothing but such paths it takes for the pictures. */
 const PICTURES = ["mockup.png", "logo.svg", "my shots/the last.jpeg", "/home/me/shop/a.png"];
-const PLAIN = ["Fix the login", "hi", "환불 버튼을 누르면", "ログイン画面を直して", "Look at this:", "1", "(see below)", "and then", "@src/a.ts", "ask @nobody", "mail me@effect.dev", "/review", "[Pasted ~4 lines]", "a\tb", ...PICTURES, "mockup.png logo.svg"];
+const PLAIN = ["Fix the login", "hi", "환불 버튼을 누르면", "ログイン画面を直して", "Look at this:", "1", "(see below)", "and then", "@src/a.ts", "ask @nobody", "mail me@effect.dev", "/review", "[Pasted ~4 lines]", "a\tb", "?", "+", "👍", "…", "- 👨‍👩‍👧 !", ...PICTURES, "mockup.png logo.svg"];
 /** So many of these letters: OpenCode has a sign for more than 150 in a row, and for more than two rows. */
 const long = (letters: number): string => "환불되는 문제가 있어요. Fix it. ".repeat(30).slice(0, letters).trim();
 const words = fc.oneof({ weight: 6, arbitrary: fc.constantFrom(...PLAIN) }, { weight: 1, arbitrary: fc.integer({ min: 100, max: 700 }).map(long) }, { weight: 1, arbitrary: fc.array(fc.constantFrom(...PLAIN, ""), { minLength: 3, maxLength: 9 }).map((rows) => `Now\n${rows.join("\n")}\nat last`) });
@@ -133,6 +133,8 @@ it("sends a message so that OpenCode 2 has each skill it names from its own list
     [said("@effect\n\n+\n\n@effect-two\n\n@effect\n\n@effect-two", ["effect", "effect-two"]), [], { ...NARROW, rows: 23 }, 0, 6], [said(`Fix the login${"\n".repeat(9)}@effect`), [], WIDE, 0, 1], [said(`?${"\n".repeat(9)}@effect`), [], WIDE, 0, 1],
     // the list of a name that is none stands open as the break comes
     [said("ask @nobody\n@effect\n\n1\n2\n3"), [], WIDE, 0, 4],
+    // nothing in the last words is a letter, or in the first, and they come late, or are folded
+    [said("Is this right @effect ?"), [], WIDE, 0, 4], [said("@effect 👍"), [], WIDE, 0, 4], [said("👍 @effect"), [], WIDE, 0, 7], [said("@effect\n+\n?\n+"), [], NARROW, 0, 4], [said("by @effect \u200b"), [], WIDE, 0, 0],
     // nothing but the path of a picture is left behind it, or stands before it
     [said("@effect mockup.png"), [], WIDE, 0, 0], [said("my shots/the last.jpeg @effect"), [], NARROW, 0, 0], [said("@effect"), SHOTS, NARROW, 0, 0],
   ] });
@@ -142,6 +144,7 @@ const blocked = { status: "blocked", mark: "9" } as const;
 const others: Record<string, Other> = {
   "a permission": () => ({ screen: recording("2.2.2-permission"), state: blocked }), "a question": () => ({ screen: recording("2.2.2-question-long"), state: blocked }), "a view over the line": () => ({ screen: recording("2.2.2-sessions") }), "a permission that is not drawn yet": () => ({ state: blocked }),
   "its shell": () => ({ screen: recording("2.2.2-shell") }), "no agent": () => ({ screen: "$ ", state: { agent: "" } }), "somebody types": (program) => { program.type("x"); return { where: "end" }; },
+  "somebody types a sign": (program, _, areSigns) => { if (!areSigns || program.waits) return null; program.type("."); return { where: "end" }; },
   "somebody takes out what went in first": (program) => { const before = lettersOf(program.words); program.begin(); return program.words && lettersOf(program.words) !== before ? { where: "front" } : null; },
   "somebody makes a command of it": (program) => { if (program.words === "") return null; program.begin("/"); return { where: "front" }; },
   "somebody closes the list": (program, isListed) => { if (!isListed) return null; program.key("escape"); return {}; }, "somebody types a blank": (program, isListed) => { if (!isListed) return null; program.type(" "); return {}; },
@@ -157,8 +160,9 @@ it("types nothing more, and no Enter, once something else comes up while it has 
     if (!text.startsWith("/") || !isEntered) expect(result.result).not.toBe("delivered");
   }), { numRuns: 24, examples: [
     // while its list is open, or once it has taken the skill
-    ...Object.keys(others).map((other): [Said, View, string, number, boolean, boolean] => [said("Look at the login by @effect"), WIDE, other, /first|command/.test(other) ? 4 : 2, /closes|a blank/.test(other), true]),
+    ...Object.keys(others).filter((other) => !other.endsWith("a sign")).map((other): [Said, View, string, number, boolean, boolean] => [said("Look at the login by @effect"), WIDE, other, /first|command/.test(other) ? 4 : 2, /closes|a blank/.test(other), true]),
     [said("Look at the login by @effect"), WIDE, "a permission that is not drawn yet", 4, false, true],
+    ...["Is this right @effect ?", "@effect 1\n2\n3"].map((text): [Said, View, string, number, boolean, boolean] => [said(text), WIDE, "somebody types a sign", 4, false, true]),
     // three rows are left of it, which begin with one of ours
     [said("(see below) @verification-before-completion @effect-two and then", [], [{ name: "verification-before-completion", kind: "skill" }]), NARROW, "somebody takes out what went in first", 5, false, true],
     // while it waits for one that is not there

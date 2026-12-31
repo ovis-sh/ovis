@@ -90,14 +90,22 @@ export function holds(line: string, words: string, paths: readonly string[] = []
   return isAll(typed, words) || (folds(typed, words) ?? (pictured(typed, words, paths) || !isWhole && of(words).endsWith(of(typed)) && begins(typed, words) && (typed.split("\n").length >= ENDS || letters(typed).length >= MANY)));
 }
 
+/** The signs behind the last letter; looked for from where some begin only, as a long row of them would take seconds. */
+const closing = (text: string): string => bare(/(?<![^\p{L}\p{N}])[^\p{L}\p{N}]*$/u.exec(plain(text))![0]);
+/** Whether these signs stand behind the last letter, and no other ones that a keyboard has; without a letter in sight some of them may be out of sight too. */
+function endsIn(typed: string, words: string): boolean {
+  const all = signed(closing(words)), here = signed(closing(typed));
+  return letters(typed) ? here === all : all.endsWith(here);
+}
 /** The line of an agent that takes a skill from a list has room for so many rows at least, the empty ones around its words among them: with fewer all of it is in sight. */
 const ROOM = 8;
 /** What `holds` tells, of words that went in one after the other, as these pastes. */
 export function holdsAll(line: string, pastes: readonly string[]): boolean {
-  const typed = line.trim(), signs = typed.match(/\[[^[\]]+\]/g) ?? [], isCut = line.split("\n").length >= ROOM;
-  // from the end, as the last ones are those in sight. `behind`: what stands there of the pastes behind these, as it is drawn.
+  // where the last one has no letter only its signs tell that nobody else typed one there
+  const typed = line.trim(), signs = typed.match(/\[[^[\]]+\]/g) ?? [], isCut = line.split("\n").length >= ROOM, isIn = letters(pastes.at(-1) ?? "") !== "" || endsIn(typed, pastes.join(" "));
+  // from the end, as the last ones are those in sight. `behind`: what stands there of the pastes behind these, as it is drawn. Behind the sign of the last one nothing may stand
   const ends = (seen: string, here: string, left: readonly string[], behind: string): boolean => left.length === 0 ? isAll(seen, behind)
-    : [...new Map([left.at(-1)!, ...signs.filter((sign) => folds(sign, left.at(-1)!))].map((one) => [letters(one), one]))].some(([own, one]) => (here.endsWith(own) && ends(seen, here.slice(0, here.length - own.length), left.slice(0, -1), `${one} ${behind}`)) || (isCut && own.endsWith(here) && begins(seen, `${one} ${behind}`)));
+    : [...new Map([...isIn || behind ? [left.at(-1)!] : [], ...signs.filter((sign) => (behind || typed.endsWith(sign)) && folds(sign, left.at(-1)!))].map((one) => [letters(one), one]))].some(([own, one]) => (here.endsWith(own) && ends(seen, here.slice(0, here.length - own.length), left.slice(0, -1), `${one} ${behind}`)) || (isCut && own.endsWith(here) && begins(seen, `${one} ${behind}`)));
   // the first row in sight may begin within a sign
   return [typed, ...isCut ? [typed.replace(/^[^[\]]*\]/, "")] : []].some((seen) => ends(seen, letters(seen), pastes, ""));
 }
