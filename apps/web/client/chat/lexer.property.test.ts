@@ -36,14 +36,14 @@ it("reads a text in the time that its length says, whatever few signs it has ove
 }, 60_000);
 
 it("reads a long quote as it reads each part of it by itself, also where a line goes on without its sign (#547, #574)", () => {
-  const PARTS = ["> a\n> b\n", "> a\nb\n", "> - a\nb\n", "> - a\n> - b\n>   c\n", "> 1. a\n> 2. b\nc\n", "> # a\n", "> **a** `b`\n", "> - [ ] a\nb\n", "> > a\nb\n", "> > - a\n> b\n", "> | a |\n> |---|\n> | b |\n", "> a\n> ===\n", "> <div>\n>\n> a\n", "> $$\n> a\n> $$\n", "> [a]\n>\n> [a]: b\n", "> ```ts\n> - a\n> ```\n", "> ```text\n> a\n> ```bash\n> b\n> ```\n> c\n> ```\n"];
+  const PARTS = ["> a\n> b\n", "> a\nb\n", "> - a\nb\n", "> - a\n> - b\n>   c\n", "> 1. a\n> 2. b\nc\n", "> # a\n", "> **a** `b`\n", "> - [ ] a\nb\n", "> > a\nb\n", "> > - a\n> b\n", "> | a |\n> |---|\n> | b |\n", "> a\n> ===\n", "> <div>\n>\n> a\n", "> $$\n> a\n> $$\n", "> [a]\n>\n> [a]: b\n", "> [a\\]c]\n>\n> [a\\]c]: b\n", "> ```ts\n> - a\n> ```\n", "> ```text\n> a\n> ```bash\n> b\n> ```\n> c\n> ```\n"];
   // few kinds of them: some make the reader take all of a quote at once
   const quote = fc.uniqueArray(fc.constantFrom(...PARTS), { minLength: 1, maxLength: 4 }).chain((some) => fc.array(fc.constantFrom(...some), { minLength: 2, maxLength: 200, size: "max" }));
   const meant = (tokens: readonly Token[]): unknown => JSON.parse(JSON.stringify(tokens.filter(({ type }) => type !== "space"), (name, value: unknown) => name === "raw" ? undefined : value));
   const inside = (text: string): Token[] => { const all = tokensOf(text); expect(all).toHaveLength(1); return (all[0] as Tokens.Blockquote).tokens; };
   fc.assert(fc.property(quote, (parts) => {
     expect(meant(inside(parts.join("> ***\n")))).toEqual(parts.flatMap((one, i) => [...i ? [{ type: "hr" }] : [], ...meant(inside(one)) as unknown[]]));
-  }), { numRuns: 60, examples: [[Array.from({ length: 100 }, (_, i) => PARTS[i % 3 ? 2 : 16]!)], [Array.from({ length: 200 }, (_, i) => PARTS[i % 3 ? 2 : 6]!)]] });
+  }), { numRuns: 60, examples: [["```text", "> - a"], ["**a**", "> - a"], ["\\]c", "> # a"], ["$$", "> - a"]].map(([one, other]) => [Array.from({ length: 200 }, (_, i) => PARTS.find((part) => part.includes(i === 3 || i % 40 === 0 ? one! : other!))!)]) });
 });
 
 it("reads what a line ends with as it does by itself, however many signs stand before it (#547, #574)", () => {

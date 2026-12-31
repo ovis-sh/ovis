@@ -120,10 +120,10 @@ function* allIn(of: unknown): Generator<object> {
   yield of;
   for (const one of Object.values(of)) yield* allIn(one);
 }
-/** What is told by something far behind it, or far before it: a formula, a note and the place where a link leads by their ends, and how wide a tab is. */
-const AFAR = /\t|^[ >\d.)*+-]*(?:\$\$|\\\[|\[[^\]]{1,999}\]:)/m;
-/** And a block of code with a fence of another one in it, by whether one is open behind them. */
-const isAfar = (one: object): boolean => "type" in one && one.type === "code" && /\n {0,3}(?:```|~~~)[`~]*[ \t]*[^\s`~]/.test((one as Tokens.Code).raw);
+/** What is told by something far behind it, or far before it: a formula by its end, and how wide a tab is. */
+const AFAR = /\t|^[ >\d.)*+-]*(?:\$\$|\\\[)/m;
+/** And the place where a link leads, by its title and by all links that take it, and a block of code with a fence of another one in it, by whether one is open behind them. */
+const isAfar = (one: object): boolean => "type" in one && (one.type === "def" || (one.type === "code" && /\n {0,3}(?:```|~~~)[`~]*[ \t]*[^\s`~]/.test((one as Tokens.Code).raw)));
 /**
  * A quote by the reader's own rule. That takes apart all that may go on with it, before it finds that it ends behind its first line, and again behind each
  * list in it that goes on without a sign. So it gets a few lines, of which all but the last part is done, and more of them only where that is all there is.
