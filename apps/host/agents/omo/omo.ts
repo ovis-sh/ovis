@@ -497,8 +497,12 @@ export function withOmoDescendants(info: ProcessInfo, rows: readonly ProcessRow[
   // the table is a few seconds old (recentProcessTable): an OmO that exited since is not added, nor is the process that
   // got its number. Only two starts read through a process's handle can tell that: any other says nothing against it
   const replaced = (pid: number): boolean => {
-    const { started, startedFromCim } = rowOf.get(pid)!, now = started === undefined || startedFromCim ? undefined : windowsProcessStarted(pid);
-    return now !== undefined && now !== started;
+    const { started, startedFromCim } = rowOf.get(pid)!;
+    if (started === undefined || startedFromCim) return false;
+    try {
+      const now = windowsProcessStarted(pid);
+      return now !== undefined && now !== started;
+    } catch { return false; } // Windows does not tell it
   };
   const omo = below.filter((entry) =>
     isOmoProcess(entry.argv) && !named.has(entry.pid) && reached(entry.pid) && alive(entry.pid) && !replaced(entry.pid));

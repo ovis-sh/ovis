@@ -89,10 +89,13 @@ it("finds on Windows the OmO below the shell that herdr names there, whatever st
   const path = (name: string): string => `C:\\tools\\${name}`, omo = fc.constantFrom('node.exe "C:\\npm\\node_modules\\omo-ai\\bin\\omo.js"', 'bun.exe "C:\\node_modules\\omo-ai\\bin\\cli.js" --session-id session-123');
   const started = fc.record({ steps: fc.array(fc.constantFrom(...Object.keys(STEPS) as (keyof typeof STEPS)[]), { maxLength: 3 }), omo, by: fc.constantFrom("the person", "the person", "a launcher", "Claude", "another shell"), window: fc.boolean(), told: fc.constantFrom(null, "pi", "claude", "agent"),
     // what the table says of its start, some seconds old, and what the process of that number says by now
-    began: fc.constantFrom({}, { started: 2_000 }, { started: 2_000, startedFromCim: true as const }), now: fc.constantFrom(undefined, 2_000, 2_000, 3_000) });
+    began: fc.constantFrom({}, { started: 2_000 }, { started: 2_000, startedFromCim: true as const }), now: fc.constantFrom("not told" as const, undefined, 2_000, 2_000, 3_000) });
   const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
-  let rows: windowsProcesses.ProcessRow[] = [], current: number | undefined;
-  const spies = [spyOn(windowsProcesses, "tryWindowsProcessTable").mockImplementation(async () => rows), spyOn(processStart, "processAlive").mockReturnValue(true), spyOn(windowsProcesses, "windowsProcessStarted").mockImplementation(() => current)];
+  let rows: windowsProcesses.ProcessRow[] = [], current: number | undefined | "not told";
+  const spies = [spyOn(windowsProcesses, "tryWindowsProcessTable").mockImplementation(async () => rows), spyOn(processStart, "processAlive").mockReturnValue(true), spyOn(windowsProcesses, "windowsProcessStarted").mockImplementation(() => {
+    if (current === "not told") throw new Error("GetProcessTimes failed");
+    return current;
+  })];
   try {
     await fc.assert(fc.asyncProperty(started, async ({ steps, omo, by, window, told, began, now }) => {
       const first = by === "a launcher" ? ["pi.exe"] : by === "Claude" ? ["claude.exe"] : [], names = [...first, ...steps], line = (name: string): string => `${name} ${STEPS[name as keyof typeof STEPS] ?? ""}`;
@@ -108,6 +111,6 @@ it("finds on Windows the OmO below the shell that herdr names there, whatever st
       // only two starts that the process itself tells can say that it is another one
       const another = now === 3_000 && "started" in began && !("startedFromCim" in began), is = !window && !another && by !== "Claude" && by !== "another shell" ? "omo" : by === "a launcher" ? "pi" : by === "Claude" ? "claude" : told, known = is === "agent" ? null : is;
       try { expect(await whoFor(ovis(there.socket, true), there.ids)).toEqual([{ list: is, chat: known, card: known }]); } finally { Object.defineProperty(process, "platform", platform); }
-    }), { numRuns: 60, examples: [[{ steps: [], omo: 'node.exe "C:\\npm\\node_modules\\omo-ai\\bin\\omo.js"', by: "the person", window: false, told: "pi", began: {}, now: undefined }], [{ steps: [], omo: 'node.exe "C:\\npm\\node_modules\\omo-ai\\bin\\omo.js"', by: "the person", window: false, told: null, began: { started: 2_000 }, now: 3_000 }]] });
+    }), { numRuns: 60, examples: [[{ steps: [], omo: 'node.exe "C:\\npm\\node_modules\\omo-ai\\bin\\omo.js"', by: "the person", window: false, told: "pi", began: {}, now: undefined }], [{ steps: [], omo: 'node.exe "C:\\npm\\node_modules\\omo-ai\\bin\\omo.js"', by: "the person", window: false, told: null, began: { started: 2_000 }, now: 3_000 }], [{ steps: [], omo: 'node.exe "C:\\npm\\node_modules\\omo-ai\\bin\\omo.js"', by: "the person", window: false, told: "pi", began: { started: 2_000 }, now: "not told" }]] });
   } finally { for (const spy of spies) spy.mockRestore(); windowsProcesses.forgetWindowsProcessTable(); }
 }, 60_000);
