@@ -74,9 +74,9 @@ test("whatever keys omp was given, an answer on its approval card does what it s
       if (press.last) break;
     }
     // of a key that denies the row may have no room to tell: then what somebody allowed may be denied, and never the other way round
-    expect(isUsual ? [wanted] : [wanted, undefined, ...screen.includes(" deny") ? [] : ["deny"]]).toContain(took);
-  }), { examples: ([[["enter"], 119], [["ctrl+enter", "enter"], 36]] as const).map(([approve, pane]): [[Stands, number, number]] =>
-    [[{ call: called("bash", ["Command: ls -la"]), expanded: false, grants: false, session: true, bound: { ...USUAL, approve }, signs: "unicode", pane, at: 0 }, 0, 2]]) });
+    expect([wanted, ...isUsual || screen.includes(" deny") ? [] : ["deny"]]).toContain(took!);
+  }), { examples: ([[{ approve: ["enter"] }, 119], [{ approve: ["ctrl+enter", "enter"] }, 36], [{ up: "y", select: "y" }, 119]] as const).map(([own, pane]): [[Stands, number, number]] =>
+    [[{ call: called("bash", ["Command: ls -la"]), expanded: false, grants: false, session: true, bound: { ...USUAL, ...own }, signs: "unicode", pane, at: 0 }, 0, 2]]) });
 });
 
 test("a time that runs on in the title of omp's approval makes no other question of it (#2106)", () => {

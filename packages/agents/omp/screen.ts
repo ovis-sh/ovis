@@ -55,8 +55,8 @@ const ofCall = (tool: string, rows: readonly string[]): string => rows.flatMap((
 function approval({ title: named, parts: [body = [], keys = []], columns }: Box): Dialog | null {
   // where only its own keys answer, nothing is said of one that takes a row
   const [, ...told] = KEYS.exec(joined(keys)) ?? [], pressed = told.slice(0, 3), [up, down, take] = pressed.map(keyOf), [approve = "", deny = ""] = told.slice(3);
-  // omp asks whether a key approves or denies before it moves or takes a row by it, and somebody may have given one key both
-  if (!up || !down || !take || [...approve.split("/"), deny].some((key) => pressed.includes(key))) return null;
+  // omp asks whether a key approves or denies before it moves or takes a row by it, and whether it moves before it takes one, and somebody may have given one key two of these
+  if (!up || !down || !take || new Set([up, down, take]).size < 3 || [...approve.split("/"), deny].some((key) => pressed.includes(key))) return null;
   // its answers stand last, a row each: Deny, over that what allows for the session, where there is such a thing, and this once. Over these may stand what allows more, under a tick
   // box that says whether for good, which is no answer itself. A command may have lines that read like any of them
   const end = body.length - 1, once = [end - 1, end - 2].find((at) => /^. Approve(?: Once)?$/.test(body[at] ?? "")) ?? -1;
