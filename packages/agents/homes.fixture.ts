@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 
 /**
  * A process that was started just now, once it is itself. On Linux it may show the arguments and the environment of this one at first, then nothing, and then its own
- * arguments without an environment: for less than a millisecond mostly, and on a busy PC for up to 400. So it has to have been given one.
+ * arguments without an environment: for less than a millisecond mostly, and on a busy PC for up to 400. So it has to have been given one,
+ * and where that never shows, this throws: call it where what was started is ended in any case.
  */
 export function itself<One extends { readonly pid: number }>(one: One): One {
   if (process.platform !== "linux") return one;
@@ -16,9 +17,9 @@ export function itself<One extends { readonly pid: number }>(one: One): One {
 
 /** What `test` finds beside a process that was given this and nothing else. */
 export async function beside<Result>(env: Record<string, string>, test: (pid: number) => Promise<Result>): Promise<Result> {
-  const one = itself(Bun.spawn(["sleep", "60"], { env: { ...env, STANDS: "yes" } }));
+  const one = Bun.spawn(["sleep", "60"], { env: { ...env, STANDS: "yes" } });
   try {
-    return await test(one.pid);
+    return await test(itself(one).pid);
   } finally { one.kill(); await one.exited; }
 }
 

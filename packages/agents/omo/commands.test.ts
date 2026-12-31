@@ -56,8 +56,8 @@ it("leaves out those that the person, a project above the folder or the profile 
   const profile = { profiles: { work: { disabled_skills: ["github"] } } };
   expect(await off("home/.omo/omo.json", profile)).toEqual([]);
   if (process.platform === "linux") {
-    const runs = itself(Bun.spawn(["sleep", "60"], { env: { PATH: process.env["PATH"], OMO_PROFILE: "work" } }));
-    try { expect(await off("home/.omo/omo.json", profile, runs.pid)).toEqual(["skill:github"]); } finally { runs.kill(); await runs.exited; }
+    const runs = Bun.spawn(["sleep", "60"], { env: { PATH: process.env["PATH"], OMO_PROFILE: "work" } });
+    try { expect(await off("home/.omo/omo.json", profile, itself(runs).pid)).toEqual(["skill:github"]); } finally { runs.kill(); await runs.exited; }
   }
   // a project may not lead it elsewhere
   write("elsewhere/omo.json", JSON.stringify({ disabled_skills: ["github"] }));

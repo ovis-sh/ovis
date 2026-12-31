@@ -14,8 +14,9 @@ linux("an OpenCode report selects its row in the private TUI or service database
   const dir = mkdtempSync(join(tmpdir(), "opencode-foreground-")), host = join(dir, "service.db"), data = join(dir, "data"), own = join(data, "opencode", "opencode.db");
   const before = process.env["OPENCODE_DB"];
   mkdirSync(join(data, "opencode"), { recursive: true });
-  const child = itself(Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 15000)"], { env: { HOME: dir, XDG_DATA_HOME: data } }));
+  const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 15000)"], { env: { HOME: dir, XDG_DATA_HOME: data } });
   try {
+    itself(child);
     process.env["OPENCODE_DB"] = host;
     const running = { folder: "/shop", processes: [{ pid: child.pid, argv: ["opencode"] }], session: null };
     const read = (id: string) => heldBy("opencode", "p", { ...running, report: { agent: "opencode", source: "herdr:opencode", kind: "id", value: id } }, "herdr", true);
@@ -41,9 +42,9 @@ linux("an OpenCode report selects its row in the private TUI or service database
 
 linux("the live Claude session overrides a stale hook and follows the process across a resume", async () => {
   const dir = mkdtempSync(join(tmpdir(), "claude-foreground-"));
-  const child = itself(Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 15000)"], { env: { HOME: dir, CLAUDE_CONFIG_DIR: dir } }));
+  const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 15000)"], { env: { HOME: dir, CLAUDE_CONFIG_DIR: dir } });
   try {
-    const { pid } = child, a = crypto.randomUUID(), b = crypto.randomUUID();
+    const { pid } = itself(child), a = crypto.randomUUID(), b = crypto.randomUUID();
     const procStart = readFileSync(`/proc/${pid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19];
     const note = (sessionId: string, start = procStart): void => writeFileSync(join(dir, "sessions", `${pid}.json`), JSON.stringify({ pid, sessionId, procStart: start, kind: "interactive", cwd: "/shop" }));
     const path = (id: string): string => join(dir, "projects", "-shop", `${id}.jsonl`);

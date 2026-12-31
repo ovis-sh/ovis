@@ -72,8 +72,9 @@ describe("a Hermes process's own store", () => {
     mkdirSync(profile, { recursive: true });
     writeFileSync(join(profile, "state.db"), "");
     symlinkSync(profile, join(home, ".hermes", "profiles", "alias"));
-    const child = itself(Bun.spawn(["/bin/cat"], { env: { HOME: home }, stdin: "pipe" }));
+    const child = Bun.spawn(["/bin/cat"], { env: { HOME: home }, stdin: "pipe" });
     try {
+      itself(child);
       const lookup = (...args: string[]) => processHermesHome(child.pid, [...hermesLauncherArgv, ...args]);
       expect(await lookup("-p", "work", "--cli", "--resume", "previous")).toBe(profile);
       expect(await lookup("--resume", "previous", "-p", "work")).toBe(profile);

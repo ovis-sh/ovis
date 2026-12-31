@@ -32,10 +32,10 @@ it.skipIf(process.platform === "win32")("offers what its first version brings al
     expect(await names({ [OFF[0]!]: "0" })).toEqual(["customize-opencode", "of-claude", "own", "shared"]);
     expect(await names({ OPENCODE_CONFIG_DIR: join(home, "moved") })).toEqual(["customize-opencode", "elsewhere", "of-claude", "shared"]);
     if (process.platform === "linux") {
-      const runs = itself(Bun.spawn(["sleep", "60"], { env: { PATH: before["PATH"], [OFF[0]!]: "true" } }));
+      const runs = Bun.spawn(["sleep", "60"], { env: { PATH: before["PATH"], [OFF[0]!]: "true" } });
       // the shell that started it so has nothing of that in its own surroundings
-      const shell = itself(Bun.spawn(["sleep", "60"], { env: { PATH: before["PATH"] } })), others = async (argv: string[]): Promise<boolean> => (await commands(join(home, "shop"), [{ pid: shell.pid, argv: ["sh", "-c", "OPENCODE_DISABLE_EXTERNAL_SKILLS=true opencode"] }, { pid: runs.pid, argv }])).some(({ name }) => name === "of-claude" || name === "shared");
-      try { await offered(); expect([await others(["opencode"]), await others(["node", "/usr/bin/opencode"]), await others(["another"])]).toEqual([false, false, true]); } finally { for (const one of [runs, shell]) { one.kill(); await one.exited; } }
+      const shell = Bun.spawn(["sleep", "60"], { env: { PATH: before["PATH"] } }), others = async (argv: string[]): Promise<boolean> => (await commands(join(home, "shop"), [{ pid: shell.pid, argv: ["sh", "-c", "OPENCODE_DISABLE_EXTERNAL_SKILLS=true opencode"] }, { pid: runs.pid, argv }])).some(({ name }) => name === "of-claude" || name === "shared");
+      try { for (const one of [runs, shell]) itself(one); await offered(); expect([await others(["opencode"]), await others(["node", "/usr/bin/opencode"]), await others(["another"])]).toEqual([false, false, true]); } finally { for (const one of [runs, shell]) { one.kill(); await one.exited; } }
     }
     // its list has a row for each but the skills, unless one is called as another command, and one of its own for one of them. Of `/nobodys` nobody knows, nor of any on another PC
     put("shop/.opencode/command/ship.md", "Do it"); put("shop/.opencode/command/shared.md", "Do it");

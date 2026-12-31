@@ -247,8 +247,9 @@ it.skipIf(process.platform === "win32")("finds the process below the one in the 
   const folder = mkdtempSync(join(tmpdir(), "devin-")), program = join(folder, "devin");
   symlinkSync("/bin/sh", program);
   writeFileSync(join(folder, "acp"), "read line\n");
-  await using child = itself(Bun.spawn([program, "acp"], { cwd: folder, stdin: "pipe", stdout: "ignore" }));
-  await using other = itself(Bun.spawn(["/bin/sh", "acp"], { cwd: folder, stdin: "pipe", stdout: "ignore" }));
+  await using child = Bun.spawn([program, "acp"], { cwd: folder, stdin: "pipe", stdout: "ignore" });
+  await using other = Bun.spawn(["/bin/sh", "acp"], { cwd: folder, stdin: "pipe", stdout: "ignore" });
+  for (const one of [child, other]) itself(one);
   mkdirSync(join(folder, "locks"));
   writeFileSync(join(folder, "locks", "red-fox.lock"), `${child.pid}\n`);
   writeFileSync(join(folder, "locks", "old-owl.lock"), `${other.pid}\n`);

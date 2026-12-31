@@ -115,9 +115,9 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     const record = (pid: number, fields: Record<string, unknown>) =>
       writeFileSync(join(root, "sessions", `${pid}.json`), JSON.stringify({ pid, procStart: started(pid), ...fields }));
     const live = () => {
-      const child = itself(Bun.spawn(["sleep", "60"], { env: { PATH: process.env["PATH"] ?? "", CLAUDE_CONFIG_DIR: root }, stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
+      const child = Bun.spawn(["sleep", "60"], { env: { PATH: process.env["PATH"] ?? "", CLAUDE_CONFIG_DIR: root }, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
       children.push(child);
-      return child.pid;
+      return itself(child).pid;
     };
     /** The background worker of a job, which Claude flags `unwatched` while no terminal shows it. */
     const worker = (sessionId: string, watched: boolean, pid = live(), fields: Record<string, unknown> = {}) => {
