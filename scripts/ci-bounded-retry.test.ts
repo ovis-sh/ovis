@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it as runs } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -31,4 +31,11 @@ it("tries again also where dpkg cannot finish it, and says so in the end", () =>
 
 it("leaves dpkg alone where the first attempt does it", () => {
   expect(retry("exit 0", "exit 1")).toEqual({ code: 0, calls: ["install"] });
+});
+
+runs("gives every install that a pull request or the merge queue waits for a limit", () => {
+  const workflows = join(import.meta.dir, "../.github/workflows");
+  const waitedFor = readdirSync(workflows).map((name) => ({ name, text: readFileSync(join(workflows, name), "utf8") })).filter(({ text }) => /^ {2}(?:pull_request|merge_group):/m.test(text));
+  expect(waitedFor.map(({ name }) => name)).toContain("ci.yml");
+  expect(waitedFor.flatMap(({ name, text }) => text.split("\n").filter((line) => /apt-get|install-deps/.test(line) && !line.includes("ci-bounded-retry.sh")).map((line) => `${name}: ${line.trim()}`))).toEqual([]);
 });
