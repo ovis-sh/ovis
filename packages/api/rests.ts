@@ -28,6 +28,8 @@ const AGAIN_MS = 5_000;
 const ENDS_MS = 5_000, BEGINS_MS = 2_000;
 /** So long after its turn at most: what goes on may be a server, which no end comes from. */
 const BACKGROUND_MS = 30 * 60_000;
+/** So long after an agent was seen to begin its record may not have that yet. */
+const LATE_MS = 5_000;
 
 interface Known {
   /** The runtime's mark of it: a change that nobody was there to see counts too. */
@@ -39,10 +41,10 @@ interface Known {
   /** Whether it rests, and the last thing it did before it did so last; and when it was first seen not to rest. */
   rests: boolean; rested: number | undefined; began: number;
   /**
-   * Of one that its runtime had at work, and has not said since that it rests: whether that is over, as its record says, and up to when an
-   * end that stands there is that of earlier work; undefined for all others.
+   * Of one that its runtime had at work, and has not said since that it rests: between which two readings that work began, and whether it is
+   * over, as its record says; undefined for all others. `works`: the last reading had it at work.
    */
-  ended: boolean; past: number | undefined;
+  between: readonly [number, number] | undefined; ended: boolean; works: boolean;
   /** It rested before anybody asked, so its last line is long said: once its record ends with that it is looked at no more. */
   old: boolean;
   /** Each `since` told of it, for the record may tell a better one within the first seconds. */
@@ -102,13 +104,14 @@ export class Rests {
       if (!pane.agent) { all.delete(pane.id); continue; }
       // where its runtime knows nothing of it, the next turn can begin under the same mark
       const resting = pane.status === "idle" || pane.status === "done", mark = marks.get(pane.id) ?? pane.status, before = all.get(pane.id), same = before?.mark === mark && before?.agent === pane.agent.id && !(before.ended && pane.status === "working");
-      const known: Known = same ? before! : { mark, agent: pane.agent.id, looks: 0, looking: false, looked: false, more: before?.agent === pane.agent.id && before.more.asks && pane.status === "working" ? { asks: before.more.asks } : {}, at: 0, from: now, began: before?.agent !== pane.agent.id || before.rests || before.ended ? now : before.began, rested: before?.agent === pane.agent.id ? before.rested : undefined, rests: resting, ended: before?.agent === pane.agent.id && before.ended, past: before?.agent === pane.agent.id ? before.past : undefined, busy: 0, old: old && (pane.status !== "working" || !!agentOf(pane.agent.id)?.activity), told: new Set(), seen: false, over: false, activity: before?.agent === pane.agent.id ? before.activity : undefined };
+      const known: Known = same ? before! : { mark, agent: pane.agent.id, looks: 0, looking: false, looked: false, more: before?.agent === pane.agent.id && before.more.asks && pane.status === "working" ? { asks: before.more.asks } : {}, at: 0, from: now, began: before?.agent !== pane.agent.id || before.rests || before.ended ? now : before.began, rested: before?.agent === pane.agent.id ? before.rested : undefined, rests: resting, between: before?.agent === pane.agent.id ? before.between : undefined, ended: false, works: false, busy: 0, old: old && (pane.status !== "working" || !!agentOf(pane.agent.id)?.activity), told: new Set(), seen: false, over: false, activity: before?.agent === pane.agent.id ? before.activity : undefined };
       all.set(pane.id, known);
-      if (resting) [known.ended, known.past] = [false, undefined];
-      // its work began after the reading before this. A question that comes once that is over begins none
-      else if (known.past === undefined ? pane.status !== "unknown" : known.ended && pane.status === "working") [known.ended, known.past] = [false, last];
+      if (resting) { known.ended = false; known.between = undefined; }
+      // under another mark this may be the next turn: nobody need have seen the end of the one before. A question may come at rest too, so it begins one only where none is known
+      else if (pane.status === "working" ? !known.works : pane.status === "blocked" && !known.between) { known.ended = false; known.between = [last, now]; }
+      known.works = pane.status === "working";
       // herdr 0.9.3 knows no Codex at rest where that has no title, or without newer rules: as long as it does not, its record is asked
-      const agent = agentOf(pane.agent.id), unsure = pane.status === "unknown" && known.past !== undefined && agent?.records?.work !== undefined;
+      const agent = agentOf(pane.agent.id), unsure = pane.status === "unknown" && known.between !== undefined && agent?.records?.work !== undefined;
       // A watch can begin the next turn under exactly the same runtime mark. An ordinary idle pane costs nothing.
       const follows = agent?.activity && pane.status !== "blocked" && (!known.looked || ((now - known.at >= BEGINS_MS || now < known.at) && (!resting || known.activity?.shown.status === "working" || !!known.activity?.shown.backgroundCount)));
       const works = pane.status === "working" && !pane.background, asks = works && agent?.background && now - known.at >= (known.over ? BEGINS_MS : ENDS_MS);
@@ -128,8 +131,7 @@ export class Rests {
       const known = found.agent ? all.get(found.id) : undefined;
       // one that asks waits, whatever goes on beside that
       if (!known || found.status === "blocked") return found;
-      // where its runtime tells something new of it, its record is read again first
-      const pane = found.status === "unknown" && known.ended && known.more.since ? { ...found, status: "done" as const } : found;
+      const pane = found.status === "unknown" && known.ended ? { ...found, status: "done" as const } : found;
       if (!known.activity && (goesOn(known) || (pane.status === "working" && known.over))) return { ...pane, status: "working", background: true };
       // that it has finished is told only once somebody looked, unless that takes too long
       if (pane.status === "done" && !known.looked && !known.old && agentOf(pane.agent!.id)?.background && Date.now() - known.from < WAKES_MS) return { ...pane, status: "working" };
@@ -181,13 +183,14 @@ export class Rests {
     const did = resting ? entries.findLast(({ type }) => type !== "files" && type !== "user")?.at : undefined;
     if (unsure) {
       // where its record is not found for a moment, what is known stays
-      if (entries.length === 0) return;
-      // an end from before is not that of this work: the record has not got the new turn yet, or is that of an earlier conversation
-      const ends = over === true && (did ?? 0) > (known.past ?? Infinity);
-      known.ended = ends || (over === true && known.ended && did === known.past);
-      if (!known.ended) { known.more = {}; return; }
+      if (entries.length === 0 || !known.between) return;
+      // an end from before both readings is that of an earlier turn. One from between them may be either's: that of the earlier one until the record has the new one, or that of this one, where the runtime was late
+      const [from, to] = known.between, own = did ?? 0, ends = over === true && own > from && (own > to || Date.now() - to >= LATE_MS), was = known.ended;
+      known.ended = ends;
+      // the next turn may begin without a word of the runtime's
+      if (!ends) { if (was) known.began = Date.now(); known.more = {}; return; }
       // nobody has looked at this one, though the runtime may have told nothing of its turn
-      if (ends) { known.past = did ?? known.past; known.told.clear(); known.seen = false; }
+      if (!was || own !== known.rested) { known.told.clear(); known.seen = false; }
     }
     // it has said its last word, and only what it started is at work: its next turn begins under the same word of the runtime
     const goesOnWithout = !resting && over === true && started === true, begins = known.over && !goesOnWithout;

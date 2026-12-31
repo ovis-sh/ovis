@@ -50,6 +50,8 @@ it("tells that a turn is over by the record alone where the runtime knows nothin
   record = { entries: [asked, failed], over: true };
   expect(await told("unknown", "2")).toMatchObject({ status: "done", failed: true, said: "The stream broke off" });
   record = { entries: [asked, { ...failed, at: 4_000 }], over: true };
+  // also once a record would have the turn that came last
+  setSystemTime(Date.now() + 60_000);
   expect(await told("unknown", "3")).toEqual({ ...pane, agent: { id: "codex", name: "Codex" }, status: "unknown" });
 });
 

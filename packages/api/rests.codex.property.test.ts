@@ -27,14 +27,16 @@ const end = fc.constantFrom(...Object.keys(OWN) as End[]);
 const turn = fc.record({
   /** What herdr says while it works: at times nothing, though Codex's own line, which counts the seconds, may be in sight then. */
   works: fc.array(fc.constantFrom("working", "unknown", "counts", "blocked"), { minLength: 1, maxLength: 8 }), end,
-  /** So long it rests, and what herdr calls that: 0.9.3 has no word for it where Codex has no title, or without newer rules. */
-  rests: fc.integer({ min: 9, max: 12 }), word: fc.constantFrom<Status>("done", "idle", "unknown", "unknown"),
+  /** So long it rests, which may be too short to be seen, and what herdr calls that: 0.9.3 has no word for it where Codex has no title, or without newer rules. */
+  rests: fc.oneof(fc.nat({ max: 3 }), fc.integer({ min: 9, max: 12 })), word: fc.constantFrom<Status>("done", "idle", "unknown", "unknown"),
   /** So much later the runtime says that it rests, and the record that it began and that it ended. */
   heard: fc.nat({ max: 2 }), begun: fc.nat({ max: 3 }), noted: fc.nat({ max: 3 }),
   /** So long after its end somebody looks at it, or has a dialog open there. */
   seen: fc.option(fc.integer({ min: 5, max: 8 })), opens: fc.option(fc.integer({ min: 5, max: 8 })),
   /** So long after it its record is not found for a moment. */
   lost: fc.option(fc.nat({ max: 8 })),
+  /** What it was told waited, so that herdr sees no rest before it where there is none to be seen. */
+  waited: fc.boolean(),
 });
 type Turn = typeof turn extends fc.Arbitrary<infer Of> ? Of : never;
 const WORKING = "• Working (3s • esc to interrupt)\n\n› Ask Codex to do anything\n\n  gpt-6 high · /shop\n", RESTING = "■ The stream broke off\n\n› Ask Codex to do anything\n\n  gpt-6 high · /shop\n";
@@ -52,10 +54,11 @@ it("tells that a turn of Codex's is over, and that it failed and why, once its r
     const record = join(root, `rollout-${++made}.jsonl`), lines: { at: number; text: string }[] = [], all: At[] = [], isCore = kind === "herdr-core";
     const add = (from: number, at: number, type: string, payload: object): void => void lines.push({ at, text: `${JSON.stringify({ timestamp: new Date(START + from * 1_000).toISOString(), type, payload })}\n` });
     const message = (role: "user" | "assistant", text: string, phase?: string): object => ({ type: "message", role, content: [{ type: role === "user" ? "input_text" : "output_text", text }], ...phase && { phase } });
-    /** Each turn that the record has, with when its beginning and its end are there. */
-    const written: { nth: number; end: End; begun: number; over: number }[] = [];
-    const writes = (nth: number, end: End, from: number, begun: number, to: number, over: number): void => {
-      written.push({ nth, end, begun, over });
+    /** Each turn that the record has, with when it ended, and when its beginning and its end are there: one line after the other, however late. */
+    const written: { nth: number; end: End; to: number; begun: number; over: number }[] = [];
+    const writes = (nth: number, end: End, from: number, begins: number, to: number, ends: number): void => {
+      const begun = Math.max(begins, written.at(-1)?.over ?? 0), over = Math.max(ends, begun);
+      written.push({ nth, end, to, begun, over });
       add(from, begun, "event_msg", { type: "task_started", turn_id: `${nth}` });
       add(from, begun, "response_item", message("user", `Do ${nth}`));
       add(from, begun, "response_item", message("assistant", `On ${nth}.`, "commentary"));
@@ -70,11 +73,13 @@ it("tells that a turn of Codex's is over, and that it failed and why, once its r
       all.push({ word, mark, nth, goesOn, counts: now === "counts", lost: lost && word === "unknown" });
     };
     for (let i = 0; i < 2; i++) reads(word, -1, false);
-    for (const [nth, { works, end, rests, word: calls, heard, begun, noted, opens, lost }] of turns.entries()) {
-      const from = all.length, to = from + works.length;
-      writes(nth, end, from, from + Math.min(begun, works.length - 1), to, to + noted);
+    for (const [nth, { works, end, rests, word: calls, heard, begun, noted, opens, lost, waited }] of turns.entries()) {
+      const from = all.length, to = from + works.length, isNext = nth > 0 && turns[nth - 1]!.rests === 0;
       // it had it at work, though nobody may have read that, unless it knew nothing before either
-      if (word !== "unknown" || works.includes("working")) mark += 1;
+      const isNoticed = !(isNext && waited) && (word !== "unknown" || works.includes("working"));
+      // what waited is written with the end before it. Each beginning is there before its turn is over
+      writes(nth, end, from, from + (isNext && !isNoticed ? 0 : Math.min(begun, works.length - 1)), to, to + Math.min(noted, rests + (turns[nth + 1]?.works.length ?? Infinity) - 1));
+      if (isNoticed) mark += 1;
       for (const now of works) reads(isCore && now !== "blocked" ? "working" : now, nth, true);
       for (let i = 0; i < rests; i++) reads(i === opens ? "blocked" : i < heard ? "working" : isCore ? OWN[end] : calls, nth, false, i === lost);
     }
@@ -107,30 +112,31 @@ it("tells that a turn of Codex's is over, and that it failed and why, once its r
     };
 
     writeFileSync(record, "");
-    /** When it was at work last as far as the list knows, and in which turn; null where the runtime has said since that it rests, or where that was never so. */
-    let worked: { at: number; nth: number } | null = null, rested = 0;
+    /** When it was at work last as far as the list knows, and in which turn; null where the runtime has said since that it rests, or where that was never so. `from`: since when without a break. */
+    let worked: { at: number; nth: number } | null = null, from = 0, rested = 0;
     const ends = ({ nth, end }: (typeof written)[number]): Omit<Row, "status"> => ({ failed: end === "fails", said: end === "fails" ? `The stream of ${nth} broke off` : end === "answers" ? `Did ${nth}.` : `On ${nth}.` });
+    /** Where the record is not found, what is known stays as long as the runtime tells nothing new. */
+    const found = (at: number): number => all[at]!.lost && all[at - 1]!.mark === all[at]!.mark ? at - 1 : at;
     /** How the turn that began last in the record at a reading ended there, where that is not one from before it was at work. */
     const over = (at: number): (typeof written)[number] | undefined => {
-      const last = written.findLast(({ begun }) => begun <= at), { lost, mark } = all[at]!;
-      // where the record is not found, what is known stays as long as the runtime tells nothing new
-      if (lost) return all[at - 1]!.mark === mark ? over(at - 1) : undefined;
-      return last && last.over <= at && last.nth >= (worked?.nth ?? -1) ? last : undefined;
+      const last = written.findLast(({ begun }) => begun <= at);
+      return last && !all[at]!.lost && last.over <= at && last.nth >= (worked?.nth ?? -1) ? last : undefined;
     };
     for (; reading < all.length; reading++) {
       setSystemTime(START + reading * 1_000);
       for (const { text } of lines.filter(({ at }) => at === reading)) appendFileSync(record, text);
-      const row = await tells(), { nth, goesOn, counts, mark } = now(), word = statusOf(now()), told = over(reading);
+      const row = await tells(), { nth, goesOn, counts, mark } = now(), word = statusOf(now()), told = over(found(reading));
       const done = (of: number): Status => looked >= of && of >= 0 ? "idle" : "done";
       if (word === "working" || counts) {
         expect(row).toEqual({ ...NOTHING, status: "working" });
         // it began after the last end that was told
         expect(list.pane("p")!.since ?? Infinity).toBeGreaterThan(rested);
+        if (worked?.at !== reading - 1 || all[reading - 1]!.mark !== mark) from = reading;
         worked = { at: reading, nth };
       }
       else if (word === "blocked") {
         expect(row).toEqual({ ...NOTHING, status: "blocked" });
-        if (goesOn) worked ??= { at: reading, nth };
+        if (goesOn && !worked) { worked = { at: reading, nth }; from = reading; }
       }
       else if (word !== "unknown") {
         const status = nth < 0 || word === "idle" && !isCore ? "idle" : done(nth);
@@ -141,11 +147,17 @@ it("tells that a turn of Codex's is over, and that it failed and why, once its r
       // of one that nobody saw at work nothing need be told, and nothing may be while it works
       else if (!worked) expect(told && !goesOn ? [NOTHING, { status: done(told.nth), ...ends(told) }] : [NOTHING]).toContainEqual(row);
       else {
-        const isNew = reading - all.findIndex((one) => one.mark === mark) < FIRST, right: Row[] = !isNew && reading - worked.at < LATE ? [NOTHING] : [];
-        for (let at = Math.max(worked.at + 1, isNew ? 0 : reading - LATE + 1, isNew ? reading : 0); at <= reading; at++) { const told = over(at); right.push(told ? { status: done(told.nth), ...ends(told) } : NOTHING); }
+        // a look that finds no record is made up for by the next one
+        const isNew = reading - all.findIndex((one) => one.mark === mark) < FIRST, late = all.slice(reading - LATE + 1, reading + 1).some(({ lost }) => lost) ? 2 * LATE : LATE, right: Row[] = !isNew && reading - worked.at < late ? [NOTHING] : [];
+        for (let at = found(Math.max(worked.at + 1, isNew ? reading : reading - late + 1)); at <= found(reading); at++) {
+          const told = over(at);
+          if (told) right.push({ status: done(told.nth), ...ends(told) });
+          // the runtime said anew that it works though that end was there: the next turn may have begun, and the record has that in a moment
+          if (!told || (told.to <= from && at - from < LATE)) right.push(NOTHING);
+        }
         expect(right).toContainEqual(row);
       }
-      if (row.status !== "working") rested = list.pane("p")!.since ?? rested;
+      if (row.status === "done" || row.status === "idle") rested = list.pane("p")!.since ?? rested;
       if (told && !goesOn && row.status === "done" && nth >= 0 && reading - told.over === turns[nth]!.seen) {
         await list.seen("p", list.pane("p")!.since ?? null);
         expect(await tells()).toEqual({ ...row, status: "idle" });
@@ -159,7 +171,15 @@ it("tells that a turn of Codex's is over, and that it failed and why, once its r
     [[{ end: "fails" }, { works: Array(8).fill("unknown") }]], [[{ end: "fails" }, { works: ["unknown", "counts", "unknown", "unknown", "unknown"], begun: 3 }]],
     // nobody noticed the turn that failed, and the record ends with that while the next one has only begun
     [[{ end: "fails", works: ["unknown"] }, { works: ["working", "unknown", "unknown", "working"], begun: 3 }], null, "unknown"],
+    // nobody saw a rest between two turns, and the record does not have the later one yet, or what waited, together with the end before it
+    [[{ end: "fails", rests: 0 }, { works: ["working", "unknown", "unknown"], begun: 2 }]], [[{ end: "fails", rests: 0, noted: 1 }, { works: ["working", "unknown", "unknown"], waited: true }]],
+    // the runtime tells nothing as the next turn begins, and only then that it works
+    [[{ rests: 0 }, { works: ["unknown", "unknown", "working"], begun: 1 }]], [[{ end: "fails", word: "done" }, { works: ["unknown", "unknown", "working"], begun: 2 }]],
+    // a turn seems to begin anew that is just over
+    [[{ end: "fails", works: ["working", "unknown"], heard: 1 }]],
+    // it was only ever seen to ask
+    [[{ end: "fails", works: ["blocked"] }]],
     // somebody opens a dialog where one has failed, and as that is gone the record is not found for a moment
     [[{ end: "fails", opens: 6, lost: 7 }]],
-  ] satisfies [Partial<Turn>[], (End | null)?, Status?][]).map(([turns, earlier, first]): ["herdr", Turn[], End | null, Status] => ["herdr", turns.map((more) => ({ works: ["working", "working"], rests: 10, end: "answers", word: "unknown", heard: 0, begun: 0, noted: 0, opens: null, seen: 5, lost: null, ...more })), earlier ?? null, first ?? "idle"]) });
+  ] satisfies [Partial<Turn>[], (End | null)?, Status?][]).map(([turns, earlier, first]): ["herdr", Turn[], End | null, Status] => ["herdr", turns.map((more) => ({ works: ["working", "working"], rests: 10, end: "answers", word: "unknown", heard: 0, begun: 0, noted: 0, opens: null, seen: 5, lost: null, waited: false, ...more })), earlier ?? null, first ?? "idle"]) });
 });
