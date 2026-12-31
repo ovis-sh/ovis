@@ -18,6 +18,8 @@ const PLACES: Record<string, (program: string) => [file: string, line?: string]>
   own: (program) => [`.${program}/bin/${program}`, `export PATH="$HOME/.${program}/bin:$PATH"`],
   alias: (program) => [`.${program}/local/${program}`, `alias ${program}="~/.${program}/local/${program}"`],
 };
+/** By this in its file a shell ends at the first program that fails. */
+const STRICT = "set -e";
 /** What somebody has their shell start, but not where Ovis only asks it. */
 const STARTS = '[ -n "$OVIS_PATH_PROBE" ] || : > "$HOME/started"';
 
@@ -78,12 +80,12 @@ const NOTHING: Step = { does: "nothing", agent: "claude", where: "own", takes: [
 
 it.skipIf(process.platform === "win32")("offers the agents that the person's own shell finds, soon after that changes and however long it takes to start, and no others (#3723, #4927, #4974, #5199)", async () => {
   let lives = 0;
-  await fc.assert(fc.asyncProperty(fc.array(step, { minLength: 1, maxLength: 5 }), async (steps) => {
+  await fc.assert(fc.asyncProperty(fc.array(step, { minLength: 1, maxLength: 5 }), fc.boolean(), async (steps, isStrict) => {
     home = join(root, `${lives++}`);
     Object.assign(process.env, { HOME: home, PATH: join(home, "usr/bin") });
     mkdirSync(join(home, "usr/bin"), { recursive: true });
     symlinkSync(printenv, join(home, "usr/bin/printenv"));
-    const files = new Set<string>(), lines = new Set([STARTS]), isThere = ([file, line]: [string, string?]): boolean => files.has(file) && (!line || lines.has(line)), stands = (): void => { writeFileSync(join(home, ".profile"), [...lines, ""].join("\n")); says.clear(); };
+    const files = new Set<string>(), lines = new Set([STARTS, ...isStrict ? [STRICT] : []]), isThere = ([file, line]: [string, string?]): boolean => files.has(file) && (!line || lines.has(line)), stands = (): void => { writeFileSync(join(home, ".profile"), [...lines, ""].join("\n")); says.clear(); };
     stands();
     /** What the shell takes by now. */
     let usual = 0;
@@ -123,17 +125,18 @@ it.skipIf(process.platform === "win32")("offers the agents that the person's own
   }), {
     numRuns: 60,
     examples: [
-      [[NOTHING, { ...INSTALLS, agent: "opencode" }]],
-      [[NOTHING, { ...INSTALLS, fresh: false, back: 3_600 }]],
-      [[{ ...INSTALLS, takes: [7, 0.2] }, { ...INSTALLS, agent: "codex" }]],
-      [[{ ...INSTALLS, takes: [7, 0.2], meanwhile: true }]],
-      [[{ ...INSTALLS, takes: [12, 0.2], fresh: false }, { ...INSTALLS, agent: "codex" }]],
-      [[{ ...INSTALLS, where: "alias" }, { ...NOTHING, does: "removes", where: "alias" }]],
-      [[{ ...INSTALLS, where: "alias" }, { ...NOTHING, does: "undoes", where: "alias" }]],
-      [[{ ...INSTALLS, takes: [4, 4], meanwhile: true }]],
-      [[{ ...INSTALLS, takes: [25, 25], fresh: false }, NOTHING]],
-      [[{ ...INSTALLS, leaves: true }]],
-      [[...PROGRAMS.keys()].map((agent, at) => ({ ...INSTALLS, agent, where: at % 2 ? "own" : "alias" }))],
+      [[NOTHING, { ...INSTALLS, agent: "opencode" }], false],
+      [[NOTHING, { ...INSTALLS, fresh: false, back: 3_600 }], false],
+      [[{ ...INSTALLS, takes: [7, 0.2] }, { ...INSTALLS, agent: "codex" }], false],
+      [[{ ...INSTALLS, takes: [7, 0.2], meanwhile: true }], false],
+      [[{ ...INSTALLS, takes: [12, 0.2], fresh: false }, { ...INSTALLS, agent: "codex" }], false],
+      [[{ ...INSTALLS, where: "alias" }, { ...NOTHING, does: "removes", where: "alias" }], false],
+      [[{ ...INSTALLS, where: "alias" }, { ...NOTHING, does: "undoes", where: "alias" }], false],
+      [[{ ...INSTALLS, takes: [4, 4], meanwhile: true }], false],
+      [[{ ...INSTALLS, takes: [25, 25], fresh: false }, NOTHING], false],
+      [[{ ...INSTALLS, leaves: true }], false],
+      [[...PROGRAMS.keys()].map((agent, at) => ({ ...INSTALLS, agent, where: at % 2 ? "own" : "alias" })), false],
+      [[{ ...INSTALLS, agent: "opencode", where: "alias" }], true],
     ],
   });
 });

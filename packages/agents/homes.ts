@@ -67,8 +67,8 @@ const sought = new Set<string>();
 const PLACE = /^(?:(?:alias )?[\w.-]+='?)?(~?\/[\w./+@%,:-]*)'?$/;
 
 async function ask(since: number): Promise<boolean> {
-  // without what only some shells know, as `$(...)` or `||`: the others would not even begin
-  const names = [...sought].filter((name) => /^[\w.-]+$/.test(name)), [path, ...places] = await inShell(["printenv PATH", ...names.map((name) => `command -v ${name}`)]), wasSlow = isSlow;
+  // without what only some shells know, as `$(...)` or `||`: the others would not even begin. By the `!` a program that is not there ends none whose file says `set -e`
+  const names = [...sought].filter((name) => /^[\w.-]+$/.test(name)), [path, ...places] = await inShell(["printenv PATH", ...names.map((name) => `! command -v ${name}`)]), wasSlow = isSlow;
   if (path) told = { path, names: new Map(names.flatMap((name, at) => { const place = PLACE.exec(places[at] ?? "")?.[1]; return place ? [[name, place.replace(/^~/, homedir())] as const] : []; })) };
   [asking, asked, isSlow] = [undefined, Date.now(), !path || Date.now() - since > WAITS_MS / 2];
   // it may be so only the first time after the PC was started
