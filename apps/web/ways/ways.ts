@@ -8074,7 +8074,10 @@ export const WAYS: Ways = {
     pc.change("pay", { since: Date.now() });
     await until(async () => (await links()).join() === ["utils.py", "helper.py", ...found].join());
     // what is there is asked for once, what is not once more after each turn, and nothing that stands in a folder or that its text makes a link of
-    deepEqual(asks().sort(), ["README.md", ...Array<string>(3).fill("docs.rs"), ...Array<string>(3).fill("helper.py"), "total.py", "utils.py", "utils.py"]);
+    const wanted = ["README.md", ...Array<string>(3).fill("docs.rs"), ...Array<string>(3).fill("helper.py"), "total.py", "utils.py", "utils.py"];
+    // the last question about one that is still not there changes nothing that one could see
+    await until(() => asks().length >= wanted.length);
+    deepEqual(asks().sort(), wanted);
     await says.getByRole("link", { name: "utils.py" }).tap();
     await see(page.getByText("def add(): ..."));
   } },
@@ -8733,11 +8736,15 @@ export const WAYS: Ways = {
     // each letter counted as one cell, as agents do
     const boxes = ["┌──────────────────┐\n│ 주문 확인          │\n│ order            │\n│ 결제 완료 알림       │\n└──────────────────┘", "╔════════════════════════╗\n║ ┌────────────┬───────┐ ║\n║ │ 注文と支払      │ 済 ✅   │ ║\n║ ├────────────┼───────┤ ║\n║ │ 支付         │ a.ts  │ ║\n║ └────────────┴───────┘ ║\n║ 그 다음                   ║\n╚════════════════════════╝"];
     pc.another("pay", talk({ type: "text", text: `So it goes:\n\n\`\`\`\n${boxes[0]}\n\`\`\`\n\nAnd so:\n\n${boxes[1]}` }));
+    await open();
     for (const size of [15, 24]) {
-      await page.addInitScript((size) => { localStorage.setItem("ovis:settings", JSON.stringify({ chatFontSize: size })); }, size);
-      await open();
-      await see(page.locator("pre", { hasText: "그 다음" }));
+      await page.evaluate((size) => { localStorage.setItem("ovis:settings", JSON.stringify({ chatFontSize: size })); }, size);
+      await page.reload();
+      const drawing = page.locator("pre", { hasText: "그 다음" });
+      await see(drawing);
       await until(async () => await page.evaluate("document.fonts.status") === "loaded");
+      // a phone draws the chosen size larger still
+      ok(await drawing.evaluate((one) => Number(getComputedStyle(one.ownerDocument.documentElement).getPropertyValue("--chat"))) >= size / 15, `the letters are not those of ${size}`);
       /** Where the last edge of each row stands. */
       const ends = await page.getByRole("log").locator("pre").evaluateAll((all) => all.map((pre) => {
         const texts = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT), place = document.createRange(), rows = [0];
