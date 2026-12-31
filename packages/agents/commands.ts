@@ -62,13 +62,15 @@ export interface Looks {
   strict?: boolean;
   /** What that program reads at the top of one; null where it leaves that out. */
   reads?: (top: string) => Record<string, unknown> | null;
+  /** Folders of these names it does not go into. */
+  skips?: ReadonlySet<string>;
   /** The real folders of those that are turned off. */
   off?: ReadonlySet<string> | ((folder: string) => boolean);
   /** As Codex looks: also in the folders of a skill, and at no `SKILL.md` that is a link. What it gives for a real folder stands before the name. */
   space?: (folder: string) => Promise<string | null>;
 }
 /** The skills in the folders of `root`, and in the folders of those down to `deep`. */
-export async function skills(root: string, { deep = 1, named = false, told = named, strict = false, reads, off, space }: Looks = {}): Promise<Command[]> {
+export async function skills(root: string, { deep = 1, named = false, told = named, strict = false, reads, skips, off, space }: Looks = {}): Promise<Command[]> {
   const found: Command[] = [], seen = new Set<string>(), room = { left: NAMES };
   let folders = [root];
   for (let depth = 0; depth <= deep; depth++) {
@@ -83,7 +85,7 @@ export async function skills(root: string, { deep = 1, named = false, told = nam
         const before = await space?.(place);
         found.push(...read(top, basename(folder), named, told, strict, reads).map((skill) => before ? { ...skill, name: `${before}:${skill.name}` } : skill));
       }
-      if ((top === null || space) && depth < deep) next.push(...(await inside(folder, room)).folders);
+      if ((top === null || space) && depth < deep) next.push(...(await inside(folder, room)).folders.filter((one) => !skips?.has(basename(one))));
     }
     folders = next;
   }

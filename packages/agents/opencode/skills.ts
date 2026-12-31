@@ -7,9 +7,11 @@ import { homedir } from "../homes.ts";
 /** Those that it brings along, in the program itself. */
 const BROUGHT: Command[] = [{ name: "opencode", about: "Answer questions about OpenCode itself, and set it up" }, { name: "report", about: "Report a problem of OpenCode" }];
 
-/** The folders that it looks for skills in as well, as somebody wrote them into these settings. What it fetches from an address nobody else knows. */
-export const further = ({ skills }: Record<string, unknown>, folder: string): string[] =>
-  (Array.isArray(skills) ? skills : []).flatMap((at: unknown) => typeof at !== "string" || /^https?:/i.test(at) ? [] : /^~[\\/]/.test(at) ? join(homedir(), at.slice(2)) : resolve(folder, at));
+/** The folders that it looks for skills in as well, as somebody wrote them into these settings, in the form of its first version too. What it fetches from an address nobody else knows. */
+export function further({ skills }: Record<string, unknown>, folder: string): string[] {
+  const all: unknown = Array.isArray(skills) ? skills : (Object(skills) as { paths?: unknown }).paths;
+  return (Array.isArray(all) ? all : []).flatMap((at: unknown) => typeof at !== "string" || /^https?:/i.test(at) ? [] : /^~[\\/]/.test(at) ? join(homedir(), at.slice(2)) : resolve(folder, at));
+}
 
 const yaml = (text: string): unknown => { try { return Bun.YAML.parse(text) ?? {}; } catch { return undefined; } };
 /**
@@ -23,12 +25,14 @@ const readsBy = (version: string) => (top: string): Record<string, unknown> | nu
   const isText = (row: string, value: string): boolean => /^[[{]/.test(value) ? /[\]}]\s*\S/.test(value) && (value.includes(":") || isFrom("2.2.7")) : !/^["']/.test(value) && (value.includes(":") || isLast) && yaml(row) === undefined;
   const head = headOf(top).replace(/^([a-z_][\w.-]*[^\S\n]*:[^\S\n]*(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\n]|'')*'))[^\S\n]+(?=[^\s#].*:(?:\s|$))/gim, "$1\n"), of = yaml(head) ?? yaml(head.replace(/^([a-z_][\w.-]*)[^\S\n]*:[^\S\n]*(\S.*)$/gim, (row: string, key: string, value: string) => (isLast || /^\w+$/.test(key)) && isText(row, value) ? `${key}: |-\n  ${value}` : row));
   if (!top || typeof of !== "object" || Array.isArray(of)) return null;
-  const all = of as Record<string, unknown>;
-  return [all["name"], all["description"]].every((said) => said === undefined || typeof said === "string") ? all : null;
+  // no more of it: who may use a skill, as others write it there, is nothing to OpenCode
+  const { name, description } = of as Record<string, unknown>;
+  return [name, description].every((said) => said === undefined || typeof said === "string") ? { name, description } : null;
 };
-/** Those in these folders, as it looks there since 2.1.0: not in what a package manager put there. Each goes by its own folder, whatever name stands in it, or is a file by itself. The list closes at a blank, and begins anew at each `@`. */
+/** What a package manager made in a folder: there it does not look since 2.1.0. */
+const PACKAGES: ReadonlySet<string> = new Set(["node_modules", "venv", "__pycache__"]);
+/** Those in these folders. Each goes by its own folder, whatever name stands in it, or is a file by itself. The list closes at a blank, and begins anew at each `@`. */
 export async function behindAt(roots: readonly string[], version: string): Promise<Command[]> {
-  const reads = readsBy(version), isPackage = (at: string): boolean => /[\\/](?:node_modules|venv|__pycache__)(?:[\\/]|$)/.test(at);
-  const found = await Promise.all(roots.map(async (root) => await skillAt(root, { reads }) ?? [...await skills(root, { deep: 6, reads, off: (folder) => isPackage(folder.slice(root.length)) }), ...await files(root, { deep: 1, reads })]));
+  const reads = readsBy(version), found = await Promise.all(roots.map(async (root) => await skillAt(root, { reads }) ?? [...await skills(root, { deep: 6, reads, skips: PACKAGES }), ...await files(root, { deep: 1, reads })]));
   return [...found.flat(), ...BROUGHT].flatMap((skill) => skill.name.includes("@") ? [] : [{ ...skill, sign: "@", inside: true }]);
 }
