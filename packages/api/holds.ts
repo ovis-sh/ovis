@@ -28,16 +28,46 @@ function counts(sign: string, words: string): boolean {
   return (text.includes("\t") ? [1, 2, 3, 4, 8] : [0]).flatMap((blanks) => { const all = text.replaceAll("\t", " ".repeat(blanks)); return [all.length, Array.from(all).length, all.normalize("NFC").length]; }).includes(Number(many));
 }
 
+/** Whether a line that reads so is the sign for one of these texts; undefined where it is that of no paste. A narrow pane breaks a sign at a blank, or within a word. */
+function folds(line: string, ...texts: readonly string[]): boolean | undefined {
+  const signs = [" ", ""].map((blank) => line.replace(/\s*\n\s*/g, blank)).filter((sign) => FOLDED.test(sign));
+  return signs.length > 0 ? signs.some((sign) => texts.some((text) => counts(sign, text))) : undefined;
+}
+
+/** A path that somebody wrote, and how the name of a picture ends. */
+const PATH = /^\s*\S*[\\/]/, NAMED = /\.(?:png|jpe?g|gif|webp|bmp|heic|svg|pdf)["'`]?\s*$/i;
+/** In the place of a path that was taken out. No control character is ever typed. */
+const GONE = "\0";
 /** Whether a sign stands there for each path that does not, and the rest as it was: a program takes a picture out of a paste, and folds what is left where that is long. */
 function pictured(typed: string, words: string, paths: readonly string[]): boolean {
-  const here = letters(typed), signs = (text: string): number => text.match(PICTURE)?.length ?? 0, others = typed.replace(PICTURE, " ").trim(), isFolded = FOLDED.test(others);
-  // one that somebody wrote may have blanks where it has a row to itself. Part by part: a pattern for all of them takes seconds for a picture that is sent as text
-  return signs(typed) > 0 && [/\n/, /\s+/].some((parts) => {
+  const here = letters(typed), signs = (text: string): number => text.match(PICTURE)?.length ?? 0, others = typed.replace(PICTURE, " ").trim(), isFolded = folds(others) !== undefined;
+  // besides the files that go along it may take one that somebody wrote, with blanks where that has a row to itself. What a folded
+  // text has nobody sees: only a picture counts there. Part by part, as a pattern for all of them takes seconds for a picture as text
+  return signs(typed) > 0 && [/\n/, /\s+/, null].some((parts) => {
+    const own = parts === null ? [] : words.split(parts).filter((part) => PATH.test(part) && (!isFolded || NAMED.test(part)));
     let rest = words, taken = 0;
-    for (const path of [...paths, ...words.split(parts).filter((part) => /^\s*\S*[\\/]/.test(part))]) if (!here.includes(letters(path)) && rest.includes(path)) { rest = rest.replace(path, " "); taken++; }
+    for (const path of [...paths, ...own]) if (!here.includes(letters(path)) && rest.includes(path)) { rest = rest.replace(path, GONE); taken++; }
     // a sign that somebody wrote themselves is one of their words
-    return taken > 0 && signs(typed) === taken + (isFolded ? 0 : signs(words)) && (isFolded || letters(others) === letters(rest.replace(PICTURE, " ")));
+    if (taken === 0 || signs(typed) !== taken + (isFolded ? 0 : signs(words))) return false;
+    if (!isFolded) return letters(others) === letters(rest.replace(PICTURE, " "));
+    // no recording tells whether a row that had nothing but the path goes with it
+    const whole = rest.split("\n").filter((row) => !row.includes(GONE) || row.replaceAll(GONE, "").trim()).join("\n");
+    return folds(others, rest.replaceAll(GONE, ""), whole.replaceAll(GONE, "")) === true;
   });
+}
+
+/**
+ * Whether a sign stands before what is in sight of these words that is none of theirs and gives them to somebody else: behind a "!" of the
+ * program's the agent runs them as a command, and behind an "&" Devin hands them to its cloud. A row of theirs may begin with one, where the
+ * rows over it are out of sight.
+ */
+function goesElsewhere(typed: string, words: string): boolean {
+  const [sign] = /^[!&]/.exec(typed) ?? [];
+  if (!sign) return false;
+  const all = Array.from(words.normalize("NFC"));
+  let at = all.length;
+  for (let left = Array.from(letters(typed)).length; left > 0 && at > 0;) if (letters(all[--at]!)) left--;
+  return !/[^\p{L}\p{N}]*$/u.exec(all.slice(0, at).join(""))![0].includes(sign);
 }
 
 /**
@@ -46,15 +76,11 @@ function pictured(typed: string, words: string, paths: readonly string[]): boole
  */
 export function holds(line: string, words: string, paths: readonly string[] = []): boolean {
   const typed = line.trim(), here = letters(typed), ours = letters(words);
-  // behind a "!" of the program's the agent runs them as a command, which no message is
-  if (typed.startsWith("!") && !squeezed(words).startsWith("!")) return false;
+  if (goesElsewhere(typed, words)) return false;
   // without a letter all signs count, but for those that a terminal draws in its own way, as an emoji
   if (here === ours) return ours !== "" || bare(typed) === bare(words) || (typed !== "" && squeezed(words) === "");
-  // a narrow pane breaks a sign at a blank, or within a word
-  const signs = [" ", ""].map((blank) => typed.replace(/\s*\n\s*/g, blank)).filter((sign) => FOLDED.test(sign));
-  if (signs.length > 0) return signs.some((sign) => counts(sign, words));
   const of = telling(typed);
-  return pictured(typed, words, paths) || typed !== "" && of(words).endsWith(of(typed)) && (typed.split("\n").length >= ENDS || here.length >= MANY);
+  return folds(typed, words) ?? (pictured(typed, words, paths) || typed !== "" && of(words).endsWith(of(typed)) && (typed.split("\n").length >= ENDS || here.length >= MANY));
 }
 
 /** The letters of these rows, each with how it looks: "" for the terminal's own look. */
@@ -75,6 +101,7 @@ export function proposes(screen: string, line: string, words: string): boolean {
  */
 export function fills(screen: string, words: string): boolean {
   const rows = screen.split(/\r?\n/), rules = rows.flatMap((row, at) => /^─{8,}/.test(Bun.stripANSI(row)) ? [at] : []), those = rows.slice((rules.at(-2) ?? -1) + 1, rules.at(-1)).filter((row) => Bun.stripANSI(row).trim());
-  const of = telling(Bun.stripANSI(those.join(""))), drawn = drawnIn(those, of), here = drawn.map(({ sign }) => sign).join("");
-  return here !== "" && of(words).endsWith(here) && new Set(drawn.map(({ look }) => look)).size === 1 && (those.length >= ENDS || here.length >= MANY);
+  const text = Bun.stripANSI(those.join("\n")), of = telling(text), drawn = drawnIn(those, of), here = drawn.map(({ sign }) => sign).join("");
+  // its sign stands before the first one where all of them are in sight
+  return here !== "" && !goesElsewhere(text.replace(/^\s*(?:[^\s!-~]|>)?\s*/, ""), words) && of(words).endsWith(here) && new Set(drawn.map(({ look }) => look)).size === 1 && (those.length >= ENDS || here.length >= MANY);
 }

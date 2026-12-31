@@ -284,10 +284,10 @@ function within(line: string, width: number): Cell[] {
 const SIGN = /^❯\s?(?:\[⧉ [^\]]+\])?/;
 export const written = (screen: Screen): string | null => box(screen)?.map((row) => row.map(({ char }) => char).join("")).join("\n").replace(SIGN, "").trim() ?? null;
 
-/** For a long paste it has a sign with the number of its breaks, and with none for one row. */
+/** For a long paste it has a sign with the number of its breaks, and with none for one row. Those of pictures may stand beside that. */
 export function typed(screen: Screen): string | null {
-  const text = written(screen), [, breaks] = /^\[(?:Pasted|\.{3}Truncated)text#\d+\+(\d+)lines?(?:\.{3})?\]$/.exec(text?.replace(/\s+/g, "") ?? "") ?? [];
-  return breaks === undefined ? text : `[paste #1 +${Number(breaks) + 1} lines]`;
+  const text = written(screen), [, before = "", breaks, behind = ""] = /^((?:\[Image#\d+\])*)\[(?:Pasted|\.{3}Truncated)text#\d+\+(\d+)lines?(?:\.{3})?\]((?:\[Image#\d+\])*)$/.exec(text?.replace(/\s+/g, "") ?? "") ?? [];
+  return breaks === undefined ? text : `${before}[paste #1 +${Number(breaks) + 1} lines]${behind}`;
 }
 
 /** Its tip for a new conversation, and how to get at the messages that wait. */
