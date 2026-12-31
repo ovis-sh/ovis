@@ -16,8 +16,10 @@ function ends(lexer: Lexer, text: string, most: number): boolean {
   return end <= most && end <= nextIn(lexer, text, EMPTY);
 }
 
+/** What a formula says. It is copied so: of several lines only the empty ones around it are left out, and behind a `\` a blank is a sign of its own. */
+const texOf = (said: string): string => said.includes("\n") ? said.replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, "") : said.trim() + (/\\\s+$/.test(said) ? " " : "");
 /** A link or an address between two of them is none. */
-const formula = (found: RegExpExecArray | null) => found && !/:\/\/|\]\(\S*[./]/.test(found[0]) ? { type: "maths", raw: found[0], text: (found[1] ?? found[2])!.trim() } : undefined;
+const formula = (found: RegExpExecArray | null) => found && !/:\/\/|\]\(\S*[./]/.test(found[0]) ? { type: "maths", raw: found[0], text: texOf((found[1] ?? found[2])!) } : undefined;
 const DOLLAR = /\$/g, LETTER = /[A-Za-z\d]/, CHARTS = /\n\uE200visualize\uE202[^\n]*/g;
 export const formulas: TokenizerExtension[] = [
   { name: "maths", level: "block", start(text) { return nextIn(this.lexer, text, BLOCKS) + 1; }, tokenizer(text) { return ends(this.lexer, text, 4_000) ? formula(BLOCK.exec(text)) : undefined; } },
