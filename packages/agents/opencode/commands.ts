@@ -1,7 +1,8 @@
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import type { Agent, Command, Running } from "../agent.ts";
-import { files, json, listed, own, skillAt, skills, upwards } from "../commands.ts";
+import { files, json, listed, own, skills, upwards } from "../commands.ts";
 import { homedir, run, settingsOf } from "../homes.ts";
+import { behindAt, further } from "./skills.ts";
 
 const OWN = {
   compact: "Summarize the conversation to free context", exit: "End OpenCode", init: "Write an AGENTS.md for this project", new: "Start a new conversation",
@@ -10,19 +11,12 @@ const OWN = {
 /** What came with its second version, which has the skills behind an `@` instead. */
 const SECOND = { cd: "Go to another folder", clear: "Empty the conversation", highlights: "Show what is new", pair: "Connect another device", reload: "Read its settings anew", rename: "Name the conversation", restart: "Start its server anew", stats: "Show what was used", terminal: "Open a terminal" };
 
-/** The skill that its first version brings along since 1.14.46, in the program itself, and those of the second. */
+/** The skill that its first version brings along since 1.14.46, in the program itself. */
 const BROUGHT: Command = { name: "customize-opencode", about: "Change OpenCode's own settings, agents, skills and plugins" };
-const BROUGHT_SECOND: Command[] = [{ name: "opencode", about: "Answer questions about OpenCode itself, and set it up" }, { name: "report", about: "Report a problem of OpenCode" }];
 
 /** The commands somebody wrote into its settings. */
 const written = (settings: Record<string, unknown>): Command[] => Object.entries(Object(settings["command"] ?? settings["commands"]) as Record<string, { description?: unknown } | null>)
   .map(([name, command]) => ({ name, about: typeof command?.description === "string" ? command.description : "" }));
-/** The folders that its second version looks for skills in as well, as somebody wrote them there. What it fetches from an address nobody else knows. */
-const further = ({ skills }: Record<string, unknown>, folder: string): string[] =>
-  (Array.isArray(skills) ? skills : []).flatMap((at: unknown) => typeof at !== "string" || /^https?:/i.test(at) ? [] : /^~[\\/]/.test(at) ? join(homedir(), at.slice(2)) : resolve(folder, at));
-/** A skill of the second version goes by its folder, whatever stands in it, or is a file of its own. Its list closes at a blank and begins anew at each `@`. */
-const behindAt = async (roots: readonly string[]): Promise<Command[]> => (await Promise.all(roots.map(async (root) => await skillAt(root) ?? [...await skills(root, { deep: 6 }), ...await files(root, { deep: 1 })]))).flat().concat(BROUGHT_SECOND)
-  .flatMap((skill) => skill.name.includes("@") ? [] : [{ ...skill, sign: "@", inside: true }]);
 /** The folder and all above it. */
 const above = (folder: string): string[] => dirname(folder) === folder ? [folder] : [folder, ...above(dirname(folder))];
 
@@ -50,7 +44,7 @@ async function known(folder: string, processes: Running["processes"]): Promise<{
   const roots = [...places.flatMap((at) => ["skills", "skill"].map((kind) => join(at, kind))), ...shared.map((at) => join(at, "skills"))];
   const [ofFiles, ofSkills] = await Promise.all([
     Promise.all(places.flatMap((at) => ["commands", "command"].map((kind) => files(join(at, kind), { between: "/" })))),
-    isSecond === null ? [] : isSecond ? behindAt([...roots, ...settings.flatMap((one) => further(one, folder))]) : Promise.all(roots.map((root) => skills(root, { deep: 4, strict: true }))),
+    isSecond === null ? [] : isSecond ? behindAt([...roots, ...settings.flatMap((one) => further(one, folder))], version!) : Promise.all(roots.map((root) => skills(root, { deep: 4, strict: true }))),
   ]);
   const skilled = isSecond === false ? [...ofSkills.flat(), ...isFrom(version!, "1.14.46") ? [BROUGHT] : []] : [], its = own(isSecond ? { ...OWN, ...SECOND } : OWN);
   return { all: listed(its, settings.flatMap(written), ofFiles.flat(), isSecond ? ofSkills.flat() : skilled), its, skilled };
