@@ -49,9 +49,15 @@ const OMITS = /…|(?:^|· )\+\d+ more (?:op|task)s?(?: ·|$)|\b\d+ lines? in th
 /** It puts the second line right behind a first one that ends in a colon. Behind a comment, or the command that does nothing, that would read as if it did not run. */
 const JOINS = /(?:^|· )(?:Command|Code): (?:.*[\s;&|(])?(?:(?:#|\/\/).*)?: \S/;
 
-/** What of its rows is of the call itself. omp names each detail, also one that the pane has no room for, puts them behind each other, says of each part of a command whether it may run, and how much it has left out. */
-const ofCall = (tool: string, rows: readonly string[]): string => rows.flatMap((row) => tool === "bash" ? [row.replace(/^Command: ?/, "").replace(/^ {2}[✓?] (.*?)(?: \([^()]*\))?$/, "$1")] : row.split(" · ").filter((one) => !/^(?:Language: .*|Batch agents: .*|\+\d+ ?(?:m[\w ]*)?…?|[A-Z][\w -]*:?…)$/.test(one)).map((one) => one.replace(/^[A-Z][\w -]{0,30}: ?/, "")))
-  .filter((row) => !/^ *… \(\d+ \w+ segments?\)$/.test(row)).flatMap((row) => row.split(/\[…\d+ch(?: elided…\])?|(?:^|(?<=ch ))elided…\]|…|(?:^|\+)\d+ lines? in the tool call$/)).map((row) => row.trim()).filter(Boolean).join("\n");
+/** What omp says itself beside what the calls of a tool were given: how many more parts of a command there are, a language by its other name, which helpers there are, and how many more changes or helpers. Of any other tool such a row is of the call. */
+const SAYS = new Map([["bash", /^ *… \(\d+ \w+ segments?\)$/], ["eval", /^Language: /], ["ast_edit", /^\+\d+ ?(?:m[\w ]*)?…?$/], ["task", /^(?:Batch agents: .*|\+\d+ ?(?:m[\w ]*)?…?)$/]]);
+/**
+ * What of its rows is of the call itself: another one may be alike in all that is left out here. omp names each detail, puts them behind each other, where the pane may cut the last
+ * name, says of each part of a command whether it may run, and has dots for what it leaves out.
+ */
+const ofCall = (tool: string, rows: readonly string[]): string => rows.flatMap((row) => tool === "bash" ? [row] : row.split(" · ")).filter((one, at, all) => !SAYS.get(tool)?.test(one) && !(rows.length === 1 && at === all.length - 1 && /^[A-Z][\w -]*:?…$/.test(one)))
+  .map((one) => tool === "bash" ? one.replace(/^Command: ?/, "").replace(/^ {2}[✓?] (.*?)(?: \([^()]*\))?$/, "$1") : one.replace(/^[A-Z][\w -]{0,30}: ?/, ""))
+  .flatMap((row) => row.split(/\[…\d+ch(?: elided…\])?|(?:^|(?<=ch ))elided…\]|…/)).map((row) => row.trim()).filter(Boolean).join("\n");
 
 /** Whether a tool may run. */
 function approval({ title: named, parts: [body = [], keys = []], columns }: Box): Dialog | null {

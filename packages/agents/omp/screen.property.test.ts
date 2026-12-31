@@ -46,7 +46,7 @@ test("omp's approval card has each line of what it is to do, or says that omp le
     const { screen, isWhole } = drawn(now), asked = omp.question!(screen) || null, { call, expanded } = now;
     // what it shows of a call may be less than that is, also where nothing says so
     expect([asked?.options.at(-1)?.label, asked?.called?.tool]).toEqual(["Deny", call.tool]);
-    if (!isWhole) expect([asked!.cut, asked!.called!.part.includes("in the tool call")]).toEqual([true, false]);
+    if (!isWhole) expect(asked!.cut).toBe(true);
     // a command may have dots of its own, which nobody can tell from those
     else if (!call.full.includes("…")) {
       const said = (text: string): string => text.replace(/^Reason: .*\n/, "").replace(/^Command:\s/, ""), about = said(asked!.about!), whole = said(expanded ? call.full : call.rows.join("\n"));

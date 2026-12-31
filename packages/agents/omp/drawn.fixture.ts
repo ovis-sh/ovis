@@ -86,7 +86,7 @@ export type Choice = "once" | "session" | "deny" | "directory" | "file" | "remem
 /** Its approval as it stands (packages/tui/src/overlays/approval-dialog.ts of 18.13, and approval-dialog.tsx of 19). `drafts`: there are words in the line under it, and Enter denies and sends these. */
 export interface Stands { call: Call; expanded: boolean; grants: boolean; session: boolean; bound: Bound; signs: Signs; pane: number; at: number; left?: number | undefined; drafts?: boolean }
 export const choicesOf = ({ grants, session }: Stands): Choice[] => [...grants ? ["remember", "directory", "file"] as const : [], "once", ...session ? ["session" as const] : [], "deny"];
-export function drawn(now: Stands): { screen: string; isWhole: boolean } {
+export function drawn(now: Stands): { screen: string; /** Those of them that are of the call. */ rows: string[]; isWhole: boolean } {
   const { call, expanded, grants, bound, signs, pane, left, drafts } = now, at = drafts ? choicesOf(now).length - 1 : now.at, inner = pane - 4, { box, pointer } = PRESETS[signs];
   const names: Record<Choice, string> = {
     remember: `${box} Remember across sessions`, directory: "Approve Directory: /srv/shop/notes", file: "Approve File", once: grants ? "Approve Once" : "Approve", session: `Approve ${call.tool} for this session`, deny: drafts ? "Deny and send message" : "Deny",
@@ -95,7 +95,8 @@ export function drawn(now: Stands): { screen: string; isWhole: boolean } {
   const all = lay(inner), scrolls = all.length > 8, details = scrolls ? lay(inner - 1).slice(0, 8).map((row, i) => `${row.padEnd(row.length + Math.max(0, inner - 1 - Bun.stringWidth(row)))}${i === 0 ? "█" : "│"}`) : all;
   const rows = choicesOf(now).map((choice, i) => `${i === at ? pointer : " "} ${names[choice]}`);
   return {
+    rows: details,
     screen: boxed(`Allow tool: ${call.tool}${left === undefined ? "" : ` (${left}s)`}`, [[...grants ? ["Reason: target not yet approved"] : [], ...details, ...rows], [within(hintOf(bound, signs, scrolls, drafts), inner)]], pane, signs),
-    isWhole: !scrolls && (expanded ? !call.full.includes("ch elided…]") && !/\+\d+ more (?:op|task)/.test(call.full) : call.isWhole && call.rows.every((row) => Bun.stringWidth(row) <= inner)),
+    isWhole: !scrolls && (expanded ? !call.full.includes("ch elided…]") && !/^\+\d+ more (?:op|task)s?$/m.test(call.full) : call.isWhole && call.rows.every((row) => Bun.stringWidth(row) <= inner)),
   };
 }
