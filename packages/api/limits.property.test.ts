@@ -297,7 +297,7 @@ const world: fc.Arbitrary<World> = fc.record({
 const of = (all: Partial<Theirs>[], more: Partial<World> = {}): World => ({ all: all.map((one) => ({ agent: "claude", here: true, inHub: false, isOver: false, answers: [{ after: 1, says: "tells" }], ...one })), finds: { claude: [0], codex: [0], grok: [0] }, lists: [{ after: 0, says: "lists" }], steps: [], ...more });
 const step = (after: number, does: Step["does"], who = 0, by: Step["by"] = "here"): Step => ({ after, does, who, by });
 
-it("shows each account as soon as its own maker has answered, as if there were no other one, and none that somebody has hidden: where only the hub knows whether it is, that is said instead (#NEW)", async () => {
+it("shows each account as soon as its own maker has answered, as if there were no other one, and none that somebody has hidden: where only the hub knows whether it is, that is said instead (#8919)", async () => {
   let runs = 0;
   const until = (line: Line, end: number): Omit<Line[number], "at"> => { const { told, came } = line.findLast(({ at }) => at <= end) ?? { told: "", came: 0 }; return { told, came }; };
   await fc.assert(fc.asyncProperty(world, async (given) => {
