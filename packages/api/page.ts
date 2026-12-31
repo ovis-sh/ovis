@@ -18,9 +18,11 @@ export interface Films {
   readonly at: string;
   /**
    * An address for each of those that the page at `page` names, null for one that it may not play: any without a `file` plays only from where the owner of this PC
-   * lets every page play what is there. `tag` is another one once the file is. They answer once `keep` is called.
+   * lets every page play what is there. `tag` is another one once the file is. They answer once `keep` is called, which gives all of them one name.
    */
-  of(page: string, named: readonly Film[]): Promise<{ films: readonly ({ address: string; tag: string } | null)[]; keep: () => void }>;
+  of(page: string, named: readonly Film[]): Promise<{ films: readonly ({ address: string; tag: string } | null)[]; keep: () => string }>;
+  /** Whether each of those that were given this name still answers whoever asks. */
+  plays(name: string): boolean;
 }
 const isHidden = (path: string): boolean => path.split(sep).some((name) => name.startsWith("."));
 /** Whether an address leads to another server, to the root of this one or into the page itself. */
@@ -46,9 +48,9 @@ export function within(page: string, path: string): string | null {
  * more than so many bytes only which one that is; null for all that they may not. A film that is not put in plays from where
  * `films` has it; anything else stays as it is named, and is not there. A link that leads out of the page is for another window,
  * which it cannot open: in this one it would leave a fault of the browser in place of the page. `same` is another text once
- * somebody would see another page, and `keep` is called where this one is to be drawn.
+ * somebody would see another page, and `keep` is called where this one is to be drawn: null where no film plays from elsewhere.
  */
-export async function whole(html: string, page: string, read: (path: string, most: number) => Promise<Uint8Array | string | null>, films: Films | null = null): Promise<{ html: string; same: string; keep: () => void }> {
+export async function whole(html: string, page: string, read: (path: string, most: number) => Promise<Uint8Array | string | null>, films: Films | null = null): Promise<{ html: string; same: string; keep: (() => string) | null }> {
   const named = new Map<string, { path: string; type: string }>(), data = new Map<string, string>(), plays = new Set<string>();
   const typeOf = (path: string): string => Bun.file(path).type.split(";")[0]!, written = (address: string): string => address.replaceAll("&amp;", "&");
   const look = new HTMLRewriter();
@@ -94,6 +96,6 @@ export async function whole(html: string, page: string, read: (path: string, mos
     put.on("a[href], area[href]", { element: (one) => { if (!one.getAttribute("href")!.trim().startsWith("#")) one.setAttribute("target", "_blank"); } });
     return put.transform(html);
   };
-  const drawn = draw("address");
-  return { html: drawn, same: given ? draw("tag") : drawn, keep: given?.keep ?? (() => { /* it has none */ }) };
+  const drawn = draw("address"), keep = given?.films.some(Boolean) ? given.keep : null;
+  return { html: drawn, same: keep ? draw("tag") : drawn, keep };
 }

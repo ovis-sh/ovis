@@ -1,11 +1,13 @@
-import { afterAll, beforeAll, expect, it } from "bun:test";
+import { afterAll, beforeAll, expect, it, setSystemTime } from "bun:test";
 import { linkSync, mkdirSync, mkdtempSync, promises, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { Files } from "../../../packages/api/files.ts";
 import { fc } from "../../../packages/protocol/property.test-helpers.ts";
 import { FILMS } from "../../../packages/wire/page.ts";
 import { createServer } from "../index.ts";
 import { setFilePoolOptions } from "../platform/file-pool.ts";
+import { forgetPageMedia, keepPageMedia } from "../services/files/file-page.ts";
 import { type FileTask, runFileTask } from "../services/files/file-tasks.ts";
 import type { UntilEnds } from "../services/files/file-view.ts";
 import { filmsFor, handleFileRequest } from "./file-routes.ts";
@@ -127,4 +129,55 @@ it("plays no more of a film of a page once the right of who had that drawn has e
     const open = (): string[] => readdirSync("/proc/self/fd").filter((fd) => { try { return readlinkSync(`/proc/self/fd/${fd}`) === film; } catch { return false; } });
     if (process.platform === "linux") for (let tries = 0; open().length > 0; tries++) { expect(tries).toBeLessThan(20_000); await promises.stat(film); }
   }), { numRuns: 60, examples: [[0, 2, false, true], [0, 2, true, true], [0, 0, false, false]] });
+});
+
+/** What happens between two looks at a page, by the one who has it or by others. */
+const HAPPENS = {
+  "minutes pass": fc.integer({ min: 1, max: 40 }),
+  "others open pages": fc.oneof(fc.integer({ min: 1, max: 60 }), fc.integer({ min: 4_090, max: 4_100 })),
+  "they come from another address": fc.constant(0), "they come as another device": fc.constant(0), "their right ends, and they get it again": fc.constant(0), "their device is forgotten, and comes back": fc.constant(0),
+  "a film is another": fc.nat(1), "the page is another": fc.constant(0), "nothing": fc.constant(0),
+};
+const happens = fc.oneof(...Object.entries(HAPPENS).map(([what, much]) => fc.record({ what: fc.constant(what as keyof typeof HAPPENS), much })));
+
+it("gives somebody a page that they have anew once a film in it plays no more for them or is another, and not before (#1188)", async () => {
+  const own = join(root, "again"), page = join(own, "report.html"), films = ["one.mp4", "two.mp3"].map((name) => join(own, name)), files = new Files();
+  mkdirSync(own);
+  for (const film of films) { writeFileSync(film, ""); truncateSync(film, 9 * MIB); }
+  let count = 0, now = Date.now();
+  try {
+    await fc.assert(fc.asyncProperty(fc.array(happens, { minLength: 1, maxLength: 8 }), async (all) => {
+      const ends = new Set<() => void>(), until: UntilEnds = (end) => { ends.add(end); return () => { ends.delete(end); }; }, over = (): void => { for (const end of ends) end(); };
+      let client = "10.0.0.2", device = "phone", has = { html: "", tag: "" };
+      const who = () => ({ requestHost: "pc:7317", forwarded: false, client, access: { level: "full", via: "device", role: "drive", device: { id: device, label: "Theirs", role: "drive" } } }) as const;
+      const looks = async (): Promise<number> => {
+        const from = filmsFor(new Request("http://pc:7317/v1/files?page"), who(), until)!, answer = await files.page(page, null, has.tag || null, from).finally(from.done);
+        if (answer.status === 200) has = { html: await answer.text(), tag: answer.headers.get("etag")! };
+        // it stays that of what they have
+        else expect(answer.headers.get("etag")).toBe(has.tag);
+        return answer.status;
+      };
+      const plays = async (html = has.html): Promise<boolean[]> => await Promise.all([...html.matchAll(/src="(http[^"]+)"/g)].map(async ([, src]) => (await handleFileRequest(new Request(src!, { method: "HEAD" }), new URL(src!), new URL(src!).pathname, who()))!.status === 200));
+      writeFileSync(page, `<p>${count++}</p>${drawn({ element: "video" } as Film, "one.mp4")}${drawn({ element: "audio" } as Film, "two.mp3")}`);
+      setSystemTime(now);
+      expect([await looks(), await plays()]).toEqual([200, [true, true]]);
+      for (const { what, much } of all) {
+        const isPage = what === "the page is another";
+        if (what === "minutes pass") setSystemTime(now += much * 60_000);
+        // each address goes once so many newer ones were given
+        else if (what === "others open pages") keepPageMedia(Array.from({ length: much }, () => [crypto.randomUUID(), { requested: "", roots: [], mime: "", expires: now + 40 * 60_000, dev: 0n, ino: 0n, size: 0, mtimeNs: 0n, client: "10.0.0.9", device: null }]));
+        else if (what === "they come from another address") client = client === "10.0.0.2" ? "10.0.0.3" : "10.0.0.2";
+        else if (what === "they come as another device") device = device === "phone" ? "tablet" : "phone";
+        else if (what === "their right ends, and they get it again") over();
+        else if (what === "their device is forgotten, and comes back") forgetPageMedia({ device });
+        else if (what === "a film is another") utimesSync(films[much]!, count, ++count);
+        else if (isPage) writeFileSync(page, `${readFileSync(page, "utf8")}<p>more</p>`);
+        // the page first: an address that is over is forgotten as soon as somebody asks for it
+        const had = has.html, status = await looks(), isStill = !isPage && (await plays(had)).every(Boolean);
+        expect([status, await plays()]).toEqual([isStill ? 304 : 200, [true, true]]);
+      }
+      // nothing of it is left for the next one
+      over();
+    }), { numRuns: 100, examples: [[[{ what: "minutes pass", much: 31 }]], [[{ what: "minutes pass", much: 20 }, { what: "nothing", much: 0 }, { what: "minutes pass", much: 9 }]], [[{ what: "others open pages", much: 4_095 }]], [[{ what: "their right ends, and they get it again", much: 0 }]]] });
+  } finally { setSystemTime(); }
 });

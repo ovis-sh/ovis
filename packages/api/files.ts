@@ -116,10 +116,11 @@ export class Files {
         return within(page, real) === null ? null : await this.#whole(real, most);
       } catch { return null; }
     }, films);
-    const headers = { ...ONLY_READ, "content-type": "text/plain; charset=utf-8", etag: tagOf(Buffer.from(same)) };
-    if (known !== null && strong(known) === headers.etag) return new Response(null, { status: 304, headers });
-    keep();
-    return new Response(html, { headers });
+    // its tag names what its films play from, too: that ends after a while, and with Ovis itself, and whoever has the page then needs it anew
+    const is = tagOf(Buffer.from(same)).slice(1, -1), [, was, had = ""] = /^"([\da-f]+)(?:-([\w-]+))?"$/.exec(strong(known ?? "")) ?? [];
+    const headers = (films: string) => ({ ...ONLY_READ, "content-type": "text/plain; charset=utf-8", etag: `"${is}${films && `-${films}`}"` });
+    if (was === is && (!keep || films?.plays(had))) return new Response(null, { status: 304, headers: headers(had) });
+    return new Response(html, { headers: headers(keep?.() ?? "") });
   }
   /** All of the file that stands at `real`, and of one with more than `most` bytes only which one that is, by the disk's own numbers. */
   async #whole(real: string, most: number): Promise<Buffer<ArrayBuffer> | string> {

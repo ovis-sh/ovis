@@ -13,7 +13,7 @@ import { claudePaneSession } from "../agents/claude/transcript-claude.ts";
 import { MAX_TEXT_SAVE_BODY_BYTES, readCappedText, saveEditableText, TextEditRefused, type TextTaskResult } from "../services/files/file-edit.ts";
 import { fileTask } from "../platform/file-pool.ts";
 import { crossSiteFileRead, type FileSafetyScope, PAGE_MEDIA_PATH, type PageMedia, pageMediaSource, serveVerifiedRoute, type UntilEnds } from "../services/files/file-view.ts";
-import { keepPageMedia, pageMediaResponse, watchPageMedia } from "../services/files/file-page.ts";
+import { keepPageMedia, pageMediaPlays, pageMediaResponse, watchPageMedia } from "../services/files/file-page.ts";
 import { paneGet } from "../herdr/client.ts";
 import { badRequest, isJsonObject, jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
@@ -39,6 +39,7 @@ export function filmsFor(request: Request, requester: FileRequester, until: Unti
       const { films, grants } = await fileTask({ op: "films", page, named, media }, request.signal);
       return { films, keep: () => keepPageMedia(grants, Date.now(), since, until) };
     },
+    plays: (name) => pageMediaPlays(name, media.client),
   };
 }
 

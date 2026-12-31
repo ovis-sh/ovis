@@ -65,7 +65,7 @@ it("gives a page no more than 8 MB of one file and 32 MB of all, and one that it
 
 it("draws a page all the same where nobody says from where its films play", async () => {
   put(join(out, "long.mp4"), new Uint8Array(8 * 1024 * 1024 + 1));
-  const path = put(join(out, "report.html"), '<video src="long.mp4"></video>'), busy = { at: "http://pc/", of: async () => { throw new Error("Every thread is busy"); } };
+  const path = put(join(out, "report.html"), '<video src="long.mp4"></video>'), busy = { at: "http://pc/", of: async () => { throw new Error("Every thread is busy"); }, plays: () => false };
   for (const films of [null, busy]) expect(await (await files.page(path, shop, null, films)).text()).toBe('<video src="long.mp4"></video>');
 });
 
@@ -114,7 +114,7 @@ it("hands out the document a page is drawn in under a policy that lets it ask no
 });
 
 it("lets a page ask for its films alone where this PC has them, and for nothing where no policy could name that place", async () => {
-  const at = `https://pc.tail1.ts.net:8443${FILMS}`, none = pageHeaders(null), those = async (films: string): Promise<(string | null)[]> => { const { headers } = (await next.fetch(new Request("http://pc/v1/page"), undefined, null, true, true, { films: { at: films, of: async () => ({ films: [], keep() {} }) } }))!; return ["content-security-policy", "connection-allowlist"].map((name) => headers.get(name)); };
+  const at = `https://pc.tail1.ts.net:8443${FILMS}`, none = pageHeaders(null), those = async (films: string): Promise<(string | null)[]> => { const { headers } = (await next.fetch(new Request("http://pc/v1/page"), undefined, null, true, true, { films: { at: films, of: async () => ({ films: [], keep: () => "" }), plays: () => false } }))!; return ["content-security-policy", "connection-allowlist"].map((name) => headers.get(name)); };
   expect(await those(at)).toEqual([none["content-security-policy"].replace("media-src ", `media-src ${at} `), `("${at}*")`]);
   for (const other of [`http://[::1]:7317${FILMS}`, `http://a b/${FILMS}`, `http://pc; script-src *${FILMS}`, "https://away.example", `http://pc"${FILMS}`]) expect(await those(other)).toEqual(Object.values(none));
 });

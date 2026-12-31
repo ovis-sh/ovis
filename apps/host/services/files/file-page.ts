@@ -20,7 +20,8 @@ export const PAGE_MEDIA_LIFETIME_MS = 30 * 60 * 1000;
 const PAGE_MEDIA_ADDRESSES = 4_096;
 /** Files one render may play from here; past this many a page's media is left as it is, so one page cannot push out every other page's addresses. */
 export const PAGE_MEDIA_PER_RENDER = 50;
-const pageMediaFiles = new Map<string, PageMediaEntry & { readonly until?: UntilEnds }>();
+/** `of`: what was kept in one go with it (`keepPageMedia`), by the name of that, and how many they were. */
+const pageMediaFiles = new Map<string, PageMediaEntry & { readonly until?: UntilEnds; readonly of: { readonly name: string; readonly count: number } }>();
 
 /** A new address for a file opened and authorized for this render (`openAuthorized`), for this render only. */
 function grantPageMedia(file: Authorized, owner: PageMediaOwner, now = Date.now()): PageMediaGrant {
@@ -71,17 +72,26 @@ export function watchPageMedia(): { since: number; done: () => void } {
  * was found or the page drawn on a file thread) is not kept. `until` ends them, and what plays from them,
  * with the right of who had the page drawn, also where `forgetPageMedia` is told nothing: a device is
  * removed through its account, a Tailscale node is blocked, or a PC that was open to all is locked.
+ * Answers a name for all of them together (`pageMediaPlays`).
  */
-export function keepPageMedia(grants: readonly PageMediaGrant[], now = Date.now(), since = forgets, until?: UntilEnds): void {
+export function keepPageMedia(grants: readonly PageMediaGrant[], now = Date.now(), since = forgets, until?: UntilEnds): string {
+  const of = { name: randomBytes(12).toString("base64url"), count: grants.length };
   for (const [token, entry] of grants) {
     if (forgotten.some((forget) => forget.at > since && ownedBy(entry, forget.owner))) continue;
     for (const [old, kept] of pageMediaFiles) {
       if (kept.expires > now && pageMediaFiles.size < PAGE_MEDIA_ADDRESSES) break;
       pageMediaFiles.delete(old);
     }
-    pageMediaFiles.set(token, until ? { ...entry, until } : entry);
+    pageMediaFiles.set(token, { ...entry, of, ...until && { until } });
   }
   if (until && grants.length > 0) setTimeout(until(() => { for (const [token] of grants) pageMediaFiles.delete(token); }), PAGE_MEDIA_LIFETIME_MS).unref();
+  return of.name;
+}
+
+/** Whether each address that `keepPageMedia` gave this name still plays for `client`: none lapsed, was pushed out by newer ones, or went with a right or an earlier run of this server. */
+export function pageMediaPlays(name: string, client: string | null, now = Date.now()): boolean {
+  const kept = [...pageMediaFiles.values()].filter((entry) => entry.of.name === name && entry.expires > now && entry.client === client);
+  return kept.length > 0 && kept.length === kept[0]!.of.count;
 }
 
 /** Drop the addresses a device was given (it was revoked or signed out), or those a client address was given. */
