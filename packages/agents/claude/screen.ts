@@ -236,8 +236,9 @@ function waits(screen: Screen): boolean {
 const AWAY = /Waiting for your answer (?:· \S+ to scroll|\(\S+\) ↓)/;
 function isAway(screen: Screen): boolean {
   // without a line nobody knows whether these words are Claude's or some code in the panel, and no key may go into a dialog that is only quoted in the view
-  const { given, own, sure } = partOf(screen), lines = (sure ? own : given).filter(Boolean), last = lines.at(-1) ?? "";
-  return AWAY.test(last) || (/^──/.test(last) && AWAY.test(lines.at(-2) ?? ""));
+  const { given, own, sure } = partOf(screen), rows = sure ? own : given.filter(Boolean), last = rows.at(-1) ?? "";
+  // a blank row under them is one of the view as well where the line goes on beside it: then they are only said
+  return AWAY.test(last) || (/^──/.test(last) && AWAY.test(rows.at(-2) ?? ""));
 }
 const UNSEEN: Asked = { text: "The question is out of view in the terminal.", away: true, about: null, options: [{ id: "1", label: "Show the question", detail: null }], many: false, write: false };
 export const question = (screen: Screen): Asked | null => isAway(screen) ? UNSEEN : dialogOn(screen)?.asked ?? (waits(screen) ? UNREADABLE : null);

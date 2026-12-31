@@ -126,7 +126,7 @@ test("a question of Claude's beside its panel of changes is the same as without 
   const hinted = fc.constantFrom(...asks.filter((screen) => /^▔{100,}$/m.test(plain(screen)))).map((screen) => screen.replace(/▔{100,}/, (rule) => `${rule.slice(0, 80)} ${"stop hook problem · ctrl+o to see".padStart(rule.length - 83, "x")} ▔`));
   const dialog = fc.tuple(fc.oneof({ weight: 6, arbitrary: fc.constantFrom(...asks) }, { weight: 2, arbitrary: own }, higher, hinted, scrolled), session).map(([screen, name]) => {
     const rows = rowsOf(screen).map(plain), pane = Math.max(...rows.map((row) => Bun.stringWidth(row)));
-    return name === null || pane < 40 || / ─$/.test(rows.at(-1)!) || AWAY.test(rows.at(-1)!) ? screen : `${screen}\n${named(pane, name)}`;
+    return name === null || pane < 40 || / ─$/.test(rows.at(-1)!) ? screen : `${screen}\n${named(pane, name)}`;
   });
   // what a program has written there before Claude was started
   const above = fc.array(fc.constantFrom("", "────────│ a", "─────────────┐", "a │ b", "cart.test.ts │ ✕", "not ok  ✕", "▔▔▔▔▔▔▔▔▔▔"), { maxLength: 3 });
@@ -157,6 +157,15 @@ test("a question of Claude's beside its panel of changes is the same as without 
     ...[null, { row: 0, by: -1 }].map((off): [string, string[], Panel, Panel["off"]] => [recorded.get("2.1.356-model.txt")!, [], { line: true, closes: 0, wide: 70, code: ["Waiting for your answer · fn+↓ to scroll"], more: 0, room: 0, paint: null, off: null }, off]),
     // a command that ends in the sign, in a dialog higher than its pane, and no panel's
     [" │ echo ✕\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n ↑ 15 more lines\n tab to amend · esc to cancel", [], { line: true, closes: 0, wide: 70, code: ["src/cart.ts"], more: 0, room: 0, paint: null, off: null }, null] satisfies [string, string[], Panel, Panel["off"]]] });
+});
+
+test("the words that a question of Claude's is out of sight say so on the last row of its view alone, also where the rows under them are blank beside its panel of changes (#8953)", () => {
+  // the view may have no rule, and then its `✕` alone says that it is a panel. Where nothing stands at its edge, only its code shows that a row is there
+  const shows = panel.map((panel) => ({ ...panel, closes: panel.closes % 3, more: 0, code: panel.line ? panel.code : [...panel.code.filter((row) => row.trim() && !row.includes("Waiting")), "src/cart.ts"] }));
+  fc.assert(fc.property(scrolled, fc.nat({ max: 6 }), fc.constantFrom(null, "shop", "my-session"), shows, (view, blanks, name, panel) => {
+    const screen = [view, ...Array<string>(blanks).fill(""), ...name === null ? [] : [named(Math.max(...rowsOf(view).map(width)), name)]].join("\n");
+    expect([blanks, (claude.question!(beside(screen, panel)) || null)?.away ?? false]).toEqual([blanks, blanks === 0]);
+  }), { examples: [null, "my-session"].map((name): [string, number, string | null, Panel] => ["quoted status:\nWaiting for your answer · fn+↓ to scroll", 2, name, { line: true, closes: 0, wide: 21, code: [" panel content"], more: 0, room: 20, paint: null, off: null }]) });
 });
 
 test("what somebody has written in Claude's line, what stands under that, how long it has worked, how often it was stopped, and whether anybody has said anything yet is the same beside its panel of changes (#1984)", () => {
