@@ -453,8 +453,8 @@ export class Talk {
         if (mayRun(agent, text)) return "command";
         const told = said(asWords(agent, text.trimEnd())), [, alone] = /^\s*\/(\S+)$/.exec(told) ?? [], name = alone ?? (look.agent?.opensList === "anywhere" ? /\s\/([^\s/]+)$/.exec(told)?.[1] : undefined);
         const hasRow = name === undefined ? null : await look.agent?.hasRow?.(name, await this.runtime.running(pane), this.runtime.elsewhere !== undefined) ?? null;
-        // "@src/a" last leaves the agent's list of files open, "$review" that of its skills, "see /app" that of its commands, and Enter would take one of those; behind "\" it is a new line
-        const isOpen = /(?:^|\s)(?:[@$]\S*|@"[^"\n]*")$|\\$/.test(told) || (name !== alone && hasRow === null);
+        // "@src/a" last leaves the agent's list of files open, "$review" that of its skills, "see /app" that of its commands, and Enter would take one of those; behind "\" it is a new line. Behind one of its own a blank opens the next list
+        const isOpen = /(?:^|\s)(?:[@$]\S*|@"[^"\n]*")$|\\$/.test(told) || (name !== alone && hasRow !== "own");
         // where nothing that can be pressed keeps it for later, Enter would have it read at once
         const words = hasRow?.startsWith("/") ? `${hasRow} ` : isOpen || hasRow === "none" ? `${told} ` : told, command = words.startsWith("/"), key = await this.#sendsBy(pane, look, command);
         return key ? { told, words, command, key, hasRow } : "working";

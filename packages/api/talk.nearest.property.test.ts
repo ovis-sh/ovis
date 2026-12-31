@@ -115,25 +115,25 @@ it("has each agent carry out the command that was sent wherever it has that, and
   ] as readonly (readonly [string, string, Partial<How>?])[]).map(([of, name, more]): [[string, string], How] => [[of, name], { ...USUAL, ...more }]) });
 }), 40_000);
 
-it("sends a message that ends in a word like a command as it was written, where Grok would make the nearest one of it (#8962)", async () => {
-  const words = [...LACKS, "etc", "shop", ...GROK.flatMap(({ names }) => names)], view = { columns: 100, rows: 40, over: ["Fix the login"] };
+it("sends a message that ends in a word like a command as it was written, where Grok would make the nearest one of it (#8962)", () => atHome(async () => {
+  // what a file here adds goes on with words too, but has no list of those
+  const its = [...GROK, { names: [UNREAD], what: "Do it", args: true as const }], words = [...LACKS, "etc", "shop", ...its.flatMap(({ names }) => names)], view = { columns: 100, rows: 40, over: ["Fix the login"] };
   await fc.assert(fc.asyncProperty(fc.constantFrom(...Object.keys(PROGRAMS)), fc.constantFrom("What is in", "Fix this:\nit reads", "Look at a/b and"), fc.constantFrom(...words), fc.boolean(), async (of, begins, word, isElsewhere) => {
-    const drawing = DRAWINGS.find((one) => `${one.agent} ${one.of}` === of)!, text = `${begins} /${word}`;
+    const drawing = DRAWINGS.find((one) => `${one.agent} ${one.of}` === of)!, text = `${begins} /${word}`, takesWords = drawing.agent === "grok" && GROK.some(({ names, args }) => args && names.includes(word));
     let line = "", went: string | undefined, seen = 0;
     const { talk, typed } = pane(drawing.agent, () => {
       for (const input of typed.slice(seen)) {
         if ("text" in input) line = input.text;
         else if ("key" in input && line) {
-          const [taken] = drawing.agent === "grok" && !/\s$/.test(line) ? found(word, PROGRAMS[of]!, false) : [], as = taken ? line.replace(/[^/]*$/, () => taken.name) : line;
-          // what goes on with words is only written down
-          if (taken?.of.args) line = `${as} `; else [went, line] = [as, ""];
+          const isShut = /\s$/.test(line), [taken] = drawing.agent === "grok" && !isShut ? found(word, { its }, false) : [], as = taken ? line.replace(/[^/]*$/, () => taken.name) : line;
+          // what goes on with words is only written down, and behind that and a blank stands the list of those, of which Enter sends the first
+          if (taken?.of.args) line = `${as} `; else [went, line] = [`${as}${isShut && takesWords ? "first" : ""}`, ""];
         }
       }
       seen = typed.length;
       return drawn(drawing, went ? { ...view, over: [...view.over, ...went.split("\n")] } : view, line ? { paste: line } : undefined);
     }, () => ({ status: went ? "working" : "idle", mark: went ? "2" : "1" }), undefined, { key: 0, look: 0, ...isElsewhere && { there: "/srv/shop" } });
     const { result } = await inNoTime(() => talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null }));
-    const waits = drawing.agent === "grok" && GROK.some(({ names, args }) => args && names.includes(word));
-    expect([of, went?.trimEnd(), result]).toEqual([of, waits ? undefined : text, waits ? "unclear" : "delivered"]);
-  }), { numRuns: 200, examples: [...["app", "save", "etc", "compact", "model"].map((word): [string, string, string, boolean] => ["grok 1.0.116", "What is in", word, false]), ["pi 1.4.0", "What is in", "app", true]] });
-}, 30_000);
+    expect([of, went?.trimEnd(), result]).toEqual([of, takesWords ? undefined : text, takesWords ? "unclear" : "delivered"]);
+  }), { numRuns: 200, examples: [...["app", "save", "etc", "compact", "model", "docs", UNREAD].map((word): [string, string, string, boolean] => ["grok 1.0.116", "What is in", word, false]), ["pi 1.4.0", "What is in", "app", true]] });
+}), 30_000);
