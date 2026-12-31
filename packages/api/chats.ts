@@ -4,7 +4,8 @@ import { open, readFile, realpath, stat } from "node:fs/promises";
 import type { Agent, Claim, Picture, Records } from "../agents/agent.ts";
 import { displayRecords, mainAgyRecord } from "../agents/agy/records.ts";
 import { agentOf } from "../agents/index.ts";
-import { KNOWN, typedByCore } from "../agents/jsonl.ts";
+import { typedByCore } from "../agents/core-notes.ts";
+import { KNOWN } from "../agents/jsonl.ts";
 import type { GoesOn } from "../agents/work.ts";
 import { type Chat, type Detail, type Entry, type Finds, isWord, limitIn, type Runs, type Task, type Work } from "../wire/v1.ts";
 import { belongs, holds, standsIn, without } from "./belongs.ts";
@@ -33,6 +34,8 @@ const WATCHED = 8;
 const SENT_MS = 5_000;
 /** So long somebody may want to see how something ended. */
 const RECENT_MS = 24 * 3_600_000;
+/** Where nobody could tell when a program began it is asked again after so long. */
+const UNTOLD_MS = 5_000;
 /** Where nothing has changed in a pane for so long, neither its screen nor its program nor its record, its record is looked for only this often. */
 const STILL_MS = 10_000;
 /** Between two looks this close together hardly anybody ends a turn, goes to another conversation and has it at work. */
@@ -65,7 +68,7 @@ export class Chats {
   #ends = new Map<string, { mark: string; entries: Entry[]; wrote?: number | null | undefined }>();
   /** By the record of a helper. */
   #steps = new Map<string, { mark: string; does: Pick<Task, "step" | "model" | "tokens"> }>();
-  #starts = new Map<string, { pids: string; at: number }>();
+  #starts = new Map<string, { pids: string; at: number; asked: number }>();
   #watched: string[] = [];
   /** By its record, the text that an agent is writing and that is not there yet, where the agent tells it. */
   readonly writes = new Map<string, string>();
@@ -333,8 +336,10 @@ export class Chats {
     const beside = { ...chat && await this.#queueOf(pane, end, agent, found.processes, chat), ...waits && { later: later.at }, ...shown };
     if (unsaid) return { from: "record", conversation: begun ?? null, fresh: true, entries: [], before: null, after: null, ...ran(agent, terminal), ...beside };
     const saved = chat && await page(chat.records, chat.record, chat.conversation, { conversation, before, after }).catch((error) => { if (chat.check) return null; throw error; });
+    // a page that is there and yet not given out: the pane went on to another conversation while it was read
+    const why = this.runtime.elsewhere ? "elsewhere" : !agent?.records ? "agent" : found.disputed || saved ? "unsure" : chat ? "unreadable" : "none";
     // what its record says of a queue or a limit goes with the page
-    if (!chat || !saved || !await current(chat)) return { from: "screen", conversation: begun ?? null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null, ...ran(agent, terminal), ...shown };
+    if (!chat || !saved || !await current(chat)) return { from: "screen", why, conversation: begun ?? null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null, ...ran(agent, terminal), ...shown };
     const { runs, ...told } = saved;
     const result: Chat = { ...told, ...before === undefined || told.fresh ? ran(agent, terminal, runs, told.fresh) : {}, ...beside };
     if (!chat.check && told.fresh && this.#known.get(pane)?.proven !== undefined && this.#selected(pane) === told.conversation) {
@@ -562,10 +567,12 @@ export class Chats {
     return does;
   }
 
-  /** When the first of the pane's programs began, asked once for each: what goes on in the background ends with it. 0 where nobody tells. */
+  /** When the first of the pane's programs began, asked once for each: what goes on in the background ends with it. 0 where nobody tells, which may be so only for a moment. */
   async #startOf(pane: string, processes: Running["processes"]): Promise<number> {
-    const pids = processes.map(({ pid }) => pid).join(), known = this.#starts.get(pane), at = known?.pids === pids ? known.at : pids ? await startOf(pids) : 0;
-    this.#starts.set(pane, { pids, at });
+    const pids = processes.map(({ pid }) => pid).join(), known = this.#starts.get(pane), now = Date.now();
+    if (known?.pids === pids && (known.at > 0 || Math.abs(now - known.asked) < UNTOLD_MS)) return known.at;
+    const at = pids ? await startOf(pids) : 0;
+    this.#starts.set(pane, { pids, at, asked: now });
     return at;
   }
 
@@ -573,6 +580,12 @@ export class Chats {
   async #shown(pane: string, conversation: string, helper: string | undefined): Promise<Shown | null> {
     const { chat } = await this.find(pane), record = helper === undefined ? chat?.record : await chat?.records.helper?.(chat.record, helper);
     return chat?.sure && record && (helper === undefined ? chat.conversation : nameOf(record)) === conversation ? { ...chat, record } : null;
+  }
+
+  /** The folder beside the project in which its agent keeps files for the conversation of now; null where there is none, or nobody knows which one that is. */
+  async scratch(pane: string): Promise<string | null> {
+    const { chat } = await this.find(pane);
+    return chat?.sure ? await chat.records.scratch?.(chat.record) ?? null : null;
   }
 
   /** All of one entry; null where the pane is in another conversation by now. */

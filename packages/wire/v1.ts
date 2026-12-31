@@ -189,6 +189,8 @@ export type Task = z.infer<typeof Task>;
 export const Chat = z.object({
   /** Whether the entries are the agent's own record or, where none agrees with the screen, the terminal's text. */
   from: word(["record", "screen", "other"], "other"),
+  /** For the terminal's text, why it stands there: the agent runs on another machine, Ovis reads no record of that agent, nobody can tell for certain just now which conversation it is in, its record could not be read, or none agrees with the screen, as before the first message. */
+  why: z.optional(word(["elsewhere", "agent", "unsure", "unreadable", "none"], undefined)),
   /** Another one when the pane goes on with another conversation; null for a record without entries where nobody has said anything yet, and for the terminal's text, but where the program proves which one it has begun. */
   conversation: z.nullable(id),
   /** These are the newest and take the place of all that was read before. So it is also where the pane has moved on to another conversation, or somebody went back to an earlier message. */
@@ -215,6 +217,8 @@ export const Chat = z.object({
   helper: z.optional(z.string()),
   /** What that one works on, where that is not long ago. */
   task: z.optional(Task),
+  /** What the clock of the PC says, by which its entries have their times. */
+  clock: z.optional(time),
 });
 export type Chat = Omit<z.infer<typeof Chat>, "entries"> & { entries: Entry[] };
 
@@ -767,13 +771,16 @@ export type HeldPages = z.infer<typeof HeldPages>;
 /**
  * GET /v1/files?path=&pane=: a folder's entries as this in JSON, a file as its bytes with its `ETag`, no file as JSON; a
  * path that begins nowhere is from the folder of the pane. `Allow` names PUT where the file may be edited from this pane.
- * `Range` asks for a part, as it must of a text too long to show (413), and `&download` for a file to keep. The type of a
+ * `Range` asks for a part, as it must of a text too long to show (413), and `&download` for a file to keep. The `size` in
+ * `Content-Disposition` is that of all of it: a long one comes without a length, as it stops where the device loses its access. The type of a
  * text says how its letters are written; one that is not UTF-8 is a text only with `&letters=any`, and is not edited. With the `ETag` of a file or a folder as
  * `If-None-Match` the answer is a 304 while it is the same: for a folder, while the same names stand in it.
+ * `&page` asks for an HTML file as it is drawn: what it shows from its own folder is put into it, and a film that is too large
+ * for that has an address on this PC, where it plays for whoever asked.
  *
  * Where there is none, `error.files` has what may be meant, ten at most: what is written so with its letters taken apart,
- * as a Mac does, or with `&named=`, the path as an agent wrote it, the files below the pane's folder that end in it;
- * `error.more` says that there are more of them. With `&meant`, as for a picture in a text, one that is alone is
+ * as a Mac does, or with `&named=`, the path as an agent wrote it, the files below the pane's folder that end in it, or else
+ * those below the folder that the agent keeps for its conversation beside the project; `error.more` says that there are more of them. With `&meant`, as for a picture in a text, one that is alone is
  * answered itself.
  *
  * PUT, with the new text as the body, writes a file only with the `ETag` it was read with as `If-Match`, and answers its
@@ -822,6 +829,15 @@ export type Changes = z.infer<typeof Changes>;
 /** The branches a pane's one can be compared with, those of a remote with its name before them, the one with the last commit first: up to 200. */
 export const Branches = z.object({ branches: z.array(z.string()) });
 export type Branches = z.infer<typeof Branches>;
+
+/**
+ * GET /v1/awake: whether this PC is kept from falling asleep by itself while an agent works there or somebody uses Ovis on a
+ * device, as the settings `keepAwake` and `keepAwakeOnBattery` have it. 404: nothing does that on a PC of this kind.
+ * `battery`: it has one. `is`: it `holds` now, it `rests` as nobody needs it, it sleeps as usual on `battery`, or its system
+ * `refused` it. `working`: so many agents are at work.
+ */
+export const Awake = z.object({ battery: z.boolean(), is: word(["off", "rests", "holds", "battery", "refused"], "rests"), working: z.number() });
+export type Awake = z.infer<typeof Awake>;
 
 /** GET /v1/load: what the PC has to do now, null for what it cannot tell. Sizes are in bytes, `cpu` is from 0 to 1. */
 export const Load = z.object({
@@ -914,11 +930,12 @@ export const AlertDevice = z.object({ endpoint: z.string(), keys: z.object({ p25
 export type AlertDevice = z.infer<typeof AlertDevice>;
 
 /**
- * What a push carries, readable for the device alone. `call` replaces the one with the same `tag`. `pc`: its pane is on
- * that one of `Pc.others`. Its `buttons` answer the `question` with one option each, as by POST /v1/panes/:pane/answer;
- * there are some only where the text says all that it is about. `page`: it waits in the page beside the pane, which its agent
- * handed over. `over` takes back the call with this `tag` and `mark`, as it was answered elsewhere. `language` is for the
- * device's own words.
+ * What a push carries, readable for the device alone. `call` replaces the one with the same `tag`. `mark` says what it is for, and
+ * is the same as long as that waits, so that a page can close one that is over: `finished`, `failed`, `page` with the time at which
+ * that was handed over, or of a `question` what `askedIn` makes of it (plain.ts). `pc`: its pane is on that one of `Pc.others`. Its
+ * `buttons` answer the `question` with one option each, as by POST /v1/panes/:pane/answer; there are some only where the text says
+ * all that it is about. `page`: it waits in the page beside the pane, which its agent handed over. `over` takes back the call with
+ * this `tag` and `mark`, as it was answered elsewhere. `language` is for the device's own words.
  */
 export const Alert = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("call"), language, tag: z.string(), mark: z.string(), pc: z.optional(id), pane: id, title: z.string(), text: z.string(), question: z.optional(id), page: z.optional(z.literal(true)), buttons: z.optional(z.array(z.object({ option: id, label: z.string() }))), since: z.optional(z.number()) }),

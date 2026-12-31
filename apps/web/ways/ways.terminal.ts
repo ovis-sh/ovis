@@ -1562,7 +1562,6 @@ export const TERMINAL_WAYS: Ways = {
     await open("/settings/shortcuts");
     // on a busy PC this page comes late
     await see(own.getByText("Next tab", { exact: true }));
-    await own.getByText("More settings").click();
     await see(use);
     equal(await use.getAttribute("aria-checked"), "false");
     equal(await own.locator("kbd", { hasText: "prefix+" }).count(), 0);
@@ -1582,7 +1581,6 @@ export const TERMINAL_WAYS: Ways = {
     await open("/settings/shortcuts");
     // on a busy PC this page comes late
     await see(own.getByText("Next tab", { exact: true }));
-    await own.getByText("More settings").click();
     await see(own.getByText("This PC does not report herdr's keys."));
     await use.click();
     await gone(own.getByText("This PC does not report herdr's keys."));
@@ -2975,7 +2973,8 @@ export const TERMINAL_WAYS: Ways = {
     await leaves(false);
     const size = terminal.sizes.at(-1)!, last = (one: string): Promise<void> => until(() => terminal.sizes.at(-1) === one);
     const other = await page.context().newPage(), choose = async (name: string): Promise<void> => {
-      await other.getByRole("radiogroup", { name: "Terminal display mode" }).getByRole("radio", { name }).click();
+      await other.getByRole("combobox", { name: "Terminal display mode" }).click();
+      await other.getByRole("option", { name, exact: true }).click();
       // the window with the terminal has heard of it
       await page.evaluate("new Promise((done) => setTimeout(done, 200))");
     };
@@ -2986,7 +2985,7 @@ export const TERMINAL_WAYS: Ways = {
     await choose("Fit to screen");
     await last(size);
     // herdr's own window shares it from now on, and not any more
-    const shares = (name: "Separate" | "Use alongside"): Promise<void> => other.getByRole("radiogroup", { name: "herdr window" }).getByRole("radio", { name }).click();
+    const shares = async (name: "Separate" | "Use alongside"): Promise<void> => { await other.getByRole("combobox", { name: "herdr window" }).click(); await other.getByRole("option", { name, exact: true }).click(); };
     await shares("Use alongside");
     await leaves(true);
     await last("alone");
@@ -6313,6 +6312,28 @@ export const TERMINAL_WAYS: Ways = {
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await see(menu.getByText("/home/me/two"));
     await page.mouse.up();
+  } },
+  "the words of a link that lost its address on the way open what the agent said (#8922)": { async walk({ page, pc, open }) {
+    pc.chats.set("pay", talk({ type: "text", text: "Only Chrome is left. The [Mac screen](https://mac.example/) still asks, and so does docs/guide.md." }));
+    const terminal = pc.terminal("pay");
+    terminal.grid = { columns: 40, rows: 20 };
+    // herdr-core paints a screen anew without the targets (herdrdev/herdr-core#460)
+    terminal.print("Only Chrome is left.\r\nThe \x1b[38;5;12mMac screen\x1b[0m still asks\r\n$ ");
+    await page.addInitScript("window.went = []; window.open = (...to) => { window.went.push(to[0]); return null; }");
+    await open(TERMINAL);
+    const row = face(page).locator(".ghostty-row", { hasText: "Mac screen" }).first();
+    await see(row);
+    const went = (): Promise<string[]> => page.evaluate(() => (window as unknown as { went: string[] }).went);
+    await until(async () => {
+      const at = await row.boundingBox(), screen = (await face(page).locator(".xterm-screen").boundingBox())!;
+      const x = screen.x + screen.width * 8.5 / 40, y = at!.y + at!.height / 2;
+      await page.mouse.move(x, y + at!.height * 3);
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.up();
+      return (await went()).length > 0;
+    });
+    equal((await went())[0], "https://mac.example/");
   } },
   "Claude's record and pause signs draw with text presentation while copy and find stay plain": { async walk({ page, pcs, open }) {
     const terminal = pcs.get("mini")!.terminal("flag");

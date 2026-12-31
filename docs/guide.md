@@ -153,6 +153,8 @@ Its PID and log live under `HERDR_PLUGIN_STATE_DIR`. For persistent settings (se
 
 ### Uninstall
 
+This takes off an install on herdr. For one on herdr-core, with no herdr, follow [INSTALL.md](../INSTALL.md#uninstall).
+
 On Windows the actions end in `-windows` (`devswha.ovis.stop-windows`). Where `install.ps1` set herdr to start at your sign-in, remove that too, only when it is the installer's (the Ovis app's **Remove** takes away its own); herdr keeps running: `$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'; if ("$((Get-ItemProperty $run -Name Ovis -ErrorAction SilentlyContinue).Ovis)" -like '*\ovis\start-herdr.ps1"') { Remove-ItemProperty $run -Name Ovis }`.
 
 ```bash
@@ -268,13 +270,14 @@ once, when that work's turn ends.
 
 | | |
 | --- | --- |
-| **Read the conversation** | Prompts and Markdown answers (links, code blocks, tables). Each turn's commands, edits and progress are folded into one **Worked** row. Copy an answer as Markdown or plain text. A picture opens in a full-screen viewer to zoom, pan, copy or download. |
+| **Read the conversation** | Prompts and Markdown answers (links, code blocks, tables). Each turn's commands, edits and progress are folded into one **Worked** row. Copy an answer as Markdown or plain text. In a wide window a line beside the chat for each of your messages shows where you are and leads there. A picture opens in a full-screen viewer to zoom, pan, copy or download. |
 | **Follow the plan** | A supported todo-tool call folds into the turn's **Worked** row like any tool. While the agent works, **Plan** at the message box says how many steps are done, and opened, lists them all. |
 | **Drop into the real terminal** | libghostty on the live pane: full-screen TUIs, raw keys and herdr's scrollback, shared with your own herdr TUI. Drag to select and it is copied on release, unless herdr's `[ui] copy_on_select` is off; Ctrl+C copies a selection instead of interrupting. In an OpenCode pane hold Shift (Option on a Mac) to select in Ovis rather than in OpenCode. **Quote in message**, shown while text is selected, adds the selection to that pane's chat draft. |
 | **Type a password** | When the last visible line is a familiar password, SSH passphrase or PIN request, both views show a **Password or PIN** field. It hides what you type, sends it straight to the terminal with Enter, and never keeps it in the message queue, drafts or chat history. **Cancel** sends Ctrl+C. It knows a narrow list of English prompts. |
 | **Search** | **Search conversation**, from the pane's menu, finds a word in what you wrote and in the agent's answers. **More → Find in terminal** or Mod+Shift+F searches the terminal. On herdr-core it searches the output loaded on your device and moves only your view. On herdr TUI it moves the shared viewport. |
 | **Find a pane on any PC** | **Search Ovis**, atop the sidebar (Mod+Shift+K), narrows the list on all connected PCs at once by PC, workspace, branch, pull request, tab, folder, pane title or agent. **Settings** has a search of its own. |
 | **See each PC's load** | The status bar shows the selected PC's CPU, memory and fullest disk; click it for details. Turn it off in **Settings → PCs & devices → More → PC load in the status bar**. |
+| **Keep the PC awake** | While an agent works, or somebody uses Ovis on a device, the PC does not fall asleep by itself, and for a minute after. Its screen still turns off; closing the lid, or sending it to sleep yourself, still does that. On battery it sleeps as usual unless you turn on **Also on battery**, which holds down to 20%. Turn it off in **Settings → PCs & devices → More → Keep this PC awake while agents work**, which also says how it stands now. Linux needs `systemd-inhibit`, or GNOME's or KDE's own helper; a server that nobody is logged in to may not be allowed it. In WSL it is not offered, as Windows puts the PC to sleep there. |
 | **Answer prompts** | Approval, question and plan menus become cards. Tap an option, or type its number in the composer. The server checks that the menu is still current before answering. |
 | **Compose** | `/` commands and `@` file mentions, any file or image up to 32 MB attached by path, and a draft per pane. [Send a follow-up](#send-a-follow-up) while the agent works. `/resume` opens **Earlier sessions…**. |
 | **Follow every agent** | Live Working / Needs you / Done / Ready / Background status for all panes, and alerts when an agent needs input, finishes, stops on an error or its terminal ends. A plain shell that ends alerts nobody. |
@@ -285,6 +288,7 @@ once, when that work's turn ends.
 | **Manage sessions** | Start an agent in a folder you type or pick with **Browse**, add a tab (as herdr's prefix+c), rename and reorder workspaces (drag a row; Alt+Up/Down on a focused one). |
 | **Start agents again after a restart** | A restart of the PC, herdr or herdr-core ends every agent. Ovis then says how many it stopped, with **Restore all**, **Choose…** and **Not now**. A restore starts the same agent new in its own pane and folder. It never reopens a conversation by itself: pick one with **Earlier sessions…**. |
 | **Work in a worktree** | A workspace row's **⋯** menu offers **New worktree**, which checks a branch out as a git worktree and opens it as a workspace, named after its first message until you change the name (one made without a message takes the name of its first agent's conversation, unless you turn off **Settings → Appearance → Name worktrees after their conversation**), and **Open worktree…**. **Delete worktree checkout…** deletes the folder but keeps the branch; a checkout with unsaved changes asks a second time. |
+| **Go on after a usage limit** | Where a chat ends with a usage limit whose time is known, **Go on when it resets** has the agent told to continue two minutes after that, once. **Settings → Usage → Go on after a usage limit** does so at every limit that lasts up to a day, with no page open and nothing to press; it is off until you turn it on. The chat says when, with **Cancel**. Nothing is said where somebody has written since, the agent asks something, or words stand in its line. Known for Claude Code signed in with a plan, Codex, and Pi with a ChatGPT account. |
 | **Watch your plan limits** | Beside the Settings gear, how much of each AI subscription signed in on your connected PCs is left, or used. See [Subscription usage](#subscription-usage). |
 | **Make it yours** | English, Korean, Japanese or Simplified Chinese. Dark, light or system mode, with a dark theme and a light theme picked from Codex (the default), Amber, Charcoal, Catppuccin and Tokyo Night, or imported from a [theme file](themes.md) of colors (a Base16 scheme works as it is); density, fonts and sizes, Enter behavior and thinking visibility. |
 
@@ -332,8 +336,9 @@ is on this PC, or on another computer that this PC reaches over SSH without a pa
 be a Mac or run Linux.
 
 1. Open **Settings → Browser → My browsers**, press **Connect**, and choose the browser and the computer. Ovis puts nothing on it.
-2. The Chrome there shows its store: add **Playwright Extension**, by Microsoft. Choose no tab in the window
-   that opens next, and press **Allow** in it.
+2. The Chrome there shows its store: add **Playwright Extension**, by Microsoft. In Aside an ad for Chrome
+   may cover the button **Add to Aside**: dismiss that first. Choose no tab in the window that opens next, and
+   press **Allow** in it.
 3. Tell an agent to do something "in my Chrome" or "in my Aside", and answer **Yes**. An agent may also ask for it by
    itself, where a task needs your sign-ins. Ovis asks once for each conversation, or
    once for each turn where it cannot tell the agent's conversations apart. After a restart of Ovis it asks
@@ -534,7 +539,8 @@ An Ovis window in use on any device holds back alerts: one in front, with a key,
 minutes. They go out about ten seconds after the last such window was left, hidden or no longer used. A question, a
 finish or an error goes out after five minutes in any case; that a terminal ended does not, as you were there all along.
 A finish is not sent once you opened its pane, or touched a key or the pointer in the window that shows it. An open
-window itself says nothing of a terminal that ends after a short turn, unless **Any turn finished** is on. Each pane
+window itself says nothing of a terminal that ends after a short turn, unless **Turn finished** is on
+**Every turn** under **Settings → Alerts**. Each pane
 keeps one alert: a new one replaces its last.
 
 An agent that another agent gave a task (`ovis sdk`, **tasks**) alerts you of its questions and errors, not of its finish:
@@ -1132,8 +1138,8 @@ See [Access and safety](#access-and-safety) for who can connect to the app.
 Full chat history needs the agent's own session file. Check that the agent runs in a herdr pane on this PC (or on an added PC) and has already written its first message. Agents without a native reader always get the terminal-text view, and the Terminal view always works.
 
 You can switch to **Chat** without setting up a Codex status line or entering a session ID.
-If Ovis cannot identify the saved conversation, Chat shows the questions and replies it can recognize in the pane's recent terminal output.
-This view can miss older messages, formatting, and tool output. Choose **Open Terminal** to check the active conversation before sending.
+If Ovis cannot identify the saved conversation, Chat shows the text of the pane's terminal, and a line above it says why.
+This view can miss older messages, formatting, and tool output. Choose **See the terminal** in that line to check the active conversation before sending.
 Chat switches back to the saved conversation automatically when Ovis can identify it.
 
 Codex chooses its own background server by default. Several panes can share it. **Earlier sessions** keeps the original `codex resume` command.

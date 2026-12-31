@@ -25,6 +25,21 @@ function Step({ n, is, title, children }: { n: number; is: number; title: string
     <div className="flex min-w-0 flex-1 flex-col gap-1.5 pt-0.5"><b className={`text-sm font-semibold ${is > 0 ? "text-dim" : "text-strong"}`}>{title}</b>{is === 0 && <div className="flex gap-2 text-xs leading-relaxed text-dim">{children}</div>}</div>
   </li>;
 }
+/** What they have to find there, drawn: a window with the button in it. The words beside it say the same. */
+function Drawn({ n, press, children }: { n?: number; press: string; children?: ReactNode }) {
+  return <span className="pointer-events-none flex min-w-0 flex-1 basis-44 select-none flex-col overflow-hidden rounded-md border border-hair bg-frame" aria-hidden="true">
+    <span className="flex h-4 flex-none items-center gap-1 border-b border-hair bg-well px-1.5">{[0, 1, 2].map((dot) => <span key={dot} className="size-1.25 rounded-full bg-line-strong" />)}</span>
+    <span className="flex flex-1 flex-col justify-between gap-2 p-2.5">
+      <span className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-strong">{children}</span>
+      <span className="flex items-center justify-end gap-1.5">
+        {n !== undefined && <span className="grid size-4 flex-none place-items-center rounded-full bg-key text-2xs font-semibold text-strong tabular-nums">{n}</span>}
+        <span data-press="" className="min-w-0 rounded-full bg-primary px-2.5 py-1 text-2xs font-semibold text-on-primary">{press}</span>
+      </span>
+    </span>
+  </span>;
+}
+/** Words of that window that nobody has to read. */
+const Line = ({ wide }: { wide: string }) => <span className={`h-1.25 rounded-full bg-key ${wide}`} />;
 const Spins = ({ size = 14 }: { size?: number }) => <LoaderCircle size={size} className="mt-px flex-none animate-spin text-accent" aria-hidden="true" />;
 
 type Computer = ChromeComputers["computers"][number];
@@ -192,8 +207,18 @@ export function ConnectChrome({ pc, begun, onClose }: { pc: PcView; begun: OwnCh
       </div> : <>
         <ol className="flex flex-col gap-2">
           <Step n={1} is={0 - at} title={t.reach(mine.name)}><Spins /><span>{t.reaches}</span></Step>
-          <Step n={2} is={1 - at} title={t.extension}><span>{its((keep) => t.extensionHow(keep(mine.name)))}</span></Step>
-          <Step n={3} is={2 - at} title={t.allow}><span>{its((keep) => t.allowHow(keep(mine.name)))}</span></Step>
+          <Step n={2} is={1 - at} title={t.extension}><span className="flex min-w-0 flex-1 flex-col gap-2.5">
+            <span>{its((keep) => t.extensionHow(keep(mine.name)))}</span>
+            <span className="flex flex-wrap gap-2">
+              <Drawn n={1} press={its(() => t.store)}>Playwright Extension<Line wide="w-3/5" /></Drawn>
+              <Drawn n={2} press={t.confirms}><Line wide="w-4/5" /><Line wide="w-3/5" /></Drawn>
+            </span>
+            {(one?.browser ?? mine.browser) !== undefined && <span>{its(t.covered)}</span>}
+          </span></Step>
+          <Step n={3} is={2 - at} title={t.allow}><span className="flex min-w-0 flex-1 flex-col gap-2.5">
+            <span>{its((keep) => t.allowHow(keep(mine.name)))}</span>
+            <span className="flex"><Drawn press="Allow"><Line wide="w-4/5" /><Line wide="w-3/5" /><Line wide="w-2/3" /></Drawn></span>
+          </span></Step>
         </ol>
         {only}
       </>}
@@ -250,7 +275,7 @@ export function WhichBrowser({ pc }: { pc: PcView }) {
     </Found>
   </div>;
   return <section data-group="which-browser" data-found={found ? "" : undefined} tabIndex={-1} className="flex min-w-0 flex-col gap-2 outline-none">
-    <h2 className="px-4.25 text-xs font-semibold tracking-[.06em] text-dim">{t.guide}</h2>
+    <h2 className="px-4 text-xs font-semibold text-dim">{t.guide}</h2>
     {found ? <Sought.Provider value={[]}>{cards}</Sought.Provider> : cards}
   </section>;
 }
@@ -282,10 +307,10 @@ export function OwnChromes({ pc, watchOnly }: { pc: PcView; watchOnly: boolean }
   const asksEnd = (one: OwnChrome | null): void => { setFailed(false); setEnds(one); };
   const addButton = !watchOnly && all.length > 0 && <button type="button" className={`${BTN_GHOST} text-xs`} disabled={pc.connection !== "live"} onClick={() => setConnects({ begun: null })}><Plus size={14} aria-hidden="true" />{t.connect}</button>;
   return <Card group="own-chrome" title={t.title} count={all.length > 0 ? all.length : undefined} tools={addButton}>
-    {all.length === 0 && <Row icon={AppWindow} label={t.start} note={t.what}>{!watchOnly && <button type="button" className={BTN_PRIMARY} disabled={pc.connection !== "live"} onClick={() => setConnects({ begun: null })}>{t.connect}</button>}</Row>}
+    {all.length === 0 && <Row label={t.start} note={t.what}>{!watchOnly && <button type="button" className={BTN_PRIMARY} disabled={pc.connection !== "live"} onClick={() => setConnects({ begun: null })}>{t.connect}</button>}</Row>}
     {all.map((one) => {
       const pendingStep = !isConnected(one) && one.is !== "stopped";
-      return <Row key={one.id} icon={AppWindow} keywords={pendingStep ? named(one.browser, () => t.waits[one.is as keyof typeof t.waits]) : undefined}
+      return <Row key={one.id} keywords={pendingStep ? named(one.browser, () => t.waits[one.is as keyof typeof t.waits]) : undefined}
         label={<span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span>{named(one.browser, (keep) => t.on(keep(one.name)))}</span>
           {one.profile && <Badge>{t.profile(one.profile)}</Badge>}
@@ -310,7 +335,7 @@ export function OwnChromes({ pc, watchOnly }: { pc: PcView; watchOnly: boolean }
       </Row>;
     })}
     {/* a card shows no tools while something is looked for */}
-    {sought && all.length > 0 && !watchOnly && <Row icon={Plus} label={t.start}><button type="button" className={BTN} disabled={pc.connection !== "live"} onClick={() => setConnects({ begun: null })}>{t.connect}</button></Row>}
+    {sought && all.length > 0 && !watchOnly && <Row label={t.start}><button type="button" className={BTN} disabled={pc.connection !== "live"} onClick={() => setConnects({ begun: null })}>{t.connect}</button></Row>}
     {failed && !ends && <AlertBox message={t.notDone} />}
     {connects && <ConnectChrome pc={pc} begun={connects.begun} onClose={() => setConnects(null)} />}
     {/* nothing closes there while nobody reaches it */}

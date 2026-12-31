@@ -4,7 +4,7 @@ export const agentsWords: AgentsSettingsWords = {
   loading: "読み込み中…", tryAgain: "再試行", cancel: "キャンセル", apply: "適用", copy: "コピー", copied: "コピーしました",
   default: "既定", reset: "リセット", off: "オフ", custom: "カスタム", offline: "オフライン",
   pcOffline: (pc) => `${pc} に接続できません。この PC がオフラインの間は、変更を保存できません。`,
-  scopeNewSessions: (pc) => `${pc} に保存され、すべてのデバイスに反映されます。Ovis で新しく始めるセッションから適用され、実行中のエージェントは変わりません。`,
+  scopeNewSessions: "すべてのデバイスで、Ovis から新しく始めるセッションに適用されます。実行中のエージェントは変わりません。",
   scopeAllDevices: (pc) => `${pc} に保存され、すべてのデバイスに反映されます。`,
   agents: {
     onThisPc: "この PC", pcPicker: "PC", checkAgain: "もう一度確認", checking: "確認中…",
@@ -47,6 +47,7 @@ export const agentsWords: AgentsSettingsWords = {
     invalidModel: "空白を含まないモデル名を 1 つ入力してください。", notInstalled: "未インストール", signedOut: (agent) => `${agent} にサインインするとモデルが表示されます`,
   },
   usage: {
+    goOn: "使用量上限のリセット後に続ける", goOnNote: "上限でターンが終わったエージェントに、リセットの 2 分後、続けるよう一度だけ伝えます。", goOnDesc: "その間にだれかがメッセージを送った場合や、上限が 1 日より長く続く場合は伝えません。いつ続けるかはチャットに表示され、そこでキャンセルできます。",
     planLimits: "プランの使用量を表示", planLimitsDesc: "プランの上限をメーターで表示し、すべてのデバイスに反映されます。「使用量」は使った割合を、「残量」は残っている割合を表示し、「オフ」はメーターを隠します。",
     used: "使用量", remaining: "残量", readFrom: "使用量の取得元 PC", readFromDesc: "接続中の PC の使用量を 1 つにまとめて表示するか、PC を 1 台だけ選びます。オフラインの PC は最後に報告した使用量を表示し、削除した PC の代わりにはこの PC を使います。",
     allPcs: "すべての PC", thisPc: "この PC", limitShown: "表示する上限", limitShownDesc: "メーターに最初に表示する上限を、週次の上限と 5 時間のセッションの上限から選びます。その上限がないアカウントでは、最も早く尽きそうな上限を表示します。",

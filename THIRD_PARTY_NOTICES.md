@@ -250,6 +250,11 @@ Copyright (c) 2026 goat-si contributors
   `packages/secret-redaction/src/spans.ts`
 - `packages/wire/secret-rules.ts` <- `packages/secret-redaction/rules.json`
 - `packages/wire/secrets.fixture.json` <- `packages/secret-redaction/fixtures.json`
+- `packages/api/goes-on.ts` <- `crates/goat2-host-ports/src/thread_actions/timers_state.rs`,
+  `crates/goat2-host-core/src/thread_actions/timers.rs`
+- `apps/host/services/power/keep-awake.ts`, `apps/host/platform/awake-hold.ts` <-
+  `crates/goat2-host-kit/src/keep_awake.rs`, `crates/goat2-host-kit/src/keep_awake/`
+- `apps/host/platform/power-source.ts` <- `crates/goat2-host-kit/src/power.rs`
 
 ## T3 Code
 
@@ -320,7 +325,8 @@ carried along by app.ovis.sh and the phone apps, for PCs that still run it.
   `src/components/useSendTimings.ts`, `src/components/useShownConversation.ts` <-
   `apps/web/src/components/chat/timelineScrollAnchoring.ts`,
   `apps/web/src/components/chat/MessagesTimeline.tsx`
-- `src/lib/chatMinimap.ts`, `src/components/ChatMinimap.tsx` <-
+- `src/lib/chatMinimap.ts`, `src/components/ChatMinimap.tsx`, `apps/web/client/chat/map.tsx`,
+  `apps/web/client/chat/ticks.ts` <-
   `apps/web/src/components/chat/MessagesTimeline.logic.ts`,
   `apps/web/src/components/chat/timelineMinimapItems.ts`
 - `src/lib/userMessageFold.ts`, `src/components/ChatTurn.tsx` <-
@@ -2188,10 +2194,11 @@ EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ## The new client's Markdown and code
 
 The new client (`apps/web/client`) reads an agent's Markdown with [marked](https://github.com/markedjs/marked) 18.4.4, under
-the license printed in full under "marked" below, and
-[marked-cjk-friendly](https://github.com/tats-u/markdown-cjk-friendly) 0.1.4, under the MIT license printed above, with this
-copyright notice: `Copyright (c) 2024 Tatsunori Uchino, and authors and contributors of original packages`. It colours code
-with [@speed-highlight/core](https://github.com/speed-highlight/core) 2.2.3, which is in the public domain (CC0 1.0).
+the license printed in full under "marked" below. Where bold words may begin and end beside a letter of Korean, Japanese or
+Chinese follows the rules of [markdown-cjk-friendly](https://github.com/tats-u/markdown-cjk-friendly), under the MIT license
+printed above, with this copyright notice: `Copyright (c) 2024 Tatsunori Uchino, and authors and contributors of original
+packages`. It colours code with [@speed-highlight/core](https://github.com/speed-highlight/core) 2.2.3, which is in the public
+domain (CC0 1.0).
 
 ## PDF.js
 
