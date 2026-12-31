@@ -471,8 +471,9 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   async function isInside(workspace: string, repository: string): Promise<void> {
     // one that was opened a moment ago is not in the list yet
     if (!worksIn(workspace)) await list.news();
-    const folder = worksIn(workspace);
-    if (!folder || !(await repositoriesIn(folder)).some(({ path }) => path === repository)) throw new Error(`${repository} is no Git repository of this workspace`);
+    const folder = worksIn(workspace), own = list.all().entities.find((one) => one.kind === "workspace" && one.id === workspace) as Workspace | undefined;
+    // one that is in a repository itself has that, and none beside or below it
+    if (!folder || own?.repo || !(await repositoriesIn(folder)).some(({ path }) => path === repository)) throw new Error(`${repository} is no Git repository of this workspace`);
   }
   async function worktrees(workspace: string | null, repository: string | null): Promise<Response> {
     if (!workspace || !runtime.worktrees) return failure(400, "invalid", "Say of which workspace");
