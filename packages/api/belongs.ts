@@ -216,7 +216,7 @@ export function askedOf(calls: readonly string[], part: string): string | undefi
 }
 
 /** A key to the terminal that is whole. */
-const KEY = /\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|[\]_X^][^\x07\x1b]*(?:\x07|\x1b\\)|P[^\x1b]*\x1b\\|[\x20-\x2f]*[\x30-\x7e])/g;
+const ESC = "\x1b", BELL = "\x07", KEY = new RegExp(String.raw`${ESC}(?:\[[0-?]*[ -/]*[@-~]|[\]_X^][^${BELL}${ESC}]*(?:${BELL}|${ESC}\\)|P[^${ESC}]*${ESC}\\|[ -/]*[0-~])`, "g");
 /** The lines of what a call was given, as omp draws them: as they are, since 19 without the keys to the terminal in them, before that of each only what follows its last carriage return, or all of it as JSON on one row. */
 function drawnOf(given: Readonly<Record<string, unknown>>): string[][] {
   const lines: string[] = [], flat = JSON.stringify(given, (_, value: unknown) => { if (typeof value !== "string") return value; lines.push(...value.split(/\r?\n/)); return value.replace(/\s+/g, " "); });

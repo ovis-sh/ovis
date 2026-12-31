@@ -27,7 +27,7 @@ const WORDS = ["ls -la", "curl https://example.invalid/x", "# see the notes", ";
 const written = (signs: readonly string[], most: number): fc.Arbitrary<string> => fc.tuple(fc.constantFrom(...WORDS), fc.array(fc.oneof(fc.constantFrom(...WORDS), fc.constantFrom(...signs)), { maxLength: most }), fc.constantFrom(...WORDS)).map(([first, all, last]) => [first, ...all, last].join(""));
 
 /** What of these words nobody sees: a joiner, or a sign that chooses between two looks, belongs to the letter or sign before it. */
-const hiddenIn = (words: string): string[] => words.replace(/(?<=[^\x00-\x7f]|[#*\d](?=\ufe0f\u20e3))[\u200c\u200d\p{Variation_Selector}]|[\n\t]/gu, "").match(/[\p{Cc}\p{Zl}\p{Zp}\ufff9-\ufffb\p{Bidi_Control}\p{Default_Ignorable_Code_Point}]/gu) ?? [];
+const hiddenIn = (words: string): string[] => words.replace(/(?<=\P{ASCII}|[#*\d](?=\ufe0f\u20e3))[\u200c\u200d\p{Variation_Selector}]|[\n\t]/gu, "").match(/[\p{Cc}\p{Zl}\p{Zp}\ufff9-\ufffb\p{Bidi_Control}\p{Default_Ignorable_Code_Point}]/gu) ?? [];
 /** As it was before each such sign stood there by its number, but for blanks, by which a terminal wraps. */
 const was = (words: string): string => words.replace(/⟨U\+([\dA-F]{4,6})⟩/g, (_, code: string) => String.fromCodePoint(parseInt(code, 16))).replace(/[ \n]+/g, "");
 const wordsOf = ({ text, about, command, topic, options, screen }: Question): string[] => [text, about, command, topic, ...options.flatMap(({ label, detail }) => [label, detail]), screen?.text].flatMap((words) => words ?? []);
@@ -48,7 +48,7 @@ it("a question shows each sign that nobody sees, or that turns words around, by 
     expect([about, hiddenIn(about)]).toEqual([about, []]);
     expect(was(about)).toBe(command.replaceAll(" ", ""));
     // between the words of a screen, and not in what gives them a colour
-    const { agent, screen } = dialogs.get(name)!, parts = screen.split(/(\x1b\[[\d;:]*m)/);
+    const { agent, screen } = dialogs.get(name)!, parts = screen.split(/(\p{Cc}\[[\d;:]*m)/u);
     for (const [at, sign] of places) { const part = 2 * (at % Math.ceil(parts.length / 2)), here = at % (parts[part]!.length + 1); parts[part] = parts[part]!.slice(0, here) + sign + parts[part]!.slice(here); }
     const question = await look(agent, parts.join(""));
     expect((question ? wordsOf(question) : []).filter((words) => hiddenIn(words).length > 0)).toEqual([]);

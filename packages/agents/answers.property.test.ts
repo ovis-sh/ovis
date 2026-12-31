@@ -29,9 +29,9 @@ function rowsOf(lines: readonly string[], labels: readonly string[]): number[] |
 }
 /** Which row the pointer is at, and by which signs that is seen; none where it is at none of them, or only a colour tells. */
 function pointerIn(heads: readonly string[]): { at: number; signs: Signs } | null {
-  const at = heads.findIndex((head, row) => [...head].some((sign, column) => SIGNS.test(sign) && heads.every((other, one) => one === row || other[column] === " " || other[column] === "○"))), others = heads.filter((_, row) => row !== at);
+  const at = heads.findIndex((head, row) => head.split("").some((sign, column) => SIGNS.test(sign) && heads.every((other, one) => one === row || other[column] === " " || other[column] === "○"))), others = heads.filter((_, row) => row !== at);
   if (at < 0) return null;
-  return { at, signs: [...heads[at]!].flatMap((is, column) => { const not = others[0]![column]; return not !== undefined && not !== is && !/\d/.test(is) && others.every((head) => head[column] === not) ? [{ column, is, not }] : []; }) };
+  return { at, signs: heads[at]!.split("").flatMap((is, column) => { const not = others[0]![column]; return not !== undefined && not !== is && !/\d/.test(is) && others.every((head) => head[column] === not) ? [{ column, is, not }] : []; }) };
 }
 const dialogs = new Map(recordings().flatMap(({ agent, file, result }): [string, Recorded][] => {
   if (!/\.(?:txt|ansi)$/.test(file) || !agent.press) return [];

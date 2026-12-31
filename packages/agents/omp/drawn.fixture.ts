@@ -57,7 +57,7 @@ function short(details: readonly string[], version: Version): string {
   return omits ? `${row} …` : row;
 }
 /** What it leaves out of that without a sign: 18.13 all of a line before its last carriage return and each key to a terminal (`sanitizeDisplayLines`), 19.9 such keys that are whole (`stripEscapes`). What is left of others no terminal draws. */
-const KEY = /\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|[\]_X^][^\x07\x1b]*(?:\x07|\x1b\\)|P[^\x1b]*\x1b\\|[\x20-\x2f]*[\x30-\x7e])/g, UNDRAWN = /[\0-\x08\x0b-\x1f\x7f-\x9f]/g;
+const ESC = "\x1b", BELL = "\x07", KEY = new RegExp(String.raw`${ESC}(?:\[[0-?]*[ -/]*[@-~]|[\]_X^][^${BELL}${ESC}]*(?:${BELL}|${ESC}\\)|P[^${ESC}]*${ESC}\\|[ -/]*[0-~])`, "g"), UNDRAWN = /(?![\t\n])\p{Cc}/gu;
 const cleaned = (text: string, version: Version): string => text.split(/\r?\n/).map((line) => (version === "18" ? Bun.stripANSI(line.slice(line.lastIndexOf("\r") + 1)) : line.replace(KEY, "")).replace(UNDRAWN, "").replaceAll("\t", "   ")).join("\n");
 /** What omp says of a call whose tool has no words for that (`formatApprovalArguments`): JSON, but each line of a longer text on a row of its own. */
 export function argumentsOf(value: unknown): string {
