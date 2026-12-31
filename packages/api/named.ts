@@ -141,19 +141,20 @@ const isWorktree = async (folder: string, entries: readonly Dirent[]): Promise<b
 async function walked(folder: string, worktrees: boolean): Promise<string[]> {
   const files: string[] = [], over = Date.now() + WALK.ms;
   // the nearer ones first, and what is left of one after its turn comes behind the others: they would have none beside thousands of files
-  const turns: { below: string; deep: number; left?: { files: Dirent[]; folders: Dirent[] } }[] = [{ below: "", deep: 0 }];
+  const turns: { below: string; deep: number; own?: { files: Dirent[]; folders: Dirent[] }; from?: number }[] = [{ below: "", deep: 0 }];
   async function walk(): Promise<void> {
-    for (const { below, deep, left } of turns) {
-      if (files.length >= WALK.files || Date.now() > over) return;
-      let own = left;
+    for (const turn of turns) {
+      const { below, deep, from = 0 } = turn, left = WALK.files - files.length, to = from + WALK.share;
+      if (left <= 0 || Date.now() > over) return;
+      let { own } = turn;
       if (!own) {
         const entries = await entriesOf(join(folder, below));
         if (!worktrees && below && await isWorktree(join(folder, below), entries)) continue;
         own = { files: entries.filter((entry) => entry.isFile()), folders: deep + 1 < WALK.deep ? entries.filter((entry) => entry.isDirectory() && !SKIPPED.has(entry.name)) : [] };
       }
-      files.push(...own.files.slice(0, WALK.share).map(({ name }) => below + name));
-      turns.push(...own.folders.slice(0, WALK.share).map(({ name }) => ({ below: `${below}${name}/`, deep: deep + 1 })));
-      if (Math.max(own.files.length, own.folders.length) > WALK.share) turns.push({ below, deep, left: { files: own.files.slice(WALK.share), folders: own.folders.slice(WALK.share) } });
+      files.push(...own.files.slice(from, Math.min(to, from + left)).map(({ name }) => below + name));
+      turns.push(...own.folders.slice(from, to).map(({ name }) => ({ below: `${below}${name}/`, deep: deep + 1 })));
+      if (Math.max(own.files.length, own.folders.length) > to) turns.push({ below, deep, own, from: to });
     }
   }
   await Promise.race([walk(), Bun.sleep(WALK.ms * 2)]);

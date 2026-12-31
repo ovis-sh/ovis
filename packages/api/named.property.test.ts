@@ -10,6 +10,11 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), "named-"))), real = promise
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const entry = (name: string, isFolder: boolean): Dirent => ({ name, isDirectory: () => isFolder, isFile: () => !isFolder }) as Dirent;
+/** What a disk tells of a folder at once: `copied` counts the entries that are taken out of it into another list. */
+class Told extends Array<Dirent> {
+  static copied = 0;
+  override slice(from?: number, to?: number): Dirent[] { const some = super.slice(from, to); Told.copied += some.length; return some; }
+}
 /** The folder of the pane, and what the disk tells of each folder below it: more than any test should write. `took`: the milliseconds that it needs for one. */
 let folder = "", tells: (below: string) => Dirent[] = () => [], took = 0, now = 1_000_000, reads = 0, isRepository = false;
 const spies: { mockRestore: () => void }[] = [];
@@ -67,6 +72,31 @@ it("finds a file by its name alone, whatever lies beside the folders that it is 
       [["docs", "design"], [{ at: 0, of: "folders", count: 25_000, isFirst: true }], false],
       [["docs", "design"], Array.from({ length: 40 }, () => ({ at: 0, of: "files", count: 5_100, isFirst: true })), false],
     ],
+  });
+});
+
+it("goes through 20,000 files at most, however they lie, and through a folder at the cost of its size alone (#1284)", async () => {
+  /** The files whose names it has asked for. */
+  const seen = new Set<string>(), file = (at: string, name: string): Dirent => Object.defineProperty(entry(name, false), "name", { get: () => { seen.add(`${at}/${name}`); return name; } });
+  await fc.assert(fc.asyncProperty(fc.integer({ min: 0, max: 250 }), fc.array(fc.constantFrom(1, 99, 100, 101, 9_950, 20_000, 25_000), { minLength: 1, maxLength: 4 }), fc.integer({ min: 0, max: 5_000 }), async (loose, crowds, folders) => {
+    [folder, isRepository, took] = [root, false, 0];
+    let all = loose, told = 0;
+    tells = (below) => {
+      const n = Number(/^crowd-(\d+)$/.exec(below)?.[1] ?? NaN), files = below === "" ? loose : crowds[n] ?? 0, lies = below === "" ? [...crowds.map((_, n) => entry(`crowd-${n}`, true)), ...FOLDERS.slice(0, folders)] : [];
+      if (below !== "") all += files;
+      told += files + lies.length;
+      return Told.from([...lies, ...MANY.slice(0, files).map((_, n) => file(below, `page-${n}.txt`))]);
+    };
+    seen.clear();
+    Told.copied = 0;
+    now += 60_000;
+    expect(await named("wanted.md")).toBeNull();
+    // each folder is read before the bound is reached, as there are few and each has its turn
+    expect(seen.size).toBe(Math.min(20_000, all));
+    expect(Told.copied).toBeLessThanOrEqual(told);
+  }), {
+    numRuns: 40,
+    examples: [[1, [20_000], 0], [0, [25_000], 0], [250, [25_000, 25_000], 5_000]],
   });
 });
 
