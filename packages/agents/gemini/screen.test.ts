@@ -134,5 +134,5 @@ it("tells which command its open list has chosen, by the ground of that row, and
   expect([open, Bun.stripANSI(open), moved].map((screen) => ["clear", "compress", "clean"].map((name) => takes(screen, name, false)))).toEqual([[1, 0, 0], [1, 0, 0], [0, 1, 0]]);
   const running = { folder: "/none", processes: [], session: null };
   expect(await Promise.all(["compact", "exit", "model", "nobodys"].map((name) => hasRow(name, running, true)))).toEqual(["own", "own", "own", null]);
-  expect(takes(open, "exit", true)).toBeNull();
+  expect([takes(open, "exit", true), takes(open, "home/me/plan.pdf", false)]).toEqual([null, null]);
 });

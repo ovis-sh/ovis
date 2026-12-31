@@ -279,9 +279,9 @@ export function queued(screen: Screen): number {
   return from < 0 ? 0 : those.reduce((sum, line) => sum + Number(/^ {4}\.\.\. \(\+(\d+) more\)$/.exec(line)?.[1] ?? 1), 0);
 }
 
-/** `Agent.takes`. The chosen row alone has a ground. One that it has by any name runs by that, whatever row is chosen: the list shows its first name only. */
+/** `Agent.takes`. The chosen row alone has a ground. One that it has by any name runs by that, whatever row is chosen: the list shows its first name only. A path opens none, but a foot of somebody's own may look like one. */
 export function takes(screen: Screen, name: string, isWhole: boolean): number | null {
-  if (isWhole || !covers(screen)) return null;
+  if (isWhole || name.includes("/") || !covers(screen)) return null;
   const rows = screen.split(/\r?\n/).slice(linesOf(screen).findLastIndex((line) => /^▀{8,}$/.test(line)) + 1).map(cells), chosen = rows.find((row) => row.some(({ char, back }) => char.trim() && back)) ?? rows[0]!;
   return Number(isNamed(/^ *(\S*)/.exec(chosen.map(({ char }) => char).join(""))![1]!, name, false));
 }
