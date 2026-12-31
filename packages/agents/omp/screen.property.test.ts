@@ -92,10 +92,10 @@ test("whatever keys omp was given, an answer on its approval card does what it s
 
 test("in a pane so low that only the end of a dialog of omp's is in sight its line is not free, and under a question that was answered it is (#NEW)", () => {
   const all = [join(import.meta.dir, "recordings"), join(import.meta.dir, "../../../apps/host/fixtures")].flatMap((folder) => readdirSync(folder).filter((name) => /\.(?:txt|ansi)$/.test(name) && (/^omp-/.test(name) || folder.endsWith("recordings"))).map((name) => [name, readFileSync(join(folder, name), "utf8").trimEnd().split(/\r?\n/)] as const));
-  const boxes = all.flatMap(([name, rows]) => { const end = rows.findLastIndex((row) => /^(?:╰─+╯|\+-+\+)$/.test(Bun.stripANSI(row).trimEnd())); return end < 0 ? [] : [{ name, rows, end }]; });
-  // as long as something of it is in sight that can be chosen, or a key for that. An answered one has neither
-  const last = ({ rows, end }: { rows: readonly string[]; end: number }): number => rows.findLastIndex((row, at) => at < end && /^[│|] (?:[❯>\uf054] \S| {2}Submit +[│|]$|.*(?:⎋|\bEsc\b|\u{f12b7}|\S (?:choose|approve|deny)\b))/iu.test(Bun.stripANSI(row).trimEnd()));
-  expect(boxes.filter((box) => last(box) >= 0).length).toBeGreaterThan(90);
+  const boxes = all.flatMap(([name, rows]) => { const end = rows.findLastIndex((row) => /^(?:╰─+╯|\+-+\+)$/.test(Bun.stripANSI(row).trimEnd())); return end < 0 ? [] : [{ name, rows, end }, { name: `${name}, bare`, rows: rows.map((row, at) => at > end ? row.replace(/(?<=^\ue0b6? )[❓\uf059?] \d+s \S /u, "") : row), end }]; });
+  // as long as something of it is in sight that can be chosen, or a key for that, and in omp 19 as long as the status says that a form waits, which two of its presets leave out. An answered one has none of these
+  const last = ({ rows, end }: { rows: readonly string[]; end: number }): number => rows.findLastIndex((row, at) => (at < end ? /^[│|] (?:[❯>\uf054] \S| {2}Submit +[│|]$|.*(?:⎋|\bEsc\b|\u{f12b7}|\S (?:choose|approve|deny)\b))/iu : /^\ue0b6? [❓\uf059?] \d+s /u).test(Bun.stripANSI(row).trimEnd()));
+  expect(boxes.filter((box) => last(box) >= 0).length).toBeGreaterThan(180);
   for (const box of boxes) for (let from = 0; from <= (last(box) < 0 ? box.end : last(box)); from++) expect([box.name, from, omp.input!(box.rows.slice(from).join("\n"))]).toEqual([box.name, from, omp.input!(box.rows.join("\n"))]);
 });
 

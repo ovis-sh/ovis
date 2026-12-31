@@ -222,6 +222,8 @@ const CLOSES = /⎋|\bEsc\b|\u{f12b7}/iu;
 const hasKeys = (box: Box): boolean => /^(?:Ask|Allow tool|Custom answer)\b/.test(box.title) || CLOSES.test(box.parts.at(-1)!.at(-1) ?? "") || (!box.title && box.parts.flat().some((row) => POINTED.test(row) || row === "  Submit" || CLOSES.test(row)));
 /** Its status begins with omp's own sign, another one in each of its three sets, behind the frame of a box or the round end of a band. */
 const SIGN = /^(?:[╭+][─-]+|\ue0b6)? *(?:π|\u{f0d57}|pi(?=[ -]))/u;
+/** In its place omp 19 has another one while a form of it waits, which may be over what is in sight, or hidden: it has the keys all the same. */
+const WAITS = /^(?:[╭+][─-]+|\ue0b6)? *[❓\uf059?](?:-\S+)? \d+[smh]\b/u;
 /** The faint colour that this has while it rests: a hint has it too, and all that omp proposes. */
 function faintIn(row: readonly Cell[] = []): string | undefined {
   const sign = SIGN.exec(row.map(({ char }) => char).join(""))?.[0];
@@ -242,7 +244,8 @@ function rowsOn(screen: Screen): string[] | null {
   const words = (row: readonly Cell[]) => row.map(({ char }) => char).join("").trimEnd(), lines = all.map(words), list = listAt(lines);
   const rows = all.filter((_, at) => !isListed(lines[at]!, at, list)), at = lineOn(rows.map(words));
   if (!at || endsOver(lines, at.top)) return null;
-  const isUnder = at.to === rows.length, from = isUnder ? at.top + 1 : at.from, faint = faintIn(rows.at(isUnder ? at.top : -1));
+  const isUnder = at.to === rows.length, from = isUnder ? at.top + 1 : at.from, status = rows.at(isUnder ? at.top : -1)!, faint = faintIn(status);
+  if (WAITS.test(words(status))) return null;
   const isPlain = isUnder && /^\+-/.test(words(rows[at.from] ?? []));
   const own = rows.slice(from, at.to).map((row) => words(faint ? row.filter(({ color }) => color !== faint) : row).replace(isPlain ? PLAIN_EDGES : EDGES, isPlain ? "$1$2" : "$1$2$3"));
   // the hint is no word of theirs: it has another colour than the blanks before it
