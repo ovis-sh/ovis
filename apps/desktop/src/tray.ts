@@ -6,7 +6,7 @@ import { toneNow, trayIcon, type Tone } from "./icons.ts";
 import type { Words } from "./words.ts";
 
 export const WIDTH = 360;
-const LEAST = 120, MOST = 640, GAP = 6;
+const LEAST = 120, MOST = 720, GAP = 6;
 /** The page did not come: it is asked for again after so long, as Ovis may be starting anew. */
 const AGAIN_MS = [1_000, 3_000, 10_000];
 /** An Ovis from before the small window has another page there, which never says that it is drawn. */

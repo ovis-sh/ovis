@@ -75,7 +75,7 @@ function Window({ all, outbox, drafts, read, app, tray }: Given) {
   const waiting = places.filter((place) => groupOf(place) === "blocked"), others = (["done", "working"] as const).flatMap((group) => places.filter((place) => groupOf(place) === group));
   /** The one whose question is unfolded: the first, until somebody chooses another. */
   const [chosen, choose] = useState<string>(), open = waiting.find((place) => keyOf(place) === chosen) ?? waiting.find(({ pc, pane }) => questionIn(pc, pane.id)) ?? waiting[0];
-  const [version, setVersion] = useState<string | null>(null), awake = useAwake(), box = useRef<HTMLDivElement>(null);
+  const [version, setVersion] = useState<string | null>(null), awake = useAwake(), box = useRef<HTMLDivElement>(null), foot = useRef<HTMLDivElement>(null);
   useEffect(() => tray.onUpdate(setVersion), [tray]);
   useEffect(() => {
     const close = ({ key, isComposing }: KeyboardEvent): void => { if (key === "Escape" && !isComposing) tray.hide(); };
@@ -83,11 +83,11 @@ function Window({ all, outbox, drafts, read, app, tray }: Given) {
     return () => removeEventListener("keydown", close);
   }, [tray]);
   // out of sight nothing is drawn, and its height is asked for all the same: the window is to come up as high as it has to be
-  const height = useRef(0), measure = (): void => { const now = Math.ceil(box.current!.getBoundingClientRect().height); if (now !== height.current) tray.fits(height.current = now); };
+  const height = useRef(0), measure = (): void => { const now = Math.ceil(box.current!.getBoundingClientRect().height + foot.current!.getBoundingClientRect().height); if (now !== height.current) tray.fits(height.current = now); };
   useLayoutEffect(measure);
   useEffect(() => {
     const grown = new ResizeObserver(measure);
-    grown.observe(box.current!);
+    for (const part of [box.current!, foot.current!]) grown.observe(part);
     return () => grown.disconnect();
   }, []);
   /** What is behind a link is for the large window, or for a browser. */
@@ -99,7 +99,8 @@ function Window({ all, outbox, drafts, read, app, tray }: Given) {
     if (link.origin === location.origin) app.show(link.pathname + link.search + link.hash); else window.open(link.href, "_blank", "noopener");
   };
   const row = "flex min-h-8.5 w-full items-center gap-2 rounded-md px-3 text-left text-sm text-strong hover:bg-hover";
-  return <div className="h-full overflow-y-auto overscroll-contain bg-pop text-text" onClickCapture={lead}><div ref={box} className="flex flex-col py-2">
+  // what the app itself does stays in sight, however much there is above it
+  return <div className="flex h-full flex-col bg-pop text-text" onClickCapture={lead}><div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:thin]"><div ref={box} className="flex flex-col pt-2">
     {waiting.length > 0 ? <section className="flex flex-col gap-1" aria-label={t.groups.blocked}>
       <h1 className="flex gap-1.5 px-4 pt-1 pb-1 text-xs font-semibold text-blocked">{t.groups.blocked}<span className="tabular-nums">{waiting.length}</span></h1>
       {waiting.map((place) => <Waits key={keyOf(place)} place={place} many={many} open={place === open} choose={() => choose(keyOf(place))} outbox={outbox} drafts={drafts} />)}
@@ -110,7 +111,8 @@ function Window({ all, outbox, drafts, read, app, tray }: Given) {
         <span className="min-w-0 flex-1 truncate">{place.pane.title}</span><small className="flex-none text-xs text-dim">{t.groups[groupOf(place)]}</small></a></li>)}
       {others.length > MOST_OTHERS && <li><a href="/" className={`${row} pl-9 text-dim`}>{WORDS.more(others.length - MOST_OTHERS)}</a></li>}
     </ul>}
-    <div className="mx-3 mt-1.5 border-t border-hair empty:hidden">{awake && <awake.AwakeSwitch own={own} watchOnly={own.watch} />}</div>
+  </div></div><div ref={foot} className="flex-none pt-1.5 pb-2">
+    <div className="mx-3 border-t border-hair empty:hidden">{awake && <awake.AwakeSwitch own={own} watchOnly={own.watch} />}</div>
     <footer className="mx-1.5 mt-1.5 border-t border-hair pt-1.5">
       {version !== null && <button type="button" className={`${row} font-semibold`} onClick={() => tray.update()}>{WORDS.update(version)}</button>}
       <button type="button" className={row} onClick={() => app.show()}>{WORDS.open}</button>

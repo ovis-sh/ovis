@@ -10,8 +10,8 @@ it("stands under a sign at the top and over one at the bottom, and all of it on 
   expect(placeOf({ x: 1700, y: 1040, width: 24, height: 24 }, windows, 300)).toEqual({ x: 1712 - WIDTH / 2, y: 1032 - 300 - 6, width: WIDTH, height: 300 });
   expect(placeOf({ x: 1890, y: 1040, width: 24, height: 24 }, windows, 300).x).toBe(1920 - WIDTH - 6);
   // a second screen, to the left of the first
-  expect(placeOf({ x: -30, y: 0, width: 24, height: 24 }, { x: -1280, y: 0, width: 1280, height: 720 }, 9_000)).toEqual({ x: -WIDTH - 6, y: 30, width: WIDTH, height: 640 });
-  expect(placeOf({ x: 10, y: 0, width: 24, height: 24 }, { x: 0, y: 24, width: 800, height: 300 }, 640).height).toBe(288);
+  expect(placeOf({ x: -30, y: 0, width: 24, height: 24 }, { x: -1280, y: 0, width: 1280, height: 900 }, 9_000)).toEqual({ x: -WIDTH - 6, y: 30, width: WIDTH, height: 720 });
+  expect(placeOf({ x: 10, y: 0, width: 24, height: 24 }, { x: 0, y: 24, width: 800, height: 300 }, 9_000).height).toBe(288);
 });
 
 it("replaces itself only where it can, and by the way that it came", () => {
