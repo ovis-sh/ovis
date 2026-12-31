@@ -66,6 +66,7 @@ it("finds the script of an agent behind whatever options node, bun and Python ha
     [[{ told: null, front: [], one: { id: "claude", is: "code", argv: ["python3", "-", "/usr/bin/claude"] } }]],
     [[{ told: "claude", front: [["sh", "start.sh"]], one: { id: "claude", is: "typed to", argv: ["claude", "--append-system-prompt", "serve"] } }]],
     [[{ told: "claude", front: [["sh", "start.sh"]], one: { id: "codex", is: "typed to", argv: ["codex", "resume", "exec"] } }]],
+    [[{ told: "codex", front: [["sh", "start.sh"]], one: { id: "codex", is: "typed to", argv: ["codex", "resume", "serve"] } }]],
     [[{ told: "claude", front: [["sh", "start.sh"]], one: { id: "claude", is: "typed to", argv: ["claude", "--", "--acp"] } }]],
     [[{ told: "hermes", front: [["nvim"]], one: { id: "hermes", is: "fed", argv: [...installed, "acp"] } }]],
   ] });
