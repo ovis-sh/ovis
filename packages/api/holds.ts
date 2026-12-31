@@ -99,7 +99,9 @@ export function proposes(screen: string, line: string, words: string): boolean {
   if (at < 0 || !own || looks.every((look) => look === own)) return false;
   const typed = Array.from(line.trimEnd());
   for (let left = looks.length - 1 - looks.findLastIndex((look) => look !== own); left > 0 && typed.length > 0;) left -= of(typed.pop()!).length;
-  return holds(typed.join(""), words);
+  const rest = typed.join("");
+  // it goes on with a word: what stands behind a blank in the same row, or behind the sign of a paste, somebody typed
+  return !/(?:\S[^\S\n]+|\]\s*)[!-/:-@[-`{-~]*$/.test(rest) && holds(rest, words);
 }
 
 const rulesIn = (rows: readonly string[]): number[] => rows.flatMap((row, at) => /^─{8,}/.test(Bun.stripANSI(row)) ? [at] : []);

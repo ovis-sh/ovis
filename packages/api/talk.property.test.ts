@@ -156,7 +156,8 @@ const shown = {
   // as Gemini writes one that is there
   mentioned: (paste: string, path: string): Held => ({ paste: paste.replace(path, `@${path.replaceAll(" ", "\\ ")}`) }),
   not: (paste: string, path: string): Held => ({ paste: paste.replace(path, "") }), "behind the shell's sign": (paste: string, path: string): Held => ({ paste: paste.replace(path, "[Image #1]"), before: "!" }), "with another paste": (paste: string, path: string): Held => ({ paste: `${paste.replace(path, "")}\nand\nthree\nmore rows`, before: "[Image #1] " }),
-}, WRONG = ["not", "behind the shell's sign", "with another paste"];
+  "with words between": (paste: string, path: string): Held => ({ paste: paste.replace(path, ""), before: "[Image #1] zz " }), "with words behind": (paste: string, path: string): Held => ({ paste: paste.replace(path, ""), before: "[Image #1] ", behind: " and one more" }),
+}, WRONG = ["not", "behind the shell's sign", "with another paste", "with words between", "with words behind"];
 it("sends a picture whose path the agent has taken for a sign, beside a long text too, and nothing where that has another size or shows neither of them (#8910)", async () => {
   type How = keyof typeof pictured; type Shown = keyof typeof shown;
   const how = fc.constantFrom(...Object.keys(pictured) as How[]), path = fc.constantFrom(PICTURE, "/home/me/My Shop/the shot.heic", "/home/me/shop/a-tour.mp4"), lengthy = [...["Line ", "src/page-", "img/page-"].map((begins) => rowsOf(30, (at) => `${begins}${at}${begins === "img/page-" ? ".png" : ".ts"}`)), long], view: View = { columns: 100, rows: 45, over: [] };
@@ -176,7 +177,7 @@ it("sends a picture whose path the agent has taken for a sign, beside a long tex
   }), { examples: (["beside", "numbered", "below", "within"] as const).flatMap((how): [string, How, string, string, Shown][] => [
     ["codex 0.180.0", how, "", "/home/me/My Shop/the shot.heic", "in its place"], ["claude 2.1.358", how, "Fix the login", "/home/me/shop/a-tour.mp4", "in its place"], ["claude 2.1.358", how, "Fix the login", PICTURE, "in its place"], ["claude 2.1.358", how, "Fix the login", PICTURE, "not"],
     ["claude 2.1.358", how, "!important", PICTURE, "in its place"], ["claude 2.1.358", how, "!important", PICTURE, "behind the shell's sign"], ["gemini 0.74.1", how, "", "/home/me/My Shop/the shot.heic", "mentioned"], ["omp 19.4.5 at work", how, "안녕하세요", PICTURE, "in its place"],
-    ...["claude 2.1.358", "pi 1.4.0", "codex 0.180.0"].flatMap((of) => lengthy.flatMap((words) => (["before", "before, without its row", "with another paste"] as const).map((what): [string, How, string, string, Shown] => [of, how, words, what === "before" && how === "beside" ? "/home/me/shop/a-tour.mp4" : PICTURE, what]))),
+    ...["claude 2.1.358", "pi 1.4.0", "codex 0.180.0", "opencode 2.2.2"].flatMap((of) => lengthy.flatMap((words) => (["before", "before, without its row", "with another paste", "with words between", "with words behind"] as const).map((what): [string, How, string, string, Shown] => [of, how, words, what === "before" && how === "beside" ? "/home/me/shop/a-tour.mp4" : PICTURE, what]))),
   ]) });
 });
 
@@ -190,9 +191,10 @@ const SIGNS = ["!", "&", "/", "$", "#"] as const, signed = Object.fromEntries(SI
 /** What else a line may hold in that moment: such a sign, or words that somebody typed there too, other ones, a part of ours, or none. */
 const others = {
   ...signed, "a sign within": (paste: string): Held => ({ paste: `${paste.slice(0, paste.length / 2)}!${paste.slice(paste.length / 2)}` }), "a picture": (paste: string): Held => ({ paste, behind: " [Image #1]" }),
-  before: (paste: string): Held => ({ paste, before: "half a thought " }), behind: (paste: string): Held => ({ paste, behind: " and one more" }), another: (): Held => ({ paste: "Something else that nobody here sent" }),
+  before: (paste: string): Held => ({ paste, before: "half a thought " }), behind: (paste: string): Held => ({ paste, behind: " and one more" }), "right behind": (paste: string): Held => ({ paste, behind: "x" }), "a file behind": (paste: string): Held => ({ paste, behind: " @a/file" }), another: (): Held => ({ paste: "Something else that nobody here sent" }),
   longer: (paste: string): Held => ({ paste: `${paste}\nand\nthree\nmore rows` }), "a part": (paste: string): Held => ({ paste: paste.slice(0, paste.length / 2) }), "its end": (paste: string): Held => ({ paste: paste.slice(paste.length / 2) }), "without its first rows": (paste: string): Held => ({ paste: paste.split("\n").slice(2).join("\n") }), nothing: (): undefined => undefined,
 };
+const lengthy = rowsOf(30, (at) => `Line ${at} of a text that is long enough to be folded`);
 /** Its end may read like the sign of a paste, and have the size of ours by chance. */
 const SIGN = /^\[paste[^\]]*\]$/i;
 it("sends nothing where the line of an agent holds anything but those words, as far as that is in sight or the terminal has it stored (#8910)", async () => {
@@ -200,7 +202,8 @@ it("sends nothing where the line of an agent holds anything but those words, as 
     const drawing = drawingOf(of), kept = (paste: string): string => stored(drawing, view, others[other](paste));
     let isSeen = true;
     const typed = await typedFor(drawing.agent, text, drawn(drawing, view), (paste) => {
-      const held = others[other](paste), screen = drawn(drawing, view, held), line = held && drawing.line(held, view), rows = line?.all ?? line?.rows ?? [], text = read(rows.join(""));
+      // a program may give a file that it knows a look of its own. In Kimi's line only what it proposes has one
+      const held = others[other](paste), screen = drawn(drawing, view, held).replace(drawing.agent === "kimi" ? "" : " @a/file", (file) => file && `\x1b[0;38;2;1;2;3m${file}\x1b[0m`), line = held && drawing.line(held, view), rows = line?.all ?? line?.rows ?? [], text = read(rows.join(""));
       // so much of the same end is all that is known of words without room, but not where the program tells that no row is out of sight. Of their signs only the first ones count, or all where they have few letters
       const agent = agentOf(drawing.agent)!, isWhole = !agent.mayHide && (agent.written?.(screen) ?? null) !== null, isEnd = SIGN.test(rows.join(" ").trim()) || (read(paste).endsWith(text) && (text === read(paste) || (!isWhole && (text.length >= 40 || rows.length >= 3)))), isSame = other in signed ? line?.cut && !line.all : other === "a sign within" ? read(paste).length >= 6 : isEnd || (COUNTED.test(paste) && /\d chars/.test(screen));
       isSeen = sized(screen + kept(paste)) !== sized(drawn(drawing, view, { paste }) + stored(drawing, view, { paste })) && !(line && isSame);
@@ -212,8 +215,8 @@ it("sends nothing where the line of an agent holds anything but those words, as 
   }), { numRuns: 230, examples: [["claude 2.1.358", SMALL, much(30), "before"], ...["claude 2.1.358", "agy 1.6.3", "devin 3000.18.13", "muse 1.5.5"].flatMap((of) => [[of, SMALL, much(60), "before"] as [string, View, string, "before"], ...(["!", "&"] as const).flatMap((sign): [string, View, string, typeof sign][] => [[of, SMALL, much(31), sign], [of, SMALL, `${sign}${much(31)}`, sign], [of, SMALL, much(60), sign]])]), ["claude 2.1.358", SMALL, asked, "behind"], ["opencode 2.2.2", SMALL, asked, "longer"],
     // two rows of its end, or few letters
     ["omp 18.14.0", HIGH, "one\ntwo\nthree\nfour", "its end"], ["omp 18.14.0", HIGH, "Look at the page where somebody logs in, and say what is wrong with it there", "its end"],
-    // of each agent
-    ...AGENTS.flatMap(({ id }) => DRAWINGS.find(({ agent }) => agent === id) ?? []).flatMap((one) => ([["Fix the login", "before"], ["Fix the login", "its end"], ["Do not delete anything.\nOnly tell me what this does:\nLine 1 of it\nLine 2 of it\nLine 3 of it", "without its first rows"], ["!important in the style sheet, please look", "!"], ["a = b", "a sign within"]] as const).map(([text, other]): [string, View, string, typeof other] => [nameOf(one), HIGH, text, other]))] });
+    // of each agent, also with a text that all of them fold who fold any
+    ...AGENTS.flatMap(({ id }) => DRAWINGS.find(({ agent }) => agent === id) ?? []).flatMap((one) => ([["Fix the login", "before"], ["Fix the login", "its end"], ["Do not delete anything.\nOnly tell me what this does:\nLine 1 of it\nLine 2 of it\nLine 3 of it", "without its first rows"], ["!important in the style sheet, please look", "!"], ["a = b", "a sign within"], ["Fix the login", "a file behind"], [lengthy, "before"], [lengthy, "behind"], [lengthy, "right behind"]] as const).map(([text, other]): [string, View, string, typeof other] => [nameOf(one), HIGH, text, other]))] });
 });
 
 /** Those that draw every row of their line: in a low terminal the first ones leave it at the top. */
@@ -224,8 +227,8 @@ it("sends nothing along that somebody typed before our words, in a pane of any h
   await fc.assert(fc.asyncProperty(fc.constantFrom(...leaving), pane, sent, before, async (of, view, text, before) => {
     const drawing = drawingOf(of), types = (held: (paste: string) => Held): Promise<string[]> => typedFor(drawing.agent, text, drawn(drawing, view), (paste) => drawn(drawing, view, held(paste)), { kept: (paste) => stored(drawing, view, held(paste)) });
     expect([await types((paste) => ({ paste })), await types((paste) => ({ paste, before }))]).toEqual([["words", "enter"], ["words"]]);
-    // one is nearly as long as what is asked of the terminal
-  }), { numRuns: 60, examples: [...leaving.map((of): [string, View, string, string] => [of, SMALL, much(60), "zz "]), ["devin 3000.18.13", SMALL, rowsOf(995, (at) => `line ${at}`), "zz "]] });
+    // some have a rule themselves, and one is nearly as long as what is asked of the terminal
+  }), { numRuns: 60, examples: [...leaving.flatMap((of): [string, View, string, string][] => [[of, SMALL, much(60), "zz "], [of, SMALL, `${much(20)}\n${"─".repeat(30)}\n${much(33)}`, "zz "]]), ["devin 3000.18.13", SMALL, rowsOf(995, (at) => `line ${at}`), "zz "]] });
   // and of a longer one the beginning is nowhere: it goes all the same
   const drawing = drawingOf("devin 3000.18.13"), low = (paste: string): string => drawn(drawing, SMALL, { paste });
   expect(await typedFor("devin", rowsOf(1_002, (at) => `line ${at}`), drawn(drawing, SMALL), low, { kept: (paste) => stored(drawing, SMALL, { paste }) })).toEqual(["words", "enter"]);
@@ -253,12 +256,15 @@ it("finds words before ours in what the terminal of a real low pane has stored, 
   }
 });
 
-it("sends a message where a program may show it in a way that nobody has seen: its end alone, or one of its first signs otherwise (#8910)", async () => {
+it("sends a message where a program may show it in a way that nobody has seen: its end alone, one of its first signs otherwise, or in the next row what it proposes (#8910)", async () => {
   const view: View = { columns: 60, rows: 30, over: [] }, shows = async (of: string, text: string, paste: string): Promise<string[]> => { const drawing = drawingOf(of); return await typedFor(drawing.agent, text, drawn(drawing, view), () => drawn(drawing, view, { paste })); };
   const text = rowsOf(9, (at) => `Row ${at} of it`), end = text.split("\n").slice(-6).join("\n");
   // Pi says so where it has no room, these two were never seen like that
   for (const [of, ...typed] of [["agy 1.6.3", "words", "enter"], ["devin 3000.18.13", "words", "enter"], ["pi 1.4.0", "words"]] as const) expect([of, ...await shows(of, text, end)]).toEqual([of, ...typed]);
   for (const sign of "%'+<^_~|") expect([sign, await shows("pi 1.4.0", `${sign} at the front of a message`, "at the front of a message")]).toEqual([sign, ["words", "enter"]]);
+  // the rest of our last word, which omp proposes while it works
+  const works = drawingOf("omp 19.4.5 at work"), next = (paste: string): string => drawn(works, view, { paste }).replace(/\x1b\[[\d;]*ming\b/, "\n   $&");
+  expect([next("Fix the login").includes("\n   \x1b"), await typedFor("omp", "Fix the login", drawn(works, view), next)]).toEqual([true, ["words", "enter"]]);
 });
 
 /** The line that somebody has given to the shell, or to Devin's cloud, as it was recorded: what stands there gives way to our words. For gjc the name of a mode is put into a recorded line, with and without the letter that it stands for. */
