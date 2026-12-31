@@ -114,23 +114,28 @@ it("gives a terminal the size of its window again with a press of the mouse, whe
     const line = lineOf(first, fit), socket = Socket.last, { sizes } = socket;
     try {
       socket.greets();
-      let room = first, wants = fit === "always", has: Grid | null = null;
+      /** `asked`: for the size of the window, and no screen has come since. */
+      let room = first, wants = fit === "always", has: Grid | null = null, asked = true;
       for (const step of [...steps, "press" as const]) {
         const { length } = sizes;
         if (step === "press") {
+          const asks: boolean = wants && !asked && !same(has, room);
           line.pressed();
-          expect(sizes.slice(length)).toEqual(wants && !same(has, room) ? [{ type: "size", ...room, wish: expect.any(Number) }] : []);
-        } else if ("has" in step) socket.shows(has = step.has, step.yours);
+          expect(sizes.slice(length)).toEqual(asks ? [{ type: "size", ...room, wish: expect.any(Number) }] : []);
+          asked ||= asks;
+        } else if ("has" in step) { socket.shows(has = step.has, step.yours); asked = false; }
         else if ("room" in step) line.room(room = step.room);
         else {
           wants = step.chooses === "fit";
-          if (wants) line.size(room); else if (step.chooses === "own") line.own(); else line.alone();
+          if (wants) { line.size(room); asked = true; } else if (step.chooses === "own") line.own(); else line.alone();
         }
       }
     } finally { line.close(); }
   }), { examples: [
     // a shell on herdr-core asks for no mouse: nothing of the press goes there by itself
     [{ columns: 120, rows: 40 }, "always", [{ has: { columns: 50, rows: 20 }, yours: false }, "press"]],
+    // a phone has just been told to give it its own, and is tapped for the keyboard
+    [{ columns: 50, rows: 20 }, "alone", [{ has: { columns: 120, rows: 40 }, yours: false }, { chooses: "fit" }, "press"]],
   ] });
 });
 

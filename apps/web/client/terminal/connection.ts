@@ -140,8 +140,8 @@ export class TerminalConnection {
   /** One word at a time is timed: when it went out, and how many bytes its answer counts at least. */
   #asked: { at: number; bytes: number } | undefined;
   #takes: number | undefined;
-  /** The size of the last whole screen, which this viewer has made (`yours`) or somebody else. */
-  #has: { grid: Grid; yours: boolean } | undefined;
+  /** The size of the last whole screen, which this viewer has made (`yours`) or somebody else. `asked`: that of this window was asked for since. */
+  #has: { grid: Grid; yours: boolean; asked?: true } | undefined;
 
   /** null: somebody here gave the size back. */
   #fit: "always" | "alone" | null;
@@ -311,6 +311,7 @@ export class TerminalConnection {
     this.#fit = "always";
     this.#wish++;
     this.#sized();
+    if (this.#has) this.#has.asked = true;
   }
   /** The terminal is to have the size it has without this viewer. */
   own(): void {
@@ -325,7 +326,7 @@ export class TerminalConnection {
     this.#sized();
   }
   /** Somebody pressed the mouse there: a terminal that somebody else gave another size has that of this window again, as with a key. A program that asks for no mouse is not told of it, and so nor is the PC. */
-  pressed(): void { if (this.#fit === "always" && !same(this.#has?.grid ?? null, this.grid)) this.size(this.grid); }
+  pressed(): void { if (this.#fit === "always" && this.#has && !this.#has.asked && !same(this.#has.grid, this.grid)) this.size(this.grid); }
   /** What this viewer has room for. The terminal gets it where it has its size from here. */
   room(grid: Grid): void {
     this.grid = grid;
