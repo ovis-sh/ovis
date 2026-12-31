@@ -11694,7 +11694,7 @@ export const WAYS: Ways = {
     await until(async () => (await working()).join() === ["재시도 테스트", "환불 단추 만들기", "--retry 옵션"].join());
   } },
 
-  "a menu's entries show the hand of what can be pressed, not the bar of text": { size: { width: 1280, height: 900 }, async walk({ page, open }) {
+  "a menu's entries show the hand of what can be pressed, not the bar of text (#8990)": { size: { width: 1280, height: 900 }, async walk({ page, open }) {
     await open("/pane/pay");
     await page.locator(".agents").getByRole("button", { name: /^Sort agents/ }).click();
     const entries = page.getByRole("menuitem");
