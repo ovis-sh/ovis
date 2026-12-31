@@ -77,21 +77,23 @@ const named = (pane: number, name: string): string => `${"─".repeat(pane - Bun
 /**
  * Claude's panel of changes, as high as the pane. Recorded are one with a line at its edge (2.1.303) and one with a blank there (2.1.319), and with both a `✕` ends one of its
  * first rows, which the line may do without. `more`: rows of the pane under Claude's last one. `room`: so much wider than its words its part is. `off`: a terminal draws a sign of
- * that row one column wider than it is measured, or narrower, and all behind it stands elsewhere.
+ * that row one column wider than it is measured, or narrower, and all behind it stands elsewhere. `paint`: its code has a colour that stands on the screen too, as that of what
+ * somebody types.
  */
-interface Panel { line: boolean; closes: number; wide: number; code: string[]; more: number; room: number; off: { row: number; by: number } | null }
-function beside(screen: string, { line, closes, wide, code, more, room, off }: Panel): string {
+interface Panel { line: boolean; closes: number; wide: number; code: string[]; more: number; room: number; paint: number | null; off: { row: number; by: number } | null }
+function beside(screen: string, { line, closes, wide, code, more, room, paint, off }: Panel): string {
+  const colors = [...new Set(screen.split("\x1b[").flatMap((part) => /^(38;[\d;]+|3[0-7]|9[0-7])m/.exec(part)?.[1] ?? []))], color = paint === null || colors.length === 0 ? "" : `\x1b[${colors[paint % colors.length]}m`;
   const rows = [...rowsOf(screen), ...Array<string>(more).fill("")], own = Math.max(...rows.map(width)) + (rows.some((row) => ACROSS.test(plain(row))) ? 0 : room), first = line ? closes : closes % 3;
   return rows.map((row, at) => {
     const beside = at === first ? "✕".padStart(wide) : at === off?.row ? " 12 +let sum = 0;" : first < 3 && at < first ? "" : upTo(code[at % code.length]!, wide);
-    return `${row}\x1b[0m${" ".repeat(Math.max(0, own - width(row) + (at === off?.row ? off.by : 0)))}${line ? "│" : " "}${beside}`;
+    return `${row}\x1b[0m${" ".repeat(Math.max(0, own - width(row) + (at === off?.row ? off.by : 0)))}${line ? "│" : " "}${color}${beside}\x1b[0m`;
   }).join("\n");
 }
 /** What stands in such a panel: code, what is about it, and what reads like a part of Claude's own. */
 const like = ["❯ 1. Yes", "  2. No", " ❯ 3. Type something else", " Do you want to proceed?", "  Ask · Database", " Esc to cancel · Tab to amend", "  enter to select · esc to cancel", "↑ 5 more lines", " ↑ 5 more lines", "+3 more options", "  Planning: /home/me/plan.md", "Waiting for your answer · fn+↓ to scroll",
   "─".repeat(90), "▔".repeat(20), "╌".repeat(90), "──────────── my-session ─", " my-session ─", "▔▔▔▔ stop hook problem ▔", "123 +// ──── Tests ────", "│ one │ two │", "✕", "❯ ", "  2 shells still running", "2 tasks", "Continuing shortly", "Interrupted · What should Claude do instead?", "✻ Working… (9s · ↓ 3 tokens)", "1 file changed +2          source: Current ▾", "+5 files edited before this session (show)"];
 const code = fc.oneof(fc.constant(""), fc.constantFrom(...like), line, fc.tuple(fc.nat({ max: 999 }), fc.string({ unit: fc.constantFrom("a", "x", "=", ">", "{", "}", " ", "\"", "│", "─", "❯", "…", "+", "-", "한", "🎉"), maxLength: 40 })).map(([number, text]) => ` ${number} +${text}`));
-const panel: fc.Arbitrary<Panel> = fc.record({ line: fc.boolean(), closes: fc.nat({ max: 3 }), wide: fc.integer({ min: 20, max: 100 }), code: fc.array(code, { minLength: 1, maxLength: 12 }), more: fc.nat({ max: 3 }), room: fc.nat({ max: 3 }), off: fc.constant(null) });
+const panel: fc.Arbitrary<Panel> = fc.record({ line: fc.boolean(), closes: fc.nat({ max: 3 }), wide: fc.integer({ min: 20, max: 100 }), code: fc.array(code, { minLength: 1, maxLength: 12 }), more: fc.nat({ max: 3 }), room: fc.nat({ max: 3 }), paint: fc.option(fc.nat({ max: 30 })), off: fc.constant(null) });
 const changes = ["1 file changed +2 -1", "src/cart.ts", "  12 + const total = 0;", "❯ 1. Yes"];
 
 test("a question of Claude's beside its panel of changes is the same as without that, with the same keys, or the terminal's where nothing tells how wide its own part is, and never has a word of the panel in it (#1984)", () => {
@@ -118,18 +120,24 @@ test("a question of Claude's beside its panel of changes is the same as without 
     expect(now).toEqual(asked);
     for (const { id } of now?.options ?? []) expect([id, claude.press!(screen, { options: [id], text: null })]).toEqual([id, claude.press!(alone, { options: [id], text: null })]);
   }), { numRuns: 250, examples: [...["2.1.340-ask-one-50.ansi", "2.1.340-ask-multi-120.ansi", "2.1.357-ask-in-plan-45.ansi", "2.1.357-ask-in-plan-88.ansi", "2.1.354-approve-write-tall.ansi", "2.1.357-approve-ends-low.ansi", "2.1.352-ask-scrolled-110.txt"].flatMap((name): [string, Panel, Panel["off"]][] => [true, false].map((line) =>
-    [recorded.get(name)!, { line, closes: Number(!line), wide: 70, code: changes, more: 1, room: 0, off: null }, null])),
+    [recorded.get(name)!, { line, closes: Number(!line), wide: 70, code: changes, more: 1, room: 0, paint: null, off: null }, null])),
     // a name in the only rule in sight, and a blank where that seems to end
-    [[" Do you want to proceed?", " ❯ 1. Yes", "   2. Yes, and always allow access to /home/me/shop in this session", "   3. No", " ↑ 15 more lines", " tab to amend · esc to cancel", named(67, "my-session")].join("\n"), { line: false, closes: 0, wide: 70, code: [""], more: 0, room: 0, off: null }, null] satisfies [string, Panel, Panel["off"]]] });
+    [[" Do you want to proceed?", " ❯ 1. Yes", "   2. Yes, and always allow access to /home/me/shop in this session", "   3. No", " ↑ 15 more lines", " tab to amend · esc to cancel", named(67, "my-session")].join("\n"), { line: false, closes: 0, wide: 70, code: [""], more: 0, room: 0, paint: null, off: null }, null] satisfies [string, Panel, Panel["off"]]] });
 });
 
 test("what somebody has written in Claude's line, what stands under that, how long it has worked, how often it was stopped, and whether anybody has said anything yet is the same beside its panel of changes (#1984)", () => {
   const texts = (screen: string): (string | null)[] => [claude.written!(screen), claude.typed!(screen), claude.unsaid!(screen), claude.steady!(screen)].map((text) => text === null ? null : plain(text).replace(/\s+$/gm, "").trimEnd());
   const reads = (screen: string): unknown[] => [claude.input!(screen), claude.suggestion!(screen), claude.background!.shown!(screen), claude.staysPut!(screen), claude.readsNow!(screen, ["Bash"]), claude.turn!(screen), ...texts(screen)];
-  const all = new Map([...recorded].filter(([, screen]) => claude.input!(screen) !== null));
+  // in a theme of one's own what somebody types may have a colour. Over it may lie a list of files, in the grey of Claude's own words, or words that read like one
+  const grey = "38;2;168;168;168", white = "38;2;255;255;255", typed = (words: string, over: string, color: string): string =>
+    ["❯ Look", "", `\x1b[${color}m${over}\x1b[0m`, "─".repeat(90), `❯ \x1b[${white}m${words}\x1b[0m`, "─".repeat(90), `\x1b[${grey}m  ⏵⏵ accept edits on (shift+tab to cycle)\x1b[0m`].join("\n");
+  const more: [string, string][] = [["a draft", typed("run the tests", "● Done", white)], ["a list of files", typed("@", "    + README.md", grey)], ["no list", typed("@", "    + README.md", white)]];
+  expect(more.map(([, screen]) => [claude.input!(screen), claude.turn!(screen)?.open])).toEqual([["draft", false], ["draft", true], ["draft", false]]);
+  const all = new Map([...[...recorded].filter(([, screen]) => claude.input!(screen) !== null), ...more]);
   fc.assert(fc.property(fc.constantFrom(...all.keys()), fc.boolean(), panel, (name, isNamed, panel) => {
     // the rule under it may have the name of the session in it
     const rows = rowsOf(all.get(name)!), at = rows.findLastIndex((row) => /^─{20,}$/.test(plain(row))), alone = (isNamed ? rows.with(at, named(width(rows[at]!), "my-session")) : rows).join("\n");
     expect([name, ...reads(beside(alone, panel))]).toEqual([name, ...reads(alone)]);
-  }), { examples: [["2.1.354-input-draft.ansi", false, { line: false, closes: 0, wide: 90, code: ["─".repeat(90)], more: 0, room: 0, off: null }], ["2.1.354-input-draft.ansi", true, { line: true, closes: 0, wide: 90, code: [""], more: 0, room: 0, off: null }]] });
+  }), { examples: [["2.1.354-input-draft.ansi", false, { line: false, closes: 0, wide: 90, code: ["─".repeat(90)], more: 0, room: 0, paint: null, off: null }], ["2.1.354-input-draft.ansi", true, { line: true, closes: 0, wide: 90, code: [""], more: 0, room: 0, paint: null, off: null }],
+    ["a draft", false, { line: true, closes: 0, wide: 90, code: ["src/cart.ts"], more: 0, room: 0, paint: 0, off: null }]] });
 });

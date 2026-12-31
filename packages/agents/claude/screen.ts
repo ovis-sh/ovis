@@ -289,7 +289,7 @@ function atList(screen: Screen, raw: readonly string[], above: readonly string[]
   const typed = written(screen);
   if (!typed || !/(?:^|\s)@/.test(typed) || input(screen) === "empty") return false;
   if (!screen.includes("\x1b[")) return true;
-  const under = colorsUnder(screen), tints = new Set<string>();
+  const under = colorsOf(screen), tints = new Set<string>();
   return raw.every((line, at) => {
     const shown = within(line, width).filter(({ char }) => char.trim());
     if (shown.length === 0 || shown.some(({ back }) => back)) return false;
@@ -321,6 +321,9 @@ function within(line: string, width: number): Cell[] {
   return cells(line).filter(({ char }) => (column += Bun.stringWidth(char)) <= width);
 }
 
+/** The colours under its box, without those of the panel: code in that may have the one of what somebody types. */
+const colorsOf = (screen: Screen): ReadonlySet<string> => { const { side } = partOf(screen); return colorsUnder(screen, (line) => within(line, side ?? Infinity)); };
+
 /** What an editor beside Claude has selected is told in the box, and is nothing typed. */
 const SIGN = /^❯\s?(?:\[⧉ [^\]]+\])?/;
 export const written = (screen: Screen): string | null => box(screen)?.map((row) => row.map(({ char }) => char).join("")).join("\n").replace(SIGN, "").trim() ?? null;
@@ -344,7 +347,7 @@ function greyIn(screen: Screen): string | null | undefined {
   if (!words) return "";
   let length = 0;
   const all = found.filter(({ char }) => (length += char.length) > from), typed = all.filter(({ char }) => char.trim());
-  const [first, ...rest] = typed, cursor = all.find(({ inverse }) => inverse), under = colorsUnder(screen);
+  const [first, ...rest] = typed, cursor = all.find(({ inverse }) => inverse), under = colorsOf(screen);
   // The cursor is drawn over the first letter of its own words, or nowhere, and somebody may have moved theirs there. In a
   // dark theme they are dim. In a light one, or somebody's own, they have the colour of what stands under the box, and a
   // command that was typed may have the same. Without colours only its hints are known
