@@ -20,7 +20,7 @@ export function leadsTo(link: string): string | null {
   for (const name of NAMES) {
     const named = url.searchParams.get(name)?.trim();
     if (!named) continue;
-    if (named.length > LONGEST || [...named].some(isControl)) return null;
+    if (named.length > LONGEST || Array.from(named).some(isControl)) return null;
     query.set(name, named);
   }
   return query.has("pane") ? `/?${query.toString()}` : null;

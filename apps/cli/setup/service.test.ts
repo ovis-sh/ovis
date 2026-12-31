@@ -46,7 +46,8 @@ it("starts Ovis at sign-in by the system's own service, and says why where the s
   expect(startsAtSignIn(places, {}, runs)).toBe("yes");
 
   const bare = placesOf({ HOME: home() }, "linux");
-  expect(startAtSignIn(bare, "/bin", {}, system((words) => !words.includes("show-environment")).runs)).toContain("systemd");
+  expect(startAtSignIn(bare, "/bin", {}, () => ({ ok: false, out: "" }))).toContain("systemd");
+  expect(startAtSignIn(bare, "/bin", {}, system((words) => !words.includes("show-environment")).runs)).toBe("no");
   expect(existsSync(unitFile(bare, {}))).toBe(false);
   expect(startAtSignIn(placesOf({ HOME: home() }, "darwin"), "/bin", {}, system((words) => !words.includes("bootstrap")).runs)).toBe("no");
 });

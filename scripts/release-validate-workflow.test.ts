@@ -311,7 +311,7 @@ describe("release.yml", () => {
     // pty-sidecar runs beside validate, before the verdict: its two scopes sign the binaries' build
     // provenance (pty-sidecar.yml's attest job) and can create neither a tag nor a release, which
     // take contents: write; so does server-binary-attest, for the server binaries and their signed manifest
-    expect(before).toEqual([["preflight", []], ["validate", []], ["pty-sidecar", ["id-token", "attestations"]], ["server-binary", []], ["server-binary-sign", []], ["server-binary-attest", ["id-token", "attestations"]]]);
+    expect(before).toEqual([["preflight", []], ["validate", []], ["pty-sidecar", ["id-token", "attestations"]], ["server-binary", []], ["server-binary-sign", []], ["server-binary-attest", ["id-token", "attestations"]], ["desktop", []]]);
     expect(release.jobs["pty-sidecar"]!.permissions).toEqual({ contents: "read", "id-token": "write", attestations: "write" });
     expect(writes(publish)).toEqual(["contents"]);
     expect(writes({ permissions: { contents: "write", actions: "read", packages: "none" } })).toEqual(["contents"]);
