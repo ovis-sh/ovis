@@ -6,6 +6,10 @@ import { FRAGMENTS_DIR, fragmentFiles } from "./changelog-fold.ts";
 const GROUP_HEADINGS: Record<SummaryGroup, string> = { new: "New features", improved: "Improvements", fixed: "Bug fixes" };
 // GitHub rejects a longer release body with HTTP 422 (github.com/cli/cli/issues/7705).
 const RELEASE_BODY_LIMIT = 125_000;
+/** Google Play takes no more of each language; the App Store takes 4,000. */
+export const STORE_NOTES_LIMIT = 500;
+/** Neither store lets a text name the phones of the other. */
+const PHONES = /android|iphone|ipad|\bios\b|안드로이드|아이폰|아이패드/i;
 
 /**
  * `fragments` are the files left in changelog.d/: a fragment merged after the release PR folded
@@ -42,7 +46,28 @@ export function releaseNotes(version: string, packageVersion: string, manifest: 
   return [...lists, `[Full changelog for Ovis ${version}](https://github.com/ovis-sh/ovis/blob/v${version}/CHANGELOG.md)`].join("\n\n");
 }
 
-if (import.meta.main) {
+/**
+ * What the App Store and Google Play say is new in the phone apps: the first lines of the release's summary that there is room for.
+ * App Review wants more than "bug fixes" where more than that changed.
+ */
+export function storeNotes(version: string, summaries: string): { en: string; ko: string } {
+  const summary = releaseSummaries(summaries).get(version);
+  const told = (language: "en" | "ko"): string => {
+    let notes = "";
+    for (const line of SUMMARY_GROUPS.flatMap((group) => summary?.[language]?.[group] ?? []).filter((one) => !PHONES.test(one))) {
+      const more = `${notes && `${notes}\n`}• ${line}`;
+      if (more.length > STORE_NOTES_LIMIT) break;
+      notes = more;
+    }
+    if (!notes) throw new Error(`${SUMMARIES_FILE} has no line of ${version} in ${language} that the stores could show`);
+    return notes;
+  };
+  return { en: told("en"), ko: told("ko") };
+}
+
+if (import.meta.main && process.argv[3] === "--stores") {
+  console.log(`store_notes=${JSON.stringify(storeNotes(process.argv[2] ?? "", readFileSync(SUMMARIES_FILE, "utf8")))}`);
+} else if (import.meta.main) {
   console.log(releaseNotes(process.argv[2] ?? "", JSON.parse(readFileSync("package.json", "utf8")).version,
     readFileSync("herdr-plugin.toml", "utf8"), readFileSync("CHANGELOG.md", "utf8"), readFileSync(SUMMARIES_FILE, "utf8"), fragmentFiles(FRAGMENTS_DIR)));
 }
