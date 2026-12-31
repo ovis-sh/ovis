@@ -45,8 +45,10 @@ function permission(box: readonly Cell[][], rows: readonly string[]): Dialog | n
   // It goes no higher than this, and says nothing of what is left out: an empty row there may be one of the command's own. Whether it has room to grow is seen where its keys and all of
   // its foot are in sight, which are below the end of a low pane, and where nobody has it fill the screen: its key says `minimize` then
   const foot = box.slice(at), cut = box.length >= 15 || foot.length < (/ enter /.test(text) ? 2 : 4) || !foot.some((row) => /\bfullscreen\b/.test(words(row)));
+  // of a patch it shows the first file alone (`permissionPresentation`)
+  const file = /^→ Edit ([^]+)$/.exec(title)?.[1]?.replaceAll("\n", "");
   return {
-    asked: { text: title.replace(/^\S+ /, "") || "Permission required", about: about.replace(/^\$ /, "") || null, ...cut ? { cut } : {}, many: false, write: false, options: options(labels) },
+    asked: { text: title.replace(/^\S+ /, "") || "Permission required", about: about.replace(/^\$ /, "") || null, ...cut ? { cut } : {}, ...file ? { alone: file } : {}, many: false, write: false, options: options(labels, file ? [`${file}, …`] : []) },
     ticks: [], own: null, page: String(on),
     keys: labels.map((label, to) => to === on ? "enter" : on < 0 ? label === "Reject" && /fullscreen/.test(words(box.at(-2) ?? []) + text) ? "escape" : null : (to - on + labels.length) % labels.length === 1 ? "right" : "left"),
   };

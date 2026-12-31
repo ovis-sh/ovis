@@ -174,12 +174,14 @@ export class Questions {
       // it is called blocked also for a question that it goes on without
       if (!read) return { state: blocked ? { ...state, status: state.otherwise ?? "working" } : known(state, agent, screen), agent, screen, early, question: null };
       // where the line for messages is there all the same, a key would go into that: no `screen`
-      const { cut, plan, called, left: _left, writing: _writing, ...asked } = read, { command, ...rest } = asked, has = whole !== null && whole.text !== null ? whole : null;
+      const { cut, plan, called, alone, left: _left, writing: _writing, ...drawn } = read, asked = alone ? { ...drawn, options: drawn.options.map((option) => ({ ...option, detail: null })) } : drawn, { command, ...rest } = asked, has = whole && typeof whole.text === "string" ? whole : null;
       // nobody may answer the whole who saw only a part of it, or another whole. A plan is the same one as the terminal draws it, until somebody changes its file
       // What a program leaves out without a sign only the record tells, and where that says nothing for certain the card has what the screen shows
-      const isLost = whole?.text === null || (!has && cut), question = this.#question(pane, { ...first, ends }, has && (cut || has.changed || has.odd || (called && has.only !== (command ?? rest.about))) ? { ...rest, about: [called?.beside, has.text].filter(Boolean).join("\n") || null } : asked), shows = this.#last.get(pane);
+      const isLost = whole?.text === null || (!has && cut), question = this.#question(pane, { ...first, ends }, has && (cut || alone || has.changed || has.odd || (called && has.only !== (command ?? rest.about))) ? { ...rest, about: [called?.beside, has.text].filter(Boolean).join("\n") || null } : asked), shows = this.#last.get(pane);
       if (told && shows) shows.id = question.id;
-      return { state, agent, screen, question: legibly(isUnread(read) || isLost ? { ...question, ...UNREADABLE, ...line ? {} : { screen: this.#screen(pane, question.id, screen) } } : plan && has ? { ...question, about: has.text, plan } : question) };
+      // nobody allows a change from the lock screen that may be of more files than stand there: what stands under an answer keeps it from being a plain yes
+      const its = alone && !has && !whole?.isAll ? { ...question, options: read.options } : question;
+      return { state, agent, screen, question: legibly(isUnread(read) || isLost ? { ...question, ...UNREADABLE, ...line ? {} : { screen: this.#screen(pane, question.id, screen) } } : plan && has ? { ...question, about: has.text, plan } : its) };
     }
     throw new Error(`The status of ${pane} does not rest`);
   }

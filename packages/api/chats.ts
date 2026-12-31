@@ -8,7 +8,7 @@ import { typedByCore } from "../agents/core-notes.ts";
 import { KNOWN } from "../agents/jsonl.ts";
 import { asksWithin, type GoesOn } from "../agents/work.ts";
 import { type Chat, type Detail, type Entry, type Finds, isWord, limitIn, type Runs, type Task, type Work } from "../wire/v1.ts";
-import { askedOf, belongs, holds, isOdd, namedOf, standsIn, without } from "./belongs.ts";
+import { askedOf, belongs, changeOf, holds, isOdd, namedOf, standsIn, without } from "./belongs.ts";
 import { besideFiles } from "./names.ts";
 import { legible } from "./legible.ts";
 import type { AgyDisplay, Running, Runtime } from "./runtime.ts";
@@ -19,6 +19,10 @@ import { search } from "./search.ts";
  * moment ago, or a fork of it has more of what is there: words said just now, or the pane has gone on in that one.
  */
 export interface Found { disputed?: true; /** The one that the lowest lines speak for, where others account for the screen too. */ likely?: string; /** A page that can stay for a moment, never read further. */ held?: string; terminal: string; folder: string; processes: Running["processes"]; agent: Agent | undefined; /** Names the program that runs, where that can be told. */ program: string | undefined; /** Nobody has said anything in it yet, so no record is its own. */ unsaid?: true; /** What the conversation that nothing is written of yet will be called, where its program proves which one it has begun. */ begun?: string; chat: Shown & { conversation: string; sure: boolean; /** The terminal shows something of it now. */ agrees: boolean } | null }
+
+/** What the record says of the call that a dialog asks for. */
+type Whole = { /** What that was given. */ text: string; /** Its one piece of text. */ only?: string | undefined; /** It has a sign that nobody sees. */ odd?: boolean; /** The file of a plan is another one since. */ changed?: boolean; isAll?: undefined }
+  | { /** null: one of those that it may be is odd. */ text?: null; /** None of those that it may be changes another file than the dialog shows. */ isAll?: boolean };
 
 interface Shown { records: Records; record: string; check?: () => Promise<boolean> }
 /** How a pane was at a look, and the record that it was in then. */
@@ -651,11 +655,10 @@ export class Chats {
   }
 
   /**
-   * What the record's call was given that a dialog asks for, which shows `part` of it: where that `isCut`, or names what is `called` as it may show less, or anything in it is `odd`. Of a `plan` it is that
-   * as it stands now, `changed` since the call. `only`: its one piece of text. null where nothing says for certain which call that is, or it may be one that no record has, and `text` where one of those that
-   * it may be is odd.
+   * What the record says of the call that a dialog asks for, which shows `part` of it, for one that is cut, or names what is `called` as it may show less, or one file `alone`, or where anything in the
+   * call may be odd. null where nothing says for certain which call that is, or it may be one that no record has.
    */
-  async whole(pane: string, part: string, { plan, called, cut: isCut }: Pick<Asked, "plan" | "called" | "cut"> = {}): Promise<{ text: string; only?: string | undefined; odd?: boolean; changed?: boolean } | { text: null } | null> {
+  async whole(pane: string, part: string, { plan, called, cut: isCut, alone }: Partial<Pick<Asked, "plan" | "called" | "cut" | "alone">> = {}): Promise<Whole | null> {
     const { chat, processes } = await this.find(pane, "", true);
     if (!chat?.sure) return null;
     const { records, record } = chat, calls = await opensIn(records, record);
@@ -666,7 +669,7 @@ export class Chats {
     }
     // a helper asks in the same terminal, and has a record of its own. Those of a program that names its tools ask nobody
     let isElsewhere = false;
-    if (!called) for (const { id, state, kind } of await this.#tasksOf(pane, processes, chat, isCut)) {
+    if (!called) for (const { id, state, kind } of await this.#tasksOf(pane, processes, chat, isCut || alone !== undefined)) {
       if (state !== "runs" || (kind !== "helper" && kind !== "workflow")) continue;
       const own = await records.helper?.(record, id);
       if (own) calls.push(...await opensIn(records, own)); else isElsewhere = true;
@@ -674,8 +677,11 @@ export class Chats {
     const its = calls.filter(({ name }) => !called || name === called.tool), programs = calls.filter(({ name, given }) => asksWithin(name, given) === "program"), oddIn = ({ given }: (typeof calls)[number], isCode = false): boolean => Object.values(given).some((value) => isOdd(typeof value === "string" ? value : JSON.stringify(value) ?? "", isCode || typeof value !== "string"));
     // a program that asks to run itself calls nothing yet
     isElsewhere ||= programs.some(({ name }) => name !== called?.tool) || (!called && calls.some(({ name, given }) => asksWithin(name, given) === "helper"));
-    const texts = called ? [] : its.map(({ given }) => givenOf(given)), one = isElsewhere ? undefined : called ? namedOf(its, part, isCut === true) : its[texts.indexOf(askedOf(texts, part) ?? "\0")];
-    if (!one) return its.some((call) => oddIn(call)) || programs.some((call) => oddIn(call, true)) ? { text: null } : null;
+    // the only call that changes this file is the one. Where one of several changes others too, nobody knows
+    const changes = alone ? calls.flatMap((call) => { const is = changeOf(call, alone, part); return is ? [{ call, ...is }] : []; }) : [], isMore = changes.some(({ isMore }) => isMore), isThere = !isElsewhere && changes.some(({ isThere }) => isThere), isAll = isThere && !isMore;
+    const texts = called ? [] : its.map(({ given }) => givenOf(given)), one = isElsewhere ? undefined : isThere && changes.length === 1 ? changes[0]!.call : isMore ? undefined : called ? namedOf(its, part, isCut === true) : its[texts.indexOf(askedOf(texts, part) ?? "\0")];
+    if (!one) return its.some((call) => oddIn(call)) || programs.some((call) => oddIn(call, true)) ? { text: null } : isAll ? { isAll } : null;
+    if (isAll && !isCut && !oddIn(one)) return { isAll };
     const words = Object.entries(one.given).flatMap(([key, value]) => key === "description" || typeof value === "number" || typeof value === "boolean" ? [] : [value]), [only] = words;
     // each by itself: a carriage return at the end of one is no part of a line break
     return { text: givenOf(Object.fromEntries(Object.entries(one.given).map(([key, value]) => [key, typeof value === "string" ? legible(value) : value]))), odd: oddIn(one), ...words.length === 1 && typeof only === "string" && { only } };

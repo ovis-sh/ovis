@@ -236,3 +236,25 @@ export function namedOf<Call extends { given: Readonly<Record<string, unknown>> 
   const [one, ...others] = calls.filter((call) => isOdd(JSON.stringify(call.given), true) || agrees(call));
   return one && agrees(one) && others.every(({ given }) => JSON.stringify(given) === JSON.stringify(one.given)) ? one : undefined;
 }
+
+/** What a call does to one file, as far as its tool is known for that: a patch names each, and where it moves one to. Of one that is deleted there are no lines. */
+function changesIn(name: string, { patchText, path, filePath = path, ...rest }: Readonly<Record<string, unknown>>): { files: string[]; lines: string[] }[] {
+  if (!/^(?:edit|write|multiedit|(?:apply_)?patch)$/.test(name)) return [];
+  if (typeof patchText !== "string") return typeof filePath === "string" ? [{ files: [filePath], lines: drawnOf(rest)[0]! }] : [];
+  const all: { files: string[]; lines: string[] }[] = [];
+  for (const line of patchText.split("\n")) {
+    const [, does, file = ""] = /^\*\*\* ((?:Add|Update|Delete) File|Move to): (.+)$/.exec(line) ?? [];
+    if (does === "Move to") all.at(-1)?.files.push(file); else if (does) all.push({ files: [file], lines: [] }); else if (!line.startsWith("*** ")) all.at(-1)?.lines.push(bare(line));
+  }
+  return all;
+}
+/**
+ * Whether a call changes this file, whose change alone a dialog draws, and others too (`isMore`). It has a line of that change at least (`isThere`), however that is laid out: in two columns, or with
+ * lines around it that no call has. Two paths may be of one file however many of its folders each has.
+ */
+export function changeOf({ name, given }: { name: string; given: Readonly<Record<string, unknown>> }, file: string, drawn: string): { isMore: boolean; isThere: boolean } | undefined {
+  const own = bare(file), all = changesIn(name, given), one = all.find(({ files }) => files.map(bare).some((other) => own.endsWith(other) || other.endsWith(own)));
+  if (!one) return undefined;
+  const rows = bare(drawn), lines = one.lines.filter(Boolean), long = lines.filter((line) => line.length > 3);
+  return { isMore: all.length > 1 || one.files.length > 1, isThere: lines.length === 0 || (long.length > 0 ? long : lines).some((line) => rows.includes(line)) };
+}
