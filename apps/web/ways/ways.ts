@@ -11966,7 +11966,8 @@ export const WAYS: Ways = {
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await Bun.sleep(500);
     equal(pc.sent.get(log), times);
-    await page.getByText("Load again", { exact: true }).tap();
+    // the page has much to draw, and a sheet takes no tap in the first half second after it is seen
+    await tap(page.getByText("Load again", { exact: true }));
     await until(() => pc.sent.get(log) === times + 1);
     // nobody knows how many lines it has
     await open(`/pane/pay/file/${encodeURIComponent(`${log}#L199999`)}`);
