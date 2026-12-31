@@ -16,29 +16,37 @@ const HERE: Reads = {
   },
 };
 
-/** What is known of a workspace: its checkout, and in which folder that was looked for last, which may be the checkout that the runtime has `told`. */
-interface Known { checkout: Checkout | null; folder?: string; told?: boolean; next: number; /** Nothing is asked again before it has answered. */ reading?: Promise<void> | undefined }
+/** What is known of a workspace: its checkout, and by which folder that was read. `asked`: the one that was looked at last, where that may have failed. */
+interface Known { checkout: Checkout | null; by?: string; asked?: string; next: number; /** Nothing is asked again before it has answered. */ reading?: Promise<void> | undefined }
+/** The folder that a checkout is looked for in, which may be the one that the runtime has told of itself. */
+const placeOf = ({ folder, repo }: Workspace): string | undefined => folder && `${repo ? "told" : "seen"} ${folder}`;
 
-/** A folder that answers slower, on a disk that is gone say, must not hold up the list. */
-const LIMIT_MS = 500;
+/** A folder that answers slower, on a disk that is gone say, must not hold up the list. One that could not be read is asked again so soon. */
+const LIMIT_MS = 500, AGAIN_MS = 2_000;
 
 /** Which repository each workspace is in, and on which branch. */
 export class Repos {
   #known = new OfWorkspaces<Known>();
+  #unread: ReadonlySet<string> = new Set();
 
   constructor(private readonly reads: Reads = HERE) {}
+
+  /** The workspaces that were placed where they were before, as the folder that they work in now could not be read yet. */
+  get unread(): ReadonlySet<string> { return this.#unread; }
 
   /** `panes`: those of the runtime, by whose terminals it is seen whether an id is another workspace's by now. */
   async place(workspaces: readonly Workspace[], panes: readonly Pick<Found, "id" | "term" | "made">[] = []): Promise<Workspace[]> {
     const all = this.#known.all(workspaces, panes, () => ({ checkout: null, next: 0 })), now = Date.now();
     for (const [at, known] of all.entries()) {
-      const { folder, repo } = workspaces[at]!, told = repo !== undefined;
+      const workspace = workspaces[at]!, by = placeOf(workspace);
       // what could not be read stays as it was
-      if (folder && (folder !== known.folder || told !== known.told || known.next <= now)) known.reading ??= this.#read(known, folder, told).catch(() => {}).finally(() => { known.reading = undefined; });
+      if (by && (by !== known.asked || known.next <= now)) known.reading ??= this.#read(known, workspace, by).catch(() => {}).finally(() => { known.reading = undefined; });
     }
     const late = Promise.withResolvers<void>(), timer = setTimeout(late.resolve, LIMIT_MS);
     await Promise.race([Promise.all(all.flatMap(({ reading }) => reading ?? [])), late.promise]);
     clearTimeout(timer);
+    // where nothing was ever found the runtime's own word is told, and that is of now
+    this.#unread = new Set(workspaces.filter((workspace, at) => placeOf(workspace) !== all[at]!.by && !(workspace.repo && !all[at]!.checkout)).map(({ id }) => id));
     // git's word comes before the runtime's, so that one repository has one id
     return workspaces.map(({ worktrees, ...workspace }, at) => {
       const own = all[at]!.checkout, found = own?.repo, repo = workspace.repo ? { ...found ?? workspace.repo, told: true as const } : found, checkout = workspace.checkout ?? own?.top;
@@ -49,14 +57,15 @@ export class Repos {
     });
   }
 
-  async #read(known: Known, folder: string, told: boolean): Promise<void> {
-    const { reads } = this, { checkout: before } = known, isOther = folder !== known.folder || told !== known.told;
-    Object.assign(known, { folder, told, next: Date.now() + reads.holdsMs });
+  async #read(known: Known, { folder = "", repo: told }: Workspace, by: string): Promise<void> {
+    const { reads } = this, { checkout: before } = known, isOther = by !== known.by;
+    Object.assign(known, { asked: by, next: Date.now() + Math.min(AGAIN_MS, reads.holdsMs) });
     const still = before && await reads.again(before);
     // one that is in none may be made one, and what was one may be gone
     const found = isOther || !still ? await reads.look(folder) : null;
     // a shell that goes elsewhere moves no row of anybody's list, unless that is in another repository: one closes with all that hang together there
     known.checkout = found && (!still || told || found.repo.id !== still.repo.id) ? found : still ?? (before && { ...before, head: null });
+    Object.assign(known, { by, next: Date.now() + reads.holdsMs });
   }
 }
 

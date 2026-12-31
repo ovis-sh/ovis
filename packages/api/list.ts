@@ -51,6 +51,8 @@ export class List {
   /** By pane and mark, what those are that the runtime calls blocked and that ask nothing. */
   #instead = new Map<string, Status>();
   readonly #repos: Repos;
+  /** The workspaces that are told with the repository they worked in before. */
+  #unplaced: ReadonlySet<string> = new Set();
   #pulls: Pulls;
   #names = new Names();
   readonly #called: Called;
@@ -94,6 +96,8 @@ export class List {
 
   /** Whether the runtime has not answered the last time, also where that is not told yet. */
   get isStale(): boolean { return this.#isStale; }
+  /** Whether that workspace is told with the repository that it worked in at the last reading, and not with one from before. */
+  isPlaced(workspace: string): boolean { return !this.#unplaced.has(workspace); }
 
   all(): Event & { type: "all" } {
     // what the host says does not wait for the runtime to be read
@@ -186,6 +190,7 @@ export class List {
       }
       const [stood, rested, chats] = await Promise.all([this.#repos.place(this.runtime.elsewhere ? workspaces.map((workspace) => ({ ...workspace, worktrees: undefined })) : workspaces, found), this.#ask(this.#called.of(named, bare, turns), marks).then((panes) => this.rests.of(panes, turns)), this.chats.marks(found.map(({ id }) => id))]), first = this.#pc.version === null, placed = this.callsTrees() ? this.#trees.of(stood, rested, tabs, new Set(found.flatMap(({ id, given }) => given ? [id] : []))) : stood;
       this.#isStale = false;
+      this.#unplaced = this.#repos.unread;
       this.#pc = { ...this.#pc, version, problem: null, off: undefined, workspaces: workspaces.map(({ id }) => id), logout, lost, front, ended: this.#endings(), ...this.told() };
       this.locks.reads(found, (id) => [...tabs.filter(({ shape }) => panesIn(shape).includes(id)), ...workspaces.filter(({ panes }) => panes.includes(id))].map((one) => one.id));
       const here = new Set(found.map(({ id }) => id));

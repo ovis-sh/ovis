@@ -8,7 +8,7 @@ import { Find, type Found, type Lined, Lines } from "../wire/old-lines.ts";
 import { Again, type Agents, type AgentUpdates, AlertDevice, type AlertKey, AllowsChange, Answer, COLLIE, CollieAbout, ConversationChange, AsideQuestion, type Begun, type Branches, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type Handed, type HeldPages, isCollie, Late, Later as Wish, type Load, LockChange, Look, Message, ModelChange, NewCollie, type Models, MOST_BYTES, Mute, Numbered, type NamedFiles, Now, type OtherPc, OWN_ANSWERS, OWN_CHROME, type Pane, type Pc, type Piece, type Pin, PinChange, type PutAway, type PutAways, type Receipt, RunAgentUpdate, Seen, Stop, type Stopped, TakeBack, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing, type Workspace } from "../wire/v1.ts";
 import { carried } from "./carried.ts";
 import { branches, changes, patch, type Compared } from "./changes.ts";
-import { cutsOf, mayClose, mayEnd, mayGoAlong, refusesEnd, UNREAD } from "./closing.ts";
+import { cutsOf, mayClose, mayEnd, refusesEnd, UNREAD } from "./closing.ts";
 import { agentOf } from "../agents/index.ts";
 import { agentsHere, speaksOf } from "./speaks-all.ts";
 import { Alerts, type Source } from "./alerts.ts";
@@ -357,7 +357,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     if ((wanted.do === "new_worktree" || wanted.do === "new_tab") && wanted.base) return fromBase(wanted, wanted.base, access);
     if (wanted.do === "new_worktree") return runtime.change(wanted, access);
     if (wanted.do === "delete_worktree") return mayEnd(wanted, list).then(() => runtime.change(wanted, access));
-    const done = changing.then(async () => { if (access?.aborted) throw revoked(); if (gone?.aborted) throw new Refusal("Whoever asked for it has gone", GIVEN_UP); mayBe(wanted); await mayClose(wanted, runtime, list, chats, turns); await mayGoAlong(wanted, list); await mayEnd(wanted, list); return runtime.change(wanted, access, () => mayBe(wanted)); });
+    const done = changing.then(async () => { if (access?.aborted) throw revoked(); if (gone?.aborted) throw new Refusal("Whoever asked for it has gone", GIVEN_UP); mayBe(wanted); await mayClose(wanted, runtime, list, chats, turns); await mayEnd(wanted, list); return runtime.change(wanted, access, () => mayBe(wanted)); });
     changing = done.catch(() => {});
     return done;
   };

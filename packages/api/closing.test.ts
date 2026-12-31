@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Pane } from "../wire/v1.ts";
 import { Chats } from "./chats.ts";
-import { cutsOf, LOCKED, mayClose, mayEnd, mayGoAlong, UNREAD } from "./closing.ts";
+import { cutsOf, LOCKED, mayClose, mayEnd, UNREAD } from "./closing.ts";
 import type { Runtime } from "./runtime.ts";
 import { Turns } from "./turns.ts";
 
 const pane = (id: string, status: Pane["status"], more: Partial<Pane> = {}): Pane => ({ kind: "pane", id, title: "", topic: "", agent: { id: "claude", name: "Claude Code" }, status, ...more } as Pane);
-const listOf = (panes: readonly Pane[], isStale = false) => ({ news: async () => {}, pane: (id: string) => panes.find((one) => one.id === id), panesOf: () => [...panes], isStale });
+const listOf = (panes: readonly Pane[], isStale = false) => ({ news: async () => {}, pane: (id: string) => panes.find((one) => one.id === id), panesOf: () => [...panes], isStale, isPlaced: () => true });
 const quiet = { closes: async () => ({ goesOn: false, record: undefined, unsaid: true }) };
 /** Why it is not closed without a question; undefined where it is. */
 const why = async (asked: Promise<void>): Promise<string | undefined> => asked.then(() => undefined, (error: Error & { kind?: string }) => cutsOf(error.kind) ?? error.message);
@@ -30,12 +30,12 @@ it("ends no locked agent, by its pane, its tab, its workspace or its worktree", 
 });
 
 it("closes along with a repository only what is known to work there now", async () => {
-  const all = () => ({ type: "all" as const, entities: [{ kind: "workspace" as const, id: "w", name: "fix-pay", panes: ["a"], tabs: [], repo: { id: "/shop/.git", linked: true } }] }), close = { do: "close_workspace", workspace: "w" } as const;
-  const along = (repo: string | undefined, isStale = false) => why(mayGoAlong({ ...close, repo }, { news: async () => {}, all, isStale }));
+  const all = () => ({ type: "all" as const, entities: [{ kind: "workspace" as const, id: "w", name: "fix-pay", panes: ["a"], tabs: [], repo: { id: "/shop/.git", linked: true } }] }), locks = { none: true, misses: () => false, guards: () => false };
+  const along = (repo: string | undefined, now: { isStale?: boolean; isPlaced?: () => boolean } = {}, workspace = "w") => why(mayEnd({ do: "close_workspace", workspace, repo }, { ...listOf([pane("a", "idle")]), all, locks, ...now }));
   // by itself it is closed wherever it works
-  expect([await along("/shop/.git"), await along("/forge/.git"), await along(undefined), await along(undefined, true)]).toEqual([undefined, "fix-pay works in another repository by now, and stays open", undefined, undefined]);
-  // what was read before says nothing of now
-  expect(await along("/shop/.git", true)).toBe("The terminals did not answer");
+  expect([await along("/shop/.git"), await along("/forge/.git"), await along(undefined), await along(undefined, { isStale: true })]).toEqual([undefined, "fix-pay works in another repository by now, and stays open", undefined, undefined]);
+  // what was read before says nothing of now, nor does the repository it was in where the one of now could not be read
+  expect([await along("/shop/.git", { isStale: true }), await along("/shop/.git", { isPlaced: () => false }), await along("/shop/.git", {}, "gone")]).toEqual(["The terminals did not answer", "Where fix-pay works could not be read just now. Try again", "There is no workspace gone"]);
 });
 
 it("looks at every agent in a tab as it is now, and names what weighs most", async () => {
