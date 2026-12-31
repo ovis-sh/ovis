@@ -33,9 +33,19 @@ it("leaves dpkg alone where the first attempt does it", () => {
   expect(retry("exit 0", "exit 1")).toEqual({ code: 0, calls: ["install"] });
 });
 
+/** What a step installs outside of the script, which limits its own command alone: up to the next one, or what `sh -c` is given. */
+const unbounded = (step: string): string[] => step.replaceAll(/\bci-bounded-retry\.sh \d+ (?:sh -c '[^']*'|(?:\\\n|[^\n&|;])*)/g, "").split("\n").filter((line) => /\b(?:apt-get|install-deps)\b/.test(line));
+
 runs("gives every install that a pull request or the merge queue waits for a limit", () => {
+  expect(unbounded("sudo apt-get update && sudo bash scripts/ci-bounded-retry.sh 120 apt-get install -y tmux")).toHaveLength(1);
+  expect(unbounded("sudo bash scripts/ci-bounded-retry.sh 120 apt-get update; sudo apt-get install -y tmux")).toHaveLength(1);
+  expect(unbounded("sudo bash scripts/ci-bounded-retry.sh 120 sh -c 'apt-get update &&\n  apt-get install -y tmux'\nsudo bash scripts/ci-bounded-retry.sh 120 \\\n  apt-get install -y jq")).toEqual([]);
   const workflows = join(import.meta.dir, "../.github/workflows");
-  const waitedFor = readdirSync(workflows).map((name) => ({ name, text: readFileSync(join(workflows, name), "utf8") })).filter(({ text }) => /^ {2}(?:pull_request|merge_group):/m.test(text));
+  const waitedFor = readdirSync(workflows).flatMap((name) => {
+    const { on, jobs } = Bun.YAML.parse(readFileSync(join(workflows, name), "utf8")) as { on: string | string[] | Record<string, unknown>; jobs: Record<string, { steps?: { run?: string }[] }> };
+    const when = typeof on === "string" ? [on] : Array.isArray(on) ? on : Object.keys(on);
+    return when.some((one) => ["pull_request", "merge_group", "workflow_call"].includes(one)) ? [{ name, steps: Object.values(jobs).flatMap(({ steps = [] }) => steps.flatMap(({ run }) => run ?? [])) }] : [];
+  });
   expect(waitedFor.map(({ name }) => name)).toContain("ci.yml");
-  expect(waitedFor.flatMap(({ name, text }) => text.split("\n").filter((line) => /apt-get|install-deps/.test(line) && !line.includes("ci-bounded-retry.sh")).map((line) => `${name}: ${line.trim()}`))).toEqual([]);
+  expect(waitedFor.flatMap(({ name, steps }) => steps.flatMap(unbounded).map((line) => `${name}: ${line.trim()}`))).toEqual([]);
 });
