@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
+import { agentOf } from "./index.ts";
 import { recordings } from "./recordings.ts";
 
 const letters = (text: string): string => text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
@@ -11,7 +12,7 @@ test("each word on the card of a recorded dialog stands on a screen of that agen
   const written = new Map<string, string>();
   for (const { agent, screen } of screens) written.set(agent.id, `${written.get(agent.id) ?? ""}|${Bun.stripANSI(screen).split("\n").map(letters).join("")}`);
   const own = screens.flatMap(({ agent, file, screen }) => {
-    const asked = agent.question?.(screen), rows = Bun.stripANSI(screen).split("\n");
+    const asked = agentOf(agent.id)!.question?.(screen), rows = Bun.stripANSI(screen).split("\n");
     // the words of these are known by what they are, and in fewer columns every word is broken
     if (!asked || asked.sends || asked.away || asked.tool || Math.max(...rows.map((row) => Bun.stringWidth(row))) < 32) return [];
     const all = written.get(agent.id)!, ours: readonly string[] = asked.ours ?? [], wordsIn = (text: string): string[] => text.split(/\s+/).map(letters).filter(Boolean);
