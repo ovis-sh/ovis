@@ -2851,13 +2851,15 @@ export const WAYS: Ways = {
     await yes.dispatchEvent("mouseup");
     await Bun.sleep(150);
     equal(pc.typed.length, 5);
-    // once the card has stood past its fresh window after the refusal, a lost press answers it
+    // once the card has stood past its fresh window after the refusal, a lost press answers it, and whoever pressed goes on in the message box, as after any press of the mouse (#475)
     await Bun.sleep(650);
     await yes.hover();
     await box(page).dispatchEvent("compositionend");
+    await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur(); });
     await yes.dispatchEvent("mouseup");
     await until(() => pc.typed.length === 6);
     equal(pc.typed.at(-1), "pay answers q2: 1");
+    await until(() => box(page).evaluate((field) => document.activeElement === field));
   } },
 
   "a press that ends a Korean syllable does nothing in Chromium": { on: "chromium", size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {

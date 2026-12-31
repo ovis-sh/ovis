@@ -32,7 +32,7 @@ let last: { x: number; y: number } | undefined, holds: number | undefined;
 /** However much later: a slow device shows late what the first one opened, and somebody clicks again before that. */
 const isAgain = ({ x, y }: { x: number; y: number }, near = 8): boolean => last !== undefined && Math.hypot(x - last.x, y - last.y) < near;
 /** A lost press had no `pointerdown`: give it the time it began, and where (`lost-press.ts`). */
-export const beganAt = (time: number, at: { x: number; y: number }): void => { pressed = time; hand = "finger"; isHasty = isSecond = isAgain(at); last = at; holds = undefined; };
+export const beganAt = (time: number, at: { x: number; y: number }): void => { pressed = time; hand = "mouse"; isHasty = isSecond = isAgain(at); last = at; holds = undefined; };
 const presses = ({ key }: KeyboardEvent): boolean => key === "Enter" || key === " ";
 document.addEventListener("pointerdown", ({ timeStamp, pointerType, pointerId, button, clientX: x, clientY: y }) => {
   pressed = timeStamp;
