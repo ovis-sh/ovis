@@ -12,19 +12,19 @@ export function wrapped(line: string, columns: number, parts = /[^ ]* *|$/g): st
   return rows.map((row) => row.trimEnd());
 }
 
-const bare = (text: string): string => text.replace(/\s+/g, ""), indentOf = (line: string): string => /^\s*/.exec(line)![0];
-
 /**
  * Whether `shown` has each line of the command, set in as it is and with no other line on its rows: a terminal may break a line
- * further, but two that are drawn as one, or a word that is drawn as two, are another command. Empty lines count for nothing.
+ * further, at a blank or in the midst of a word, but two that are drawn as one, or a word that is drawn as two, are another command.
+ * Empty lines count for nothing.
  */
 export function shows(shown: string | null, command: string): boolean {
   const rows = (shown ?? "").split("\n").filter((row) => row.trim()), lines = command.split("\n").filter((line) => line.trim());
   let at = 0;
   return lines.every((line) => {
-    if (at < rows.length && indentOf(rows[at]!) !== indentOf(line)) return false;
-    let got = "";
-    while (at < rows.length && got !== bare(line) && bare(line).startsWith(got + bare(rows[at]!))) got += bare(rows[at++]!);
-    return got === bare(line);
+    let rest = line.trimEnd();
+    if (!rows[at] || !rest.startsWith(rows[at]!.trimEnd())) return false;
+    rest = rest.slice(rows[at++]!.trimEnd().length).trimStart();
+    for (; rest && at < rows.length && rest.startsWith(rows[at]!.trim()); at++) rest = rest.slice(rows[at]!.trim().length).trimStart();
+    return !rest;
   }) && at === rows.length;
 }
