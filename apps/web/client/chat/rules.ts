@@ -10,12 +10,37 @@ function through<T>(lexer: Lexer, all: string, reads: () => T): T {
 }
 
 type Rules = Tokenizer["rules"];
-/** The reader's own rules, but for a `.` in them, which stops at signs that end no line of Markdown, such as U+2028; and `many` for a line with thousands of brackets or signs of code, at each of which they would look far ahead for its end. */
-let mended: { rules: Rules; many: Rules["inline"] } | undefined;
-function mend({ block, inline, other }: Rules): { rules: Rules; many: Rules["inline"] } {
-  const whole = ({ source, flags }: RegExp): RegExp => new RegExp(source.replace(/\\.|\[(?:\\.|[^\]\\])*\]|\./g, (one) => one === "." ? "[^\\n]" : one), flags), near = ({ source, flags }: RegExp): RegExp => new RegExp(source.replaceAll("{0,999}", "{0,99}").replaceAll("[\\s\\S]*?", "[\\s\\S]{0,999}?"), flags);
-  return { rules: { block: Object.fromEntries(Object.entries(block).map(([name, rule]) => [name, whole(rule)])) as Rules["block"], inline, other: { ...other, tableHeader: whole(other.tableHeader) } }, many: { ...inline, reflinkSearch: near(inline.reflinkSearch), anyPunctuationOutsideCode: near(inline.anyPunctuationOutsideCode) } };
+/** The rule that finds code in a line, and signs with a `\` before them. At each sign that begins no code it looks to the end of the line for one that ends some: here each looks up the next of its kind. */
+function codeIn({ source, flags }: RegExp): RegExp {
+  const others = new RegExp(source.slice(source.indexOf("|`+|") + 1), flags);
+  return Object.assign(new RegExp(source, flags), { [Symbol.replace](line: string, by: (all: string, code?: string, sign?: string) => string): string {
+    const runs = new Map<number, number[]>(), past = new Map<number, number>();
+    for (const { 0: { length }, index } of line.matchAll(/`+/g)) if (runs.has(length)) runs.get(length)!.push(index); else runs.set(length, [index]);
+    let said = "", at = 0;
+    others.lastIndex = 0;
+    for (let found = others.exec(line); found; found = others.exec(line)) {
+      const { 0: { length }, 1: sign, index } = found, all = sign === undefined ? runs.get(length) ?? [] : [];
+      let next = past.get(length) ?? 0;
+      while (all[next]! <= index) next += 1;
+      past.set(length, next);
+      const end = (all[next] ?? index) + length, whole = line.slice(index, end);
+      said += line.slice(at, index) + (all[next] === undefined ? by(whole, undefined, sign) : by(whole, whole.slice(0, length)));
+      at = others.lastIndex = end;
+    }
+    return said + line.slice(at);
+  } });
 }
+/**
+ * The reader's own rules, but for a `.` in them, which stops at signs that end no line of Markdown, such as U+2028, and for the search of links by their names, which looks
+ * far ahead from each bracket behind a `\` as well, though none of these opens a link. And `many` for a line with many brackets or signs of code.
+ */
+let mended: { rules: Rules; many: Rules["inline"] } | undefined;
+function mend({ block, inline: own, other }: Rules): { rules: Rules; many: Rules["inline"] } {
+  const whole = ({ source, flags }: RegExp): RegExp => new RegExp(source.replace(/\\.|\[(?:\\.|[^\]\\])*\]|\./g, (one) => one === "." ? "[^\\n]" : one), flags);
+  const { source, flags } = own.reflinkSearch, inline = { ...own, reflinkSearch: new RegExp(`\\\\[^]|${source}`, flags) };
+  return { rules: { block: Object.fromEntries(Object.entries(block).map(([name, rule]) => [name, whole(rule)])) as Rules["block"], inline, other: { ...other, tableHeader: whole(other.tableHeader) } }, many: { ...inline, anyPunctuationOutsideCode: codeIn(inline.anyPunctuationOutsideCode) } };
+}
+/** From so many on: the reader's own rule is faster where there are few. */
 const MANY = 100;
 /** The reader of Markdown, which has the whole of what it reads: its rules get only what is left of it. */
 export class Reader extends Lexer {

@@ -11,6 +11,9 @@ const few = (least: number, most: number) => fc.array(fc.constantFrom(...SIGNS),
 /** Lines with what may stand before each of them, as somebody quotes a list. */
 const lines = fc.array(fc.tuple(fc.array(fc.constantFrom("> ", "> ", "- ", "1. ", "  ", "# "), { maxLength: 4 }), fc.constantFrom("a", "b", "---", "```", "| a |", "")).map(([before, word]) => `${before.join("")}${word}\n`), { minLength: 1, maxLength: 4 }).map((all) => all.join(""));
 
+/** The words of a line, with the look that each of them has. */
+const shown = (tokens: readonly Tokens.Generic[]): string => tokens.map((token) => token.type in { em: 1, strong: 1, del: 1 } ? `<${token.type}>${shown(token.tokens!)}</>` : token.tokens ? shown(token.tokens) : token["text"] ?? token.raw).join("");
+
 it("reads a text in the time that its length says, whatever few signs it has over and over (#547, #574)", () => {
   /** About so many signs: `body` as often as it goes, `more` as often behind it, and an end. */
   const made = ([body, more, end]: readonly [string, string, string], length: number): string => { const half = more ? length / 2 : length; return body.repeat(half / body.length) + (more && more.repeat(half / more.length)) + end; };
@@ -28,7 +31,7 @@ it("reads a text in the time that its length says, whatever few signs it has ove
     expect(ms).toBeLessThan(most);
   }), {
     numRuns: 60, endOnFailure: true,
-    examples: [["\\[\n", "", ""], ["- a\n", "  x\n", ""], ["~~a ", "", ""], ["__a b_ ", "", ""], ["**a ", "", "b**"], ["*a ", "b* ", ""], ["_", "", " x"], ["$", "", ""], ["- ", "", "a\nb"], [">", "", "\na"], ["{\n>```\n", "", ""], ["\\```\n", "", ""], ["[a](b", "", ")"], ["https://a.b", "", ""], ["@/a.b", "", ""], ["  ", "", "a"], ["```text\n```bash\n```\n", "", ""], ["[^1]: ", "", ""], ["a\n\n", "", ""], ["> - a\nb\n> # a\n", "", ""], ["> > 1. a\nb\n> > ---\n", "", ""], ["> - a\nb\n> ```\n> ```\n", "", ""], [`${">".repeat(50)} a\n`, "", ""]],
+    examples: [["\\[\n", "", ""], ["- a\n", "  x\n", ""], ["~~a ", "", ""], ["__a b_ ", "", ""], ["**a ", "", "b**"], ["*a ", "b* ", ""], ["_", "", " x"], ["$", "", ""], ["- ", "", "a\nb"], [">", "", "\na"], ["{\n>```\n", "", ""], ["\\```\n", "", ""], ["[a](b", "", ")"], ["https://a.b", "", ""], ["\\[", "", "]"], ["@/a.b", "", ""], ["  ", "", "a"], ["```text\n```bash\n```\n", "", ""], ["[^1]: ", "", ""], ["a\n\n", "", ""], ["> - a\nb\n> # a\n", "", ""], ["> > 1. a\nb\n> > ---\n", "", ""], ["> - a\nb\n> ```\n> ```\n", "", ""], [`${">".repeat(50)} a\n`, "", ""]],
   });
 }, 60_000);
 
@@ -41,6 +44,27 @@ it("reads a long quote as it reads each part of it by itself, also where a line 
   fc.assert(fc.property(quote, (parts) => {
     expect(meant(inside(parts.join("> ***\n")))).toEqual(parts.flatMap((one, i) => [...i ? [{ type: "hr" }] : [], ...meant(inside(one)) as unknown[]]));
   }), { numRuns: 60, examples: [[Array.from({ length: 100 }, (_, i) => PARTS[i % 3 ? 2 : 16]!)], [Array.from({ length: 200 }, (_, i) => PARTS[i % 3 ? 2 : 6]!)]] });
+});
+
+it("reads what a line ends with as it does by itself, however many signs stand before it (#547, #574)", () => {
+  const rest = fc.array(fc.constantFrom("*em*", "**strong**", "~~gone~~", "`code`", "``a ` b``", "`a\\`", "\\`", "\\*", "word", "단어", "(so)", "`", "``", "*", "_", "*from", "to*", "[so much*][b c]", `[${"so ".repeat(60)}much*][b c]`, "[*b* c][b c]", "[b c]"), { minLength: 1, maxLength: 6 }).map((all) => all.join(" "));
+  const code = fc.oneof(fc.constant(""), fc.tuple(fc.integer({ min: 1, max: 1_500 }), fc.constantFrom("", "\\", " ")).map(([many, end]) => `\`${"x".repeat(many)}${end}\` `));
+  // the reader has other rules for a line with thousands of these
+  fc.assert(fc.property(fc.constantFrom("[ ", "![ ", "] ", "[] ", "[a] "), fc.integer({ min: 0, max: 5_000 }), code, rest, (sign, many, code, rest) => {
+    const before = sign.repeat(many), read = (text: string): string => shown((tokensOf(`${text}\n\n[b c]: https://a.dev`)[0] as Tokens.Paragraph).tokens);
+    expect(read(`${before}so ${code}${rest}`)).toBe(before + read(`so ${code}${rest}`));
+  }), { numRuns: 60, examples: [["[ ", 100, `\`${"x".repeat(1_001)}\\\` `, "*em* `code`"], ["[ ", 100, "", `*from [${"so ".repeat(60)}much*][b c] to*`]] });
+  // a bracket behind a `\` opens no link, and hides no look of its words
+  expect(shown((tokensOf("\\[*so* much][b c]\n\n[b c]: https://a.dev")[0] as Tokens.Paragraph).tokens)).toBe("[<em>so</> much]b c");
+});
+
+it("finds code in a line as the reader's own rule does, though each sign of it looks for its end only once (#547, #574)", () => {
+  const sign = fc.constantFrom("`", "`", "``", "```", "\\`", "\\\\", "\\", "\\*", "*", "a", " ", "한", "😀", "\\😀");
+  fc.assert(fc.property(fc.array(sign, { maxLength: 24 }).map((all) => all.join("")), (line) => {
+    // before a hundred brackets the reader takes its own rule, and behind them the other one
+    const read = (text: string): string => shown((tokensOf(text)[0] as Tokens.Paragraph).tokens);
+    expect(read(`${"[ ".repeat(100)}x ${line} *a* _b_ x`)).toBe(`${"[ ".repeat(100)}${read(`x ${line} *a* _b_ x`)}`);
+  }), { numRuns: 1_000, examples: [["\\```a``"], ["``a`b``"]] });
 });
 
 it("takes a line separator for a sign like any other, wherever it stands in the words of a text (#547)", () => {
@@ -68,7 +92,6 @@ it("shows words as they are marked, however deep they stand in each other, and r
   const written = (one: string | Marked): string => typeof one === "string" ? one : `${one.sign}${one.words.map(written).join(" ")}${one.sign}${one.behind}`;
   const LOOKS: Record<string, string> = { "*": "em", _: "em", "**": "strong", __: "strong", "~~": "del" };
   const meant = (one: string | Marked): string => typeof one === "string" ? one.replace(/`/g, "").replace(/\[(.*)\]\(.*\)/, "$1") : `<${LOOKS[one.sign]}>${one.words.map(meant).join(" ")}</>${one.behind}`;
-  const shown = (tokens: readonly Tokens.Generic[]): string => tokens.map((token) => token.type in { em: 1, strong: 1, del: 1 } ? `<${token.type}>${shown(token.tokens!)}</>` : token.tokens ? shown(token.tokens) : token["text"] ?? token.raw).join("");
   fc.assert(fc.property(fc.array(any, { minLength: 1, maxLength: 5 }), (words) => {
     expect(shown(tokensOf(`So ${words.map(written).join(" ")}`))).toBe(`So ${words.map(meant).join(" ")}`);
   }), { examples: [[[{ sign: "**", words: ["가(나)"], behind: "는" }, "3~6", "src/__tests__/a.ts"]]] });
