@@ -5,7 +5,7 @@ import { asWords, mayRun, whoRuns } from "../agents/index.ts";
 import { type AllowsChange, type Answer, type ConversationChange, KEYS, type Message, type ModelChange, type Receipt, type Stop } from "../wire/v1.ts";
 import { type Chats, clearing, nameOf } from "./chats.ts";
 import type { Begins } from "./counts.ts";
-import { bare, fills, holds, isRuled, letters, proposes, squeezed, standAlone } from "./holds.ts";
+import { bare, fills, holds, isAllInSight, isRuled, letters, proposes, squeezed, standAlone } from "./holds.ts";
 import { alike, type Look, type Questions } from "./questions.ts";
 import type { Receipts, Result } from "./receipts.ts";
 import { type Input, type Runtime, typable } from "./runtime.ts";
@@ -535,7 +535,7 @@ export class Talk {
         if (state !== "draft") return held === undefined;
         // what somebody typed since the last look would go with them
         const typed = typedIn(now);
-        return holds(typed, words, paths) || proposes(now.screen, typed, words)
+        return holds(typed, words, paths, isAllInSight(agent, now.screen)) || proposes(now.screen, typed, words)
           // somebody may write what reads like the sign of a paste
           || bare(agent?.written?.(now.screen) ?? "") === bare(words);
       };

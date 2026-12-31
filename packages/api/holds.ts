@@ -83,11 +83,12 @@ function pictured(typed: string, words: string, paths: readonly string[]): boole
 /**
  * Whether the line of an agent that reads so holds these words and nothing else. Their letters tell it: where a row ends, and
  * what is drawn for most other signs, is each program's own. `paths`: those of the files that go along, as the words have them.
+ * `isWhole`: no row of it is out of sight, and so their end alone is not enough.
  */
-export function holds(line: string, words: string, paths: readonly string[] = []): boolean {
+export function holds(line: string, words: string, paths: readonly string[] = [], isWhole = false): boolean {
   const typed = line.trim(), of = telling(typed);
   if (typed === "") return false;
-  return isAll(typed, words) || (folds(typed, words) ?? (pictured(typed, words, paths) || of(words).endsWith(of(typed)) && begins(typed, words) && (typed.split("\n").length >= ENDS || letters(typed).length >= MANY)));
+  return isAll(typed, words) || (folds(typed, words) ?? (pictured(typed, words, paths) || !isWhole && of(words).endsWith(of(typed)) && begins(typed, words) && (typed.split("\n").length >= ENDS || letters(typed).length >= MANY)));
 }
 
 /** The letters of these rows, each with how it looks: "" for the terminal's own look. */
@@ -117,6 +118,9 @@ export function fills(screen: string, words: string): boolean {
   // its sign stands before the first one where all of them are in sight
   return here !== "" && of(words).endsWith(here) && begins(text.replace(/^\s*(?:[^\s!-~]|>)?\s*/, ""), words) && new Set(drawn.map(({ look }) => look)).size === 1 && (those.length >= ENDS || here.length >= MANY);
 }
+
+/** Whether the program tells that no row of its line is out of sight there. */
+export const isAllInSight = (agent: Agent | null | undefined, screen: string): boolean => !agent?.mayHide && (agent?.written?.(screen) ?? null) !== null;
 
 /**
  * Whether these words stand in the line alone, by the rows that its terminal has stored: where they fill the screen, the first rows of the line have

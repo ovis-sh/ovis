@@ -191,7 +191,7 @@ const SIGNS = ["!", "&", "/"] as const, signed = Object.fromEntries(SIGNS.map((s
 const others = {
   ...signed, "a sign within": (paste: string): Held => ({ paste: `${paste.slice(0, paste.length / 2)}!${paste.slice(paste.length / 2)}` }), "a picture": (paste: string): Held => ({ paste, behind: " [Image #1]" }),
   before: (paste: string): Held => ({ paste, before: "half a thought " }), behind: (paste: string): Held => ({ paste, behind: " and one more" }), another: (): Held => ({ paste: "Something else that nobody here sent" }),
-  longer: (paste: string): Held => ({ paste: `${paste}\nand\nthree\nmore rows` }), "a part": (paste: string): Held => ({ paste: paste.slice(0, paste.length / 2) }), "its end": (paste: string): Held => ({ paste: paste.slice(paste.length / 2) }), nothing: (): undefined => undefined,
+  longer: (paste: string): Held => ({ paste: `${paste}\nand\nthree\nmore rows` }), "a part": (paste: string): Held => ({ paste: paste.slice(0, paste.length / 2) }), "its end": (paste: string): Held => ({ paste: paste.slice(paste.length / 2) }), "without its first rows": (paste: string): Held => ({ paste: paste.split("\n").slice(2).join("\n") }), nothing: (): undefined => undefined,
 };
 /** Its end may read like the sign of a paste, and have the size of ours by chance. */
 const SIGN = /^\[paste[^\]]*\]$/i;
@@ -201,8 +201,8 @@ it("sends nothing where the line of an agent holds anything but those words, as 
     let isSeen = true;
     const typed = await typedFor(drawing.agent, text, drawn(drawing, view), (paste) => {
       const held = others[other](paste), screen = drawn(drawing, view, held), line = held && drawing.line(held, view), rows = line?.all ?? line?.rows ?? [], text = read(rows.join(""));
-      // so much of the same end is all that is known of words without room. Of their signs only the first ones count, or all where they have few letters
-      const isEnd = SIGN.test(rows.join(" ").trim()) || (read(paste).endsWith(text) && (text === read(paste) || text.length >= 40 || rows.length >= 3)), isSame = other in signed ? line?.cut && !line.all : other === "a sign within" ? read(paste).length >= 6 : isEnd || (COUNTED.test(paste) && /\d chars/.test(screen));
+      // so much of the same end is all that is known of words without room, but not where the program tells that no row is out of sight. Of their signs only the first ones count, or all where they have few letters
+      const agent = agentOf(drawing.agent)!, isWhole = !agent.mayHide && (agent.written?.(screen) ?? null) !== null, isEnd = SIGN.test(rows.join(" ").trim()) || (read(paste).endsWith(text) && (text === read(paste) || (!isWhole && (text.length >= 40 || rows.length >= 3)))), isSame = other in signed ? line?.cut && !line.all : other === "a sign within" ? read(paste).length >= 6 : isEnd || (COUNTED.test(paste) && /\d chars/.test(screen));
       isSeen = sized(screen + kept(paste)) !== sized(drawn(drawing, view, { paste }) + stored(drawing, view, { paste })) && !(line && isSame);
       return screen;
     }, { kept });
@@ -213,7 +213,7 @@ it("sends nothing where the line of an agent holds anything but those words, as 
     // two rows of its end, or few letters
     ["omp 18.14.0", HIGH, "one\ntwo\nthree\nfour", "its end"], ["omp 18.14.0", HIGH, "Look at the page where somebody logs in, and say what is wrong with it there", "its end"],
     // of each agent
-    ...AGENTS.flatMap(({ id }) => DRAWINGS.find(({ agent }) => agent === id) ?? []).flatMap((one) => ([["Fix the login", "before"], ["Fix the login", "its end"], ["!important in the style sheet, please look", "!"], ["a = b", "a sign within"]] as const).map(([text, other]): [string, View, string, typeof other] => [nameOf(one), HIGH, text, other]))] });
+    ...AGENTS.flatMap(({ id }) => DRAWINGS.find(({ agent }) => agent === id) ?? []).flatMap((one) => ([["Fix the login", "before"], ["Fix the login", "its end"], ["Do not delete anything.\nOnly tell me what this does:\nLine 1 of it\nLine 2 of it\nLine 3 of it", "without its first rows"], ["!important in the style sheet, please look", "!"], ["a = b", "a sign within"]] as const).map(([text, other]): [string, View, string, typeof other] => [nameOf(one), HIGH, text, other]))] });
 });
 
 /** Those that draw every row of their line: in a low terminal the first ones leave it at the top. */
@@ -251,6 +251,13 @@ it("finds words before ours in what the terminal of a real low pane has stored, 
       expect([low, what, conversation, got.map((input) => "key" in input ? input.key : "words")]).toEqual([low, what, conversation, [...typed]]);
     }
   }
+});
+
+it("sends a message where a program may show its end alone and nobody has seen how it says so (#8910)", async () => {
+  const view: View = { columns: 60, rows: 30, over: [] }, shows = async (of: string, text: string, paste: string): Promise<string[]> => { const drawing = drawingOf(of); return await typedFor(drawing.agent, text, drawn(drawing, view), () => drawn(drawing, view, { paste })); };
+  const text = rowsOf(9, (at) => `Row ${at} of it`), end = text.split("\n").slice(-6).join("\n");
+  // Pi says so where it has no room, these two were never seen like that
+  expect(await Promise.all(["agy 1.6.3", "devin 3000.18.13", "pi 1.4.0"].map((of) => shows(of, text, end)))).toEqual([["words", "enter"], ["words", "enter"], ["words"]]);
 });
 
 /** The line that somebody has given to the shell, or to Devin's cloud, as it was recorded: what stands there gives way to our words. For gjc the name of a mode is put into a recorded line, with and without the letter that it stands for. */
