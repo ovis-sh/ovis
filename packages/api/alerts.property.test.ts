@@ -106,6 +106,31 @@ it("goes on whatever cannot be written or sent: each question calls a device onc
   });
 });
 
+it("calls for the end of a turn that took a minute and for none that was shorter, also where for a while before nobody knew what the agent did (#5444)", async () => {
+  /** So long it works, and so long nobody knows whether it still does; `told`: that it is over is told then, or only its next turn. */
+  const turn = fc.record({ works: fc.oneof(fc.integer({ min: 1, max: 50 }), fc.integer({ min: 62, max: 90 })), unsure: fc.nat({ max: 5 }), told: fc.boolean() });
+  await fc.assert(fc.asyncProperty(fc.array(turn, { minLength: 1, maxLength: 3 }), async (turns) => {
+    jest.clearAllTimers();
+    folder = mkdtempSync(join(tmpdir(), "alerts-"));
+    const now: Agent = { status: "idle", since: Date.now(), asks: null, opens: null }, next = played(folder, now);
+    const does = async (status: Agent["status"], seconds: number): Promise<void> => { if (seconds > 0) { Object.assign(now, { status, since: Date.now() }); await pass(seconds); } };
+    service.mockImplementation((async () => new Response(null, { status: 201 })) as unknown as typeof fetch);
+    service.mockClear();
+    try {
+      const device = deviceAt(addressOf("phone"));
+      await asks(next, "PUT", "alerts", { ...device, wishes: { ...device.wishes, finished: "long" } });
+      let calls = 0;
+      for (const { works, unsure, told } of turns) {
+        await does("working", works);
+        await does("unknown", unsure);
+        if (told) await does("done", 75);
+        if (told && works > 60) calls += 1;
+      }
+      expect(service).toHaveBeenCalledTimes(calls);
+    } finally { await next.stop(); rmSync(folder, { recursive: true, force: true }); }
+  }), { numRuns: 20, examples: [[[{ works: 70, unsure: 1, told: true }]], [[{ works: 70, unsure: 2, told: false }, { works: 5, unsure: 0, told: true }]]] });
+});
+
 /** An address as its push service hears it. */
 interface Address { host: string; path: string[]; query: string }
 const word = fc.stringMatching(/^[a-z][a-z\d]{0,6}$/), address: fc.Arbitrary<Address> = fc.record({ host: fc.tuple(word, fc.constantFrom("example", "push", "com")).map((all) => all.join(".")), path: fc.array(word, { minLength: 1, maxLength: 3 }), query: fc.constantFrom("", "?token=a", "?token=b") });
