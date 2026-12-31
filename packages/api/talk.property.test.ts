@@ -254,8 +254,9 @@ it("finds words before ours in what the terminal of a real low pane has stored, 
     ] as const) for (const conversation of [{ conversation: null }, {}]) {
       let times = 0;
       const { talk, typed: got } = pane("claude", (after) => after !== 1 ? idle : times ? then : screen, (after) => ({ mark: after > 1 ? "3" : "1" }), (after) => { if (after !== 1) throw new Error("Nobody asks for it yet"); const read = reads[Math.min(times++, reads.length - 1)]; if (read == null) throw new Error("herdr does not answer"); return read; });
-      await inNoTime(() => talk.message("p", { request: crypto.randomUUID(), text, files: [], ...conversation }));
-      expect([low, what, conversation, got.map((input) => "key" in input ? input.key : "words")]).toEqual([low, what, conversation, [...typed]]);
+      const { result, ...more } = await inNoTime(() => talk.message("p", { request: crypto.randomUUID(), text, files: [], ...conversation }));
+      // where no Enter was pressed the chat is told so, and has the text back
+      expect([low, what, conversation, got.map((input) => "key" in input ? input.key : "words"), result, "noEnter" in more]).toEqual([low, what, conversation, [...typed], typed.length > 1 ? "delivered" : "unclear", typed.length === 1]);
     }
   }
 });
