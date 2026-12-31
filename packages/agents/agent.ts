@@ -86,6 +86,11 @@ interface Known {
    * press again means that the last one has not arrived yet. null where this dialog does not take that answer.
    */
   press?(screen: Screen, answer: Choice): Press | null;
+  /**
+   * Before it does what the answer called `label` says it may ask for a word more, as why not: the key that goes on without
+   * one. null where somebody writes there, undefined where the screen asks nothing of the kind.
+   */
+  asksMore?(screen: Screen, label: string): string | null | undefined;
   /** The key that keeps it from going on by itself once a limit is over; null where its screen does not say that it will. */
   staysPut?(screen: Screen): string | null;
   /**

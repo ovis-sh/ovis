@@ -347,8 +347,12 @@ export class Talk {
         if (!still) continue;
         // it is gone, or its like is asked anew: without our words or ticks. One that only is not drawn over yet stands there while the agent works
         const written = (now: Look): boolean => (Boolean(text) || question.many) && "last" in (now.agent?.press?.(now.screen, { options, text, many: question.many }) ?? {});
-        const { seen } = await this.#see(pane, (now) => !now?.question || (now.question.id !== still && (!alike(now.question, question) || (now.state.status === "blocked" && !written(now)))));
-        return { result: seen ? "delivered" : "unclear" };
+        const { seen, look: next } = await this.#see(pane, (now) => !now?.question || (now.question.id !== still && (!alike(now.question, question) || (now.state.status === "blocked" && !written(now)))));
+        // who says no may be asked why before that counts. They have not said it, and may see nothing of that any more, as on a locked phone
+        const more = (now: Look | null): string | null | undefined => now?.agent?.asksMore?.(now.screen, question.options.find(({ id }) => id === options[0])?.label ?? ""), key = seen ? more(next) : undefined;
+        if (key === undefined) return { result: seen ? "delivered" : "unclear" };
+        if (key === null || !await this.#begin(pane, { key }, access)) return { result: "unclear" };
+        return { result: (await this.#see(pane, (now) => more(now) === undefined)).seen ? "delivered" : "unclear" };
       }
     } catch {
       return last ? { result: "unclear" } : { result: "refused", why: "failed" };

@@ -54,13 +54,14 @@ function permission(box: readonly Cell[][], rows: readonly string[]): Dialog | n
   };
 }
 
-/** Why a subagent may not: words for it, or none. */
+/** Why a subagent may not: words for it, or none. In a wide terminal they stand on the row of the keys too. */
 function reason([, [text = ""] = [], ...parts]: string[][]): Dialog | null {
-  const keys = parts.pop();
-  if (!/^enter confirm +esc cancel$/.test(keys?.join(" ").trim() ?? "")) return null;
-  const own = parts.flat().map((line) => line.trim());
+  const keys = /(?:^| )enter confirm +esc cancel *$/, rows = parts.flat(), own = rows.map((row) => row.replace(keys, "").trim()).filter(Boolean);
+  if (!rows.some((row) => keys.test(row))) return null;
   return { asked: { text, about: null, many: false, write: true, options: options(["Reject"]) }, ticks: [], own, page: "why", keys: [own.length > 0 ? null : "enter"] };
 }
+/** It asks that after its Reject, and does nothing before somebody has said why, or that they do not. */
+export const asksMore = (screen: Screen, label: string): string | null | undefined => { const dialog = label === "Reject" ? dialogOn(screen) : null; return dialog?.page === "why" ? dialog.keys[0] : undefined; };
 
 /** The questions of its question tool. A number takes an answer, but where the pointer is on the line for own words: there it is one of them. */
 function form(box: readonly Cell[][], parts: string[][]): Dialog | null {
