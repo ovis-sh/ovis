@@ -32,13 +32,17 @@ function codeIn({ source, flags }: RegExp): RegExp {
 }
 /**
  * The reader's own rules, but for a `.` in them, which stops at signs that end no line of Markdown, such as U+2028, and for the search of links by their names, which looks
- * far ahead from each bracket behind a `\` as well, though none of these opens a link. And `many` for a line with many brackets or signs of code.
+ * far ahead from each bracket behind a `\` as well, though none of these opens a link. And `many` for a line with many brackets or signs of code: at each bracket the reader
+ * looks for the end of a link's words through the whole line, but there over no more than 99 escapes, pieces of code and brackets, in its search and as it reads.
  */
 let mended: { rules: Rules; many: Rules["inline"] } | undefined;
 function mend({ block, inline: own, other }: Rules): { rules: Rules; many: Rules["inline"] } {
   const whole = ({ source, flags }: RegExp): RegExp => new RegExp(source.replace(/\\.|\[(?:\\.|[^\]\\])*\]|\./g, (one) => one === "." ? "[^\\n]" : one), flags);
   const { source, flags } = own.reflinkSearch, inline = { ...own, reflinkSearch: new RegExp(`\\\\[^]|${source}`, flags) };
-  return { rules: { block: Object.fromEntries(Object.entries(block).map(([name, rule]) => [name, whole(rule)])) as Rules["block"], inline, other: { ...other, tableHeader: whole(other.tableHeader) } }, many: { ...inline, anyPunctuationOutsideCode: codeIn(inline.anyPunctuationOutsideCode) } };
+  // its search has them with such a limit already
+  const wordsIn = ({ source }: RegExp): string => source.slice(source.indexOf("(") + 1, source.indexOf(")\\]\\[(")), words = wordsIn(own.reflink), some = wordsIn(own.reflinkSearch);
+  const near = ({ source, flags }: RegExp): RegExp => new RegExp(source.replace(words, () => some).replaceAll("{0,999}", "{0,99}"), flags);
+  return { rules: { block: Object.fromEntries(Object.entries(block).map(([name, rule]) => [name, whole(rule)])) as Rules["block"], inline, other: { ...other, tableHeader: whole(other.tableHeader) } }, many: { ...inline, link: near(own.link), reflink: near(own.reflink), reflinkSearch: near(inline.reflinkSearch), anyPunctuationOutsideCode: codeIn(own.anyPunctuationOutsideCode) } };
 }
 /** From so many on: the reader's own rule is faster where there are few. */
 const MANY = 100;
@@ -52,8 +56,12 @@ export class Reader extends Lexer {
   override blockTokens(src: string, tokens?: TokensList, clipped?: boolean): TokensList;
   override blockTokens(src: string, tokens: Token[] = [], clipped = false): Token[] { return through(this, src, () => super.blockTokens(src, tokens, clipped)); }
   override inlineTokens(src: string, tokens: Token[] = []): Token[] {
-    this.tokenizer.rules.inline = src.split(/[[`]/, MANY).length < MANY ? mended!.rules.inline : mended!.many;
-    return through(this, src, () => super.inlineTokens(src, tokens));
+    const { rules } = this.tokenizer, around = rules.inline;
+    rules.inline = src.split(/[[`]/, MANY).length < MANY ? mended!.rules.inline : mended!.many;
+    const read = through(this, src, () => super.inlineTokens(src, tokens));
+    // the line in which these words stand goes on by its own
+    rules.inline = around;
+    return read;
   }
 }
 /** All of the text of which `rest` is left, where that begins in it, and what is made once of it, by its name. */

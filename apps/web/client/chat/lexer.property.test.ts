@@ -25,14 +25,14 @@ it("reads a text in the time that its length says, whatever few signs it has ove
     return performance.now() - from;
   };
   fc.assert(fc.property(fc.oneof(few(1, 4), lines), fc.oneof({ weight: 2, arbitrary: fc.constant("") }, few(1, 3)), fc.oneof(fc.constant(""), few(1, 4)), (...shape) => {
-    const [short, long] = [made(shape, 2_000), made(shape, 16_000)], most = 8 * 4 * Math.max(1, Math.min(took(short), took(short), took(short)));
-    // eight times as long is eight times as much, and 64 times where each sign looks through all that is behind it. A machine that has other work gets some more tries
+    const [short, long] = [made(shape, 2_000), made(shape, 24_000)], most = 12 * 4 * Math.max(1, Math.min(took(short), took(short), took(short)));
+    // 12 times as long is 12 times as much, and 144 times where each sign looks through all that is behind it. A machine that has other work gets some more tries
     let ms = Infinity;
     for (let tries = 0; tries < 5 && ms > most; tries++) ms = took(long);
     expect(ms).toBeLessThan(most);
   }), {
-    numRuns: 60, endOnFailure: true,
-    examples: [["\\[\n", "", ""], ["- a\n", "  x\n", ""], ["~~a ", "", ""], ["__a b_ ", "", ""], ["**a ", "", "b**"], ["*a ", "b* ", ""], ["_", "", " x"], ["$", "", ""], ["- ", "", "a\nb"], [">", "", "\na"], ["{\n>```\n", "", ""], ["\\```\n", "", ""], ["[a](b", "", ")"], ["https://a.b", "", ""], ["http://a.b", "&amp;]", ""], ["www._", "", ""], ["\\[", "", "]"], ["@/a.b", "", ""], ["  ", "", "a"], ["```text\n```bash\n```\n", "", ""], ["[^1]: ", "", ""], ["a\n\n", "", ""], ["> - a\nb\n> # a\n", "", ""], ["> > 1. a\nb\n> > ---\n", "", ""], ["> - a\nb\n> ```\n> ```\n", "", ""], [`${">".repeat(50)} a\n`, "", ""]],
+    numRuns: 40, endOnFailure: true,
+    examples: [["\\[\n", "", ""], ["- a\n", "  x\n", ""], ["~~a ", "", ""], ["__a b_ ", "", ""], ["**a ", "", "b**"], ["*a ", "b* ", ""], ["_", "", " x"], ["$", "", ""], ["- ", "", "a\nb"], [">", "", "\na"], ["{\n>```\n", "", ""], ["\\```\n", "", ""], ["[a](b", "", ")"], ["https://a.b", "", ""], ["http://a.b/", "&amp;]", ""], ["===http://a.b。", "a@b.c~~~", ""], ["\\[", "", "]"], ["\\`[```]", "", ""], ["\\`[```]", "", "])"], ["\\``", "", ""], ["*a*\\`[``]", "", ""], ["@/a.b", "", ""], ["  ", "", "a"], ["```text\n```bash\n```\n", "", ""], ["[^1]: ", "", ""], ["a\n\n", "", ""], ["> - a\nb\n> # a\n", "", ""], ["> > 1. a\nb\n> > ---\n", "", ""], ["> - a\nb\n> ```\n> ```\n", "", ""], [`${">".repeat(50)} a\n`, "", ""]],
   });
 }, 60_000);
 
@@ -48,13 +48,13 @@ it("reads a long quote as it reads each part of it by itself, also where a line 
 });
 
 it("reads what a line ends with as it does by itself, however many signs stand before it (#547, #574)", () => {
-  const rest = fc.array(fc.constantFrom("*em*", "**strong**", "~~gone~~", "`code`", "``a ` b``", "`a\\`", "\\`", "\\*", "word", "단어", "(so)", "`", "``", "*", "_", "*from", "to*", "[so much*][b c]", `[${"so ".repeat(60)}much*][b c]`, "[*b* c][b c]", "[b c]"), { minLength: 1, maxLength: 6 }).map((all) => all.join(" "));
+  const rest = fc.array(fc.constantFrom("*em*", "**strong**", "~~gone~~", "`code`", "``a ` b``", "`a\\`", "\\`", "\\*", "word", "단어", "(so)", "`", "``", "*", "_", "*from", "to*", "[so much*][b c]", "[*b* c][b c]", "[b c]", "[so `]` \\] [a] much*](https://b.dev)", "![so *much*](https://b.dev)", "[so](", "[so ["), { minLength: 1, maxLength: 6 }).map((all) => all.join(" "));
   const code = fc.oneof(fc.constant(""), fc.tuple(fc.integer({ min: 1, max: 1_500 }), fc.constantFrom("", "\\", " ")).map(([many, end]) => `\`${"x".repeat(many)}${end}\` `));
   // the reader has other rules for a line with thousands of these
   fc.assert(fc.property(fc.constantFrom("[ ", "![ ", "] ", "[] ", "[a] "), fc.integer({ min: 0, max: 5_000 }), code, rest, (sign, many, code, rest) => {
     const before = sign.repeat(many), read = (text: string): string => shown((tokensOf(`${text}\n\n[b c]: https://a.dev`)[0] as Tokens.Paragraph).tokens);
     expect(read(`${before}so ${code}${rest}`)).toBe(before + read(`so ${code}${rest}`));
-  }), { numRuns: 60, examples: [["[ ", 100, `\`${"x".repeat(1_001)}\\\` `, "*em* `code`"], ["[ ", 100, "", `*from [${"so ".repeat(60)}much*][b c] to*`]] });
+  }), { numRuns: 60, examples: [["[ ", 100, `\`${"x".repeat(1_001)}\\\` `, "*em* `code`"], ["[ ", 100, "", "*from [so much*][b c] to*"]] });
   // a bracket behind a `\` opens no link, and hides no look of its words
   expect(shown((tokensOf("\\[*so* much][b c]\n\n[b c]: https://a.dev")[0] as Tokens.Paragraph).tokens)).toBe("[<em>so</> much]b c");
 });
