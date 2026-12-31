@@ -21,6 +21,11 @@ export interface Look {
 const isUnread = ({ options, write }: Asked): boolean => options.length === 0 && !write;
 /** Whether no more is cut of it than answers, as a program does with those that its pointer has left. */
 const isShort = ({ about, options }: Asked): boolean => about === null && options.some(({ label, detail }) => label.endsWith("…") || detail?.endsWith("…"));
+/** What it does by its own prompt, where the runtime does not know that. */
+function known(state: State, agent: Agent | undefined, screen: Screen): State {
+  const does = state.status === "unknown" ? agent?.activity?.(screen) : null;
+  return does ? { ...state, status: does.working ? "working" : "idle" } : state;
+}
 
 /** herdr does not know every dialog, and calls an agent now one and now the other of these while it waits in one. */
 const OVERLOOKED: ReadonlySet<Status> = new Set(["idle", "unknown"]);
@@ -167,7 +172,7 @@ export class Questions {
       if (read && await this.#hasLeft(pane, state)) return this.stopped.add(pane), null;
       this.stopped.delete(pane);
       // it is called blocked also for a question that it goes on without
-      if (!read) return { state: blocked ? { ...state, status: state.otherwise ?? "working" } : state, agent, screen, early, question: null };
+      if (!read) return { state: blocked ? { ...state, status: state.otherwise ?? "working" } : known(state, agent, screen), agent, screen, early, question: null };
       // where the line for messages is there all the same, a key would go into that: no `screen`
       const { cut, plan, called, left: _left, writing: _writing, ...asked } = read, { command, ...rest } = asked, has = whole !== null && whole.text !== null ? whole : null;
       // nobody may answer the whole who saw only a part of it, or another whole. A plan is the same one as the terminal draws it, until somebody changes its file
