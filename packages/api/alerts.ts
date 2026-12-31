@@ -35,7 +35,7 @@ class Caller {
   readonly #questions = new Map<string, Question>();
   /** By pane, what it calls for now. */
   readonly calls = new Map<string, Call>();
-  /** By pane, since when it works, and which end of work nobody needs to hear of: it was there before. `sure`: nothing else was told since. */
+  /** By pane, since when it works, and which end of work nobody needs to hear of: it was there before. `sure`: it told that itself, and nothing else since. */
   readonly #working = new Map<string, { since: number; sure: boolean }>();
   /** Endpoints that actually received a finish for this request. A short turn may reach only some. */
   readonly #delivered = new Map<string, string[]>();
@@ -94,7 +94,7 @@ class Caller {
 
   #look(pane: Pane, question: Question | undefined, now: number): void {
     const { id, status, handed } = pane, before = this.calls.get(id), began = this.#working.get(id);
-    if (status === "working") { if (!began?.sure) this.#working.set(id, { since: pane.since ?? began?.since ?? now, sure: true }); }
+    if (status === "working") { if (!began?.sure) this.#working.set(id, { since: pane.since ?? began?.since ?? now, sure: pane.since !== undefined }); }
     // nobody knows whether it still works: the end that is told next is that of the same turn
     else if (status === "unknown") { if (began) began.sure = false; }
     else this.#working.delete(id);
