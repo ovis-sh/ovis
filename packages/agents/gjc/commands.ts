@@ -36,9 +36,9 @@ export async function commands(folder: string, processes: Running["processes"] =
 
 /**
  * `Agent.hasRow`. A paste opens no list there, but Enter makes one that stands alone the best match of its search, which looks into what they do as well: of
- * `/start` it makes `/new`. With a blank behind it a name is taken as it stands. One that is only begun goes without: its best match begins so.
+ * `/start` it makes `/new`. With a blank behind it a name is taken as it stands. One that is only begun, or in capitals, goes without: its best match begins so.
  */
 export async function hasRow(name: string, { folder, processes }: Pick<Running, "folder" | "processes">, isElsewhere: boolean): ReturnType<NonNullable<Agent["hasRow"]>> {
   const names = [...TAKEN, ...isElsewhere ? [] : (await commands(isAbsolute(folder) ? folder : homedir(), processes)).map((one) => one.name)];
-  return !names.includes(name) && names.some((one) => one.startsWith(name)) ? null : "none";
+  return !names.includes(name) && names.some((one) => one.toLowerCase().startsWith(name.toLowerCase())) ? null : "none";
 }

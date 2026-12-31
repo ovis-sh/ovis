@@ -25,12 +25,12 @@ const view: fc.Arbitrary<View> = fc.record({ columns: fc.integer({ min: 40, max:
 });
 const nameOf = ({ agent, of }: Drawing): string => `${agent} ${of}`, drawing = fc.constantFrom(...DRAWINGS.map(nameOf)), drawingOf = (name: string): Drawing => DRAWINGS.find((one) => nameOf(one) === name)!;
 
-/** Of the commands here those that Ovis knows these to have. Of omp and Muse such a one is taken without a look at their list. */
-const KNOWN: Readonly<Record<string, readonly string[]>> = { grok: ["m", "model", "compact"], opencode: ["compact"], omp: ["model", "compact"], muse: ["model", "compact"] };
+/** Of the commands here those that Ovis knows these to have. Of all but the first two such a one is taken without a look at their list. */
+const KNOWN: Readonly<Record<string, readonly string[]>> = { grok: ["m", "model", "compact"], opencode: ["compact"], omp: ["model", "compact"], muse: ["model", "compact"], gemini: ["model", "compact"] };
 /** Whether Enter gives it to that agent: where it takes the first row of an open list that has to be this command, or one that goes on from it where Ovis knows none of this name. Grok has a row for each that it has, and with `--minimal` none that can be read. */
 function isMeant({ agent, of }: Drawing, text: string, { offers = [] }: Pick<View, "offers">): boolean {
   const [, name] = /^\/(\S+)$/.exec(text) ?? [], first = of.includes("--minimal") ? undefined : offers[0]?.[0], knows = KNOWN[agent]?.includes(name ?? "") === true;
-  return name === undefined || name.includes("/") || !agentOf(agent)!.takes || (knows && (agent === "omp" || agent === "muse")) || (first === undefined ? agent !== "grok" || knows : first === name || (!knows && first.startsWith(name)));
+  return name === undefined || name.includes("/") || !agentOf(agent)!.takes || (knows && agent !== "grok" && agent !== "opencode") || (first === undefined ? agent !== "grok" || knows : first === name || (!knows && first.startsWith(name)));
 }
 
 /** What Ovis types to send `text` where the terminal shows `empty` first, and this by the time the words are in it. `kept`: what it has stored then, which is no more than that for a program on its alternate screen. */
@@ -155,7 +155,7 @@ it("sends whatever words stand in the line of an agent as it draws them: short o
     const drawing = drawingOf(of), { agent } = drawing, view = "seen" in how ? { columns: 100, rows: 40, over: [] } : how, [idle, pasted, kept = pasted] = "seen" in how ? how.seen : [];
     fc.pre(pasted !== undefined || isKnown(drawing, view, { paste: text }));
     expect(await typedFor(agent, text, idle ? recording(agent, idle) : drawn(drawing, view), (paste) => pasted ? recording(agent, pasted) : drawn(drawing, view, { paste }), { kept: (paste) => kept ? recording(agent, kept) : stored(drawing, view, { paste }) })).toEqual(isMeant(drawing, text, how as Partial<View>) ? ["words", "enter"] : ["words"]);
-  }), { numRuns: 340, examples: [...recorded, ...each, ...alone, ...["opencode 2.2.2", "grok 1.0.116", "omp 18.14.0", "muse 1.5.5"].map((of) => ({ of, text: "/cancel", columns: 100, rows: 40, over: [], offers: [["mo", "Switch model"]] as const })), ...odd.map((one) => ({ ...one, ...SMALL })), ...["omp 18.14.0", "omp 18.14.0 as claude"].map((of) => ({ of, text: much(60), ...HIGH }))].map((one): [Sent] => [one]) });
+  }), { numRuns: 340, examples: [...recorded, ...each, ...alone, ...["opencode 2.2.2", "grok 1.0.116", "omp 18.14.0", "muse 1.5.5", "gemini 0.74.1"].map((of) => ({ of, text: "/cancel", columns: 100, rows: 40, over: [], offers: [["mo", "Switch model"]] as const })), ...odd.map((one) => ({ ...one, ...SMALL })), ...["omp 18.14.0", "omp 18.14.0 as claude"].map((of) => ({ of, text: much(60), ...HIGH }))].map((one): [Sent] => [one]) });
 });
 
 /** A picture goes along by its path, also with the number by which the words speak of it; or somebody wrote that path, in a row of its own where it has blanks. */

@@ -51,4 +51,6 @@ it("leaves out of the line of an agent at work what counts on there, and nothing
 it("knows a command in a list by its name, whole or begun, and where that is cut by all that is left of it", () => {
   expect(["deploy", "deploy-now", "dep", "Deploy", "…", "dep…", "de…oy", "de…ay", ""].map((shown) => [isNamed(shown, "deploy", true), isNamed(shown, "deploy", false)])).toEqual([[true, true], [false, true], [false, false], [false, false], [false, false], [true, true], [true, true], [false, false], [false, false]]);
   expect([isNamed("정리".normalize("NFD"), "정리", true), isNamed("compact", "Compact", true)]).toEqual([true, true]);
+  // some leave out the sign, but no list has so little room as for four letters
+  expect(["verification-before-comp", "verification-before-commit", "veri"].map((shown) => isNamed(shown, "verification-before-completion", true))).toEqual([true, false, false]);
 });
