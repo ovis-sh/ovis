@@ -119,6 +119,14 @@ function linkIn(profile: string, name: string): string | null {
 /** The lock Chrome writes on the profile it runs on: the PC's name, as `gethostname` gives it, and its own process number. */
 const lockOf = (pid: number): string => `${hostname()}-${pid}`;
 
+/** Whether a browser runs on that profile, on this PC or, as far as anybody here can tell, on another one. */
+function isHeld(profile: string): boolean {
+  const lock = linkIn(profile, PROFILE_LOCK), pid = Number(lock?.slice(lock.lastIndexOf("-") + 1));
+  if (lock === null) return false;
+  if (lock !== lockOf(pid)) return true;
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+}
+
 /**
  * Takes away what the browser `pid` left in the profile when it ended without closing (it was killed, or it crashed):
  * its lock, and the socket it kept for the profile, with that socket's folder in the temp folder. A browser that
@@ -209,9 +217,9 @@ async function startBrowser(chrome: string, shared: string, mac: boolean, saves:
   // the profile holds the agent's sign-ins: this user's alone, a folder made by an earlier release or by hand included
   mkdirSync(profile, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") chmodSync(profile, 0o700);
-  // a browser that has the profile still writes that file itself, and this one leaves it to that
-  const screen = await shows?.(profile) ?? null, windowed = screen !== null;
-  if (windowed && linkIn(profile, PROFILE_LOCK) === null) printsNothing(profile);
+  // where another browser runs on that profile this one ends as it starts, and touches neither that one's screen nor what it has written
+  const screen = isHeld(profile) ? null : await shows?.(profile) ?? null, windowed = screen !== null;
+  try { if (windowed) printsNothing(profile); } catch (error) { screen?.close(); throw error; }
   const args = [
     // a headless one draws WebGL that way by itself, and one with windows none at all
     ...(windowed ? ["--ozone-platform=x11", "--use-angle=swiftshader-webgl", `--force-device-scale-factor=${SCREEN_RATIO}`] : ["--headless=new"]),

@@ -563,6 +563,7 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, windowed, isLo
       if (type === "BackForwardCacheRestore") loading = false;
       tellsHeeds();
       files.comes(document);
+      if (drags) drags.ends();
       changed();
       scrolled = undefined;
       if ((far || windowed) && type !== "BackForwardCacheRestore") awaits();

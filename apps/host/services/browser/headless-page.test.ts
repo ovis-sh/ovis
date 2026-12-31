@@ -560,6 +560,24 @@ it.skipIf(process.platform === "win32")("carries what is dragged in a window to 
   page.close();
 }));
 
+it.skipIf(process.platform === "win32")("starts no screen where another browser has the profile, does where one left its lock, and closes the one of a browser that cannot start", () => withFakeBrowser("windows", async ({ browser, hold, started, screens, saves }) => {
+  const profile = join(dirname(saves), "agent-browser"), prints = (): boolean => existsSync(join(profile, "Default", "Preferences")), how = () => started().at(-1)!.includes("--headless=new");
+  for (const theirs of [`${hostname()}-${process.pid}`, "another-pc-1"]) {
+    hold(theirs);
+    await browser.openPage(EVENTS).catch(() => undefined);
+    expect([how(), prints(), screens.closed]).toEqual([true, false, 0]);
+  }
+  // more than any PC has
+  hold(`${hostname()}-99999999`);
+  (await browser.openPage(EVENTS)).close();
+  expect([how(), prints()]).toEqual([false, true]);
+  await until(() => screens.closed === 1);
+  writeFileSync(join(profile, "Default", "Preferences"), "{}");
+  mkdirSync(join(profile, "Default", "Preferences.ovis"));
+  expect(await browser.openPage(EVENTS).then(() => null, (error: unknown) => error)).toBeInstanceOf(NotStarted);
+  expect(screens.closed).toBe(2);
+}));
+
 it.skipIf(process.platform === "win32")("draws a page in a window as large as it is, and has its pictures come in the size of what shows it, once no load is under way", () => withFakeBrowser("windows", async ({ browser, asked }) => {
   const page = await browser.openPage(EVENTS), sizes = () => asked("Page.startScreencast").map(({ params }) => [params["maxWidth"], params["maxHeight"]]), last = () => asked("Emulation.setDeviceMetricsOverride").at(-1)!.params;
   expect(sizes()).toEqual([[1280, 800]]);
