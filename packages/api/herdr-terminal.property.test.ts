@@ -21,23 +21,26 @@ const sure: fc.Arbitrary<Letter> = fc.oneof(marked, fc.constantFrom({ letter: "�
 const doubtful: fc.Arbitrary<Letter> = fc.constantFrom("नि", "स्ते", "त्व्व", "বা", "মি", "ழ்", "தி", "తె", "ഷം", "ക്ഷി", "ក្ម", "မြ", "⚠\ufe0f", "👍🏽", "👨\u200d👩\u200d👧", "🇰🇷", "🇰", "🫩", "\u0d3a", "ꦗ꧀ꦮ", "a\u20e3", "1\ufe0f", "가\u302e").chain((letter) => fc.record({ letter: fc.constant(letter), cells: fc.integer({ min: 1, max: Math.max(2, Array.from(letter).length) }) }));
 const plain: fc.Arbitrary<Letter> = fc.constantFrom("a", " ", "~").map((letter) => ({ letter, cells: 1 })), letters = fc.array(fc.oneof({ weight: 4, arbitrary: plain }, { weight: 2, arbitrary: sure }, { weight: 3, arbitrary: doubtful }), { maxLength: 30 });
 
-/** An update that paints these rows whole at that width: it says where it is at the beginning of each, and behind each letter that is none of the plain ones. */
-function painted(rows: readonly (readonly Letter[])[], columns: number): string {
+/** What herdr writes for a wide letter that it cannot draw, as "न्दी". */
+const LEFT_OUT = "  ";
+
+/** An update that paints these rows whole at that width: it says where it is at the beginning of each, and behind each letter that is none of the plain ones. `drawn`: how wide the screen was as the program wrote them. One that its edge cuts through since then is painted whole. */
+function painted(rows: readonly (readonly Letter[])[], columns: number, drawn = columns): string {
   return updateOf(rows.map((letters, row) => {
     let text = `\x1b[${row + 1};1H\x1b[0;39;49m`, column = 1;
     for (const { letter, cells } of letters) {
-      if (column + cells > columns + 1) break;
+      if (column > columns || column + cells > drawn + 1) break;
       column += cells;
-      text += letter > "~" && column <= columns ? `${letter}\x1b[${row + 1};${column}H` : letter;
+      text += (letter > "~" || letter === LEFT_OUT) && column <= columns ? `${letter}\x1b[${row + 1};${column}H` : letter;
     }
-    return text + " ".repeat(columns + 1 - column);
+    return text + " ".repeat(Math.max(0, columns + 1 - column));
   }).join(""));
 }
 
 it("gives whoever comes the whole screen, whatever letters stand on it and however many cells herdr gives them, and none that was painted for another size or not whole (#2324)", async () => {
-  await fc.assert(fc.asyncProperty(fc.integer({ min: 8, max: 40 }), fc.array(letters, { minLength: 2, maxLength: 5 }), fc.constantFrom("whole", "whole", "narrower", "wider", "a row less", "a row more", "a piece is missing", "its last cell is missing", "its last cell is there"), fc.oneof(marked, plain), async (columns, above, is, { letter }) => {
+  await fc.assert(fc.asyncProperty(fc.integer({ min: 8, max: 40 }), fc.array(letters, { minLength: 2, maxLength: 5 }), fc.constantFrom("whole", "whole", "narrower", "wider", "a row less", "a row more", "a piece is missing", "its last cell is missing", "its last cell is there"), fc.oneof(marked, plain), fc.integer({ min: 1, max: 3 }), async (columns, above, is, { letter }, by) => {
     // one row of plain letters says how wide it was painted
-    const rows = [...above, [{ letter: "a", cells: 1 }]], grid: Grid = { columns: columns + (is === "narrower" ? 1 : is === "wider" ? -1 : 0), rows: rows.length + (is === "a row less" ? 1 : is === "a row more" ? -1 : 0) };
+    const rows = [...above, [{ letter: "a", cells: 1 }]], grid: Grid = { columns: columns + (is === "narrower" ? by : is === "wider" ? -by : 0), rows: rows.length + (is === "a row less" ? 1 : is === "a row more" ? -1 : 0) };
     let took: Took | undefined, screens = 0, text = "";
     const terminal = await herdrTerminal({
       size: async () => grid, own: async () => grid, place: async () => "", screen: async () => "", arrow: async () => {},
@@ -50,7 +53,31 @@ it("gives whoever comes the whole screen, whatever letters stand on it and howev
     took!(Buffer.from(sent).toString("latin1"));
     look.leave();
     expect([is, screens, text]).toEqual(["whole", "its last cell is there"].includes(is) ? [is, 1, sent] : [is, 0, ""]);
-  }), { examples: [[20, [[{ letter: "हि", cells: 2 }, { letter: "न्दी", cells: 2 }], []], "whole", { letter: "a", cells: 1 }], [20, [[], []], "its last cell is missing", { letter: "e\u0301", cells: 1 }]] });
+  }), { examples: [[20, [[{ letter: "हि", cells: 2 }, { letter: "न्दी", cells: 2 }], []], "whole", { letter: "a", cells: 1 }, 1], [20, [[], []], "its last cell is missing", { letter: "e\u0301", cells: 1 }, 1]] });
+});
+
+const wide: fc.Arbitrary<Letter> = fc.constantFrom("가", "글".normalize("NFD"), "漢", "Ａ", "👍", "🇰🇷", "नि", LEFT_OUT).map((letter) => ({ letter, cells: 2 }));
+
+it("shows a terminal again as its window gets narrower, also where the edge cuts through a letter and the program draws nothing new for it (#2324)", async () => {
+  await fc.assert(fc.asyncProperty(fc.integer({ min: 8, max: 40 }), fc.integer({ min: 1, max: 3 }), fc.array(fc.array(fc.oneof({ weight: 6, arbitrary: wide }, { weight: 1, arbitrary: plain }), { maxLength: 24 }), { minLength: 2, maxLength: 5 }), fc.boolean(), async (columns, less, drawn, windows) => {
+    // where one that is cut may be blanks another row has to say how wide the screen is
+    const rows = drawn.flat().some(({ letter }) => letter === LEFT_OUT) ? [...drawn, [{ letter: "a", cells: 1 }]] : drawn;
+    const before: Grid = { columns, rows: rows.length }, after: Grid = { columns: columns - less, rows: rows.length }, seen: [Grid, string][] = [];
+    let now = before, took: Took = () => {};
+    const paint = (): void => { const update = Buffer.from(painted(rows, now.columns, columns)).toString("latin1"); if (windows) took(update, { ...now, whole: true }); else took(update); };
+    const terminal = await herdrTerminal({
+      size: async () => before, own: async () => before, place: async () => "", screen: async () => "", arrow: async () => {},
+      hold: (_, __, to) => { took = to; return { over: new Promise(() => {}), type() {}, size: (grid) => { now = grid; }, paint, leave() {}, kill() {} }; },
+    }, null, false);
+    const look = terminal.look({ screen: (grid) => { seen.push([grid, ""]); }, print: (bytes) => { seen.at(-1)![1] += Buffer.from(bytes).toString(); }, shown() {}, end() {} }, 0);
+    terminal.size(after);
+    look.leave();
+    expect(seen).toEqual([before, after].map((grid) => [grid, painted(rows, grid.columns, columns)]));
+  }), { examples: [
+    // as herdr 0.9.5 was recorded with a program that drew 24 columns, in a window that has 23 since
+    [24, 1, ["가", "漢", "👍", "नि", "글".normalize("NFD")].map((letter) => Array.from({ length: 12 }, () => ({ letter, cells: 2 }))), false],
+    [24, 1, [[...Array.from({ length: 11 }, () => ({ letter: "가", cells: 2 })), { letter: LEFT_OUT, cells: 2 }], []], false],
+  ] });
 });
 
 type Rgb = readonly [number, number, number];

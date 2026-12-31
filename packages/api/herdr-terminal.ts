@@ -112,20 +112,33 @@ function columnsOf(line: string): { columns: Cell[]; isCut: boolean } {
   const all = cellsOf(line), end = all.findIndex(({ char }) => OTHER.test(char));
   return { isCut: end >= 0, columns: (end < 0 ? all : all.slice(0, end)).flatMap((cell) => Array.from({ length: cells(cell.char) }, () => cell)) };
 }
+/** Splits a text into letters as somebody reads them, each with all its parts. */
+const LETTERS = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 /**
  * Whether an update paints every cell of a screen of this size, and none beside it: it may have been painted before the
- * size it has now. herdr says the place of what stands after a letter that may have other cells there than here.
+ * size it has now. herdr says the place of what stands after a letter that may have other cells there than here. Of a
+ * wide one that the edge of a narrower screen cuts through it still writes all, from the last column on.
  */
 function isWhole(update: string, { columns, rows }: Grid): boolean {
   /** For each row the first cell after those that are painted. */
   const next = new Map<number, number>(), parts = Buffer.from(update, "latin1").toString().split(PLACE);
+  /** A row goes on beside the screen with one blank. */
+  let isBeside = false;
   for (let at = 1; at < parts.length; at += 3) {
     const row = Number(parts[at]), column = Number(parts[at + 1]), text = Bun.stripANSI(parts[at + 2]!), most = cells(text.replace(MAYBE, (letters) => " ".repeat(Math.max(2, letters.length))));
     if (most === 0) continue;
-    if (row > rows || column + cells(text.replace(MAYBE, "")) > columns + 1) return false;
+    if (row > rows || column > columns) return false;
+    const sure = text.replace(MAYBE, ""), end = column + cells(sure);
+    if (end > columns + 1) {
+      const last = LETTERS.segment(sure).containing(sure.length - 1)!.segment;
+      if (last === " " && end === columns + 2) isBeside = true;
+      else if (end - cells(last) > columns) return false;
+    }
     if (column <= (next.get(row) ?? 1)) next.set(row, column + most);
   }
-  return Array.from({ length: rows }, (_, row) => next.get(row + 1) ?? 0).every((end) => end > columns);
+  const ends = Array.from({ length: rows }, (_, row) => next.get(row + 1) ?? 0);
+  // herdr writes two blanks for a wide letter that it cannot draw. Whether that was cut, or all of this is wider, another row tells that has the very width
+  return ends.every((end) => end > columns) && (!isBeside || ends.includes(columns + 1));
 }
 
 /** herdr takes 1 MiB at once at most. What is longer goes in several, none of which ends in the middle of a letter or of a line's end. */
