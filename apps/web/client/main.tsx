@@ -432,10 +432,11 @@ async function start(): Promise<void> {
       root.render(<p className="p-8 text-dim">{t.connection.connecting}</p>);
       withOld().then(({ leave }) => leave(outbox, drafts)).then((left) => { if (!left) throw new Error("This PC hands out these screens, and what they ask it for does not arrive (/v1)."); }).catch((error: unknown) => { console.error(error); root.render(<Broke as="page" error={error} />); });
     }
-    // the icon of the installed app says the same. Other windows write it too: one that has no list yet does not. The desktop app has it from its tray
-    if (!desktop && waiting !== onIcon && (now || onIcon !== undefined)) {
+    // the icon of the installed app says the same. Other windows write it too: one that has no list yet does not
+    if (waiting !== onIcon && (now || onIcon !== undefined)) {
       onIcon = waiting;
-      void (waiting > 0 ? navigator.setAppBadge?.(waiting) : navigator.clearAppBadge?.())?.catch(() => {});
+      // the desktop app hears it from the small window of its tray, where the PC of this page has handed that out
+      if (desktop) { if (!SERVED) desktop.tell(waiting); } else void (waiting > 0 ? navigator.setAppBadge?.(waiting) : navigator.clearAppBadge?.())?.catch(() => {});
     }
   });
   shows?.(all.views());

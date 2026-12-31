@@ -43,15 +43,14 @@ export async function begin(root: Root, app: OvisApp, tray: Tray): Promise<void>
   const [outbox, drafts, read] = await Promise.all([Outbox.open(), Drafts.open(), ReadMarks.open()]), all = new Pcs(new Map());
   const warn = (error: unknown): void => { console.warn(error); };
   const takes = taking(() => import("./taken.ts"), async () => await newerPage() !== undefined);
-  let live = "", said = "";
+  let live = "", said: number | undefined;
   const hear = (): void => {
     const pcs = all.views(), own = ownOf(pcs), now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => address).join("|");
     followPc(own);
     takes(own.connection === "live" ? pcOf(own)?.settings : undefined);
     if (now !== live) { live = now; outbox.wake(); if (now) void renew(); }
-    const agents = pcs.flatMap((pc) => isAway(pcs, pc) ? [] : workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace))).filter(({ agent }) => agent);
-    const tells = { waiting: own.connection === "signed_out" ? 0 : inNeed(pcs), working: agents.filter(({ status }) => status === "working").length };
-    if (JSON.stringify(tells) !== said) { said = JSON.stringify(tells); tray.tell(tells); }
+    const waiting = own.connection === "signed_out" ? 0 : inNeed(pcs);
+    if (waiting !== said) app.tell(said = waiting);
   };
   /** Its PC was updated, or somebody reads another language now. */
   const renew = async (): Promise<void> => { if (document.hidden && (isOutdated() || await newerPage() !== undefined)) location.reload(); };

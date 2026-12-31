@@ -60,10 +60,13 @@ export class NotStarted extends Error {}
 /** Where the installed one answers, started where it does not run. `last` is where it did the last time, which is asked first. */
 export async function urlOf(installed: Installed, places: Places, env: Record<string, string>, last?: string): Promise<string> {
   if (last !== undefined && await answers(last)) return last;
-  const own = { ...env, ...commandEnv(places, installed.onCore) }, command = (name: string): Promise<Ran> => runs(installed.server, ["plugin", name], own, STARTS_MS);
+  // an app that was not opened from a terminal has a short PATH, on which one that herdr runs does not find herdr
+  const PATH = places.platform === "win32" ? env["PATH"] : [env["PATH"], join(places.home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"].filter(Boolean).join(":");
+  const own = { ...env, ...PATH !== undefined && { PATH }, ...commandEnv(places, installed.onCore) }, command = (name: string): Promise<Ran> => runs(installed.server, ["plugin", name], own, STARTS_MS);
   const now = async (): Promise<string | null> => { const said = readStatus((await command("status")).out); return said?.running ? said.url : null; };
   const there = await now();
   if (there !== null) return there;
+  if (!installed.onCore && await answers(USUAL)) return USUAL;
   // its service keeps it apart from this app; without one, or where that does not do it, its own command starts it as well
   if (installed.onCore) await byService(places, env);
   const begun = await now();

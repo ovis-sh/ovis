@@ -139,7 +139,14 @@ function create(): BrowserWindow {
   const later = (): void => { clearTimeout(saves); saves = setTimeout(save, 300); };
   window.on("move", later);
   window.on("resize", later);
-  window.on("close", save);
+  window.on("close", (event) => {
+    save();
+    if (quits || !sign.isShown || ovis?.here !== false) return;
+    // that of another PC goes on out of sight: no small window beside it brings the alerts
+    event.preventDefault();
+    hide(window);
+    stays();
+  });
   window.on("closed", () => { if (main === window) main = null; if (!quits) stays(); });
   for (const is of [true, false]) window.on(is ? "enter-full-screen" : "leave-full-screen" as "enter-full-screen", () => window.webContents.send("ovis:full-screen", is));
   const { webContents } = window;
@@ -157,6 +164,12 @@ function create(): BrowserWindow {
   return window;
 }
 
+/** A Mac leaves a black screen behind for a window that is hidden while it has the whole of one: it leaves that first. */
+function hide(window: BrowserWindow): void {
+  if (process.platform !== "darwin" || !window.isFullScreen()) { window.hide(); return; }
+  window.once("leave-full-screen", () => window.hide());
+  window.setFullScreen(false);
+}
 /** The window is closed. In the tray the app goes on, and says so the first time; without one there would be no way back to it. */
 function stays(): void {
   if (!sign.isShown) { app.quit(); return; }
@@ -170,24 +183,26 @@ function trayItems(): MenuItemConstructorOptions[] {
   const says = words(), { ready } = updates;
   return [
     { label: says.inBrowser, enabled: ovis !== null, click: () => { if (ovis) void pages.outside(ovis.url); } },
-    { label: says.atLogin, type: "checkbox", checked: opensAtLogin(env), click: ({ checked }) => { openAtLogin(checked, env, HIDDEN); sign.renew(); } },
+    { label: says.atLogin, type: "checkbox", checked: opensAtLogin(env, HIDDEN), click: ({ checked }) => { openAtLogin(checked, env, HIDDEN); sign.renew(); } },
     { type: "separator" },
     ...ready === null ? [] : [{ label: says.update(ready), click: () => updates.install() }],
-    ...ovis && !ovis.here ? [{ label: says.start.here, click: () => start.here() }] : [],
+    ...ovis && !ovis.here ? [{ label: says.here, click: () => start.here() }] : [],
     ...carries ? [{ label: says.remove, click: () => { void remove(); } }, { type: "separator" as const }] : [],
     { label: says.quit, click: () => app.quit() },
   ];
 }
 
 function menu(): Menu {
-  const says = words(), isMac = process.platform === "darwin", browser: MenuItemConstructorOptions = { label: says.inBrowser, click: () => { if (ovis) void pages.outside(ovis.url); } };
-  const checks: MenuItemConstructorOptions[] = updates.isOn ? [{ label: says.checks, click: () => { void check(); } }] : [];
+  const says = words(), of = says.menu, isMac = process.platform === "darwin", line: MenuItemConstructorOptions = { type: "separator" }, item = (role: NonNullable<MenuItemConstructorOptions["role"]>, label: string): MenuItemConstructorOptions => ({ role, label });
+  const browser: MenuItemConstructorOptions = { label: says.inBrowser, click: () => { if (ovis) void pages.outside(ovis.url); } }, checks: MenuItemConstructorOptions[] = updates.isOn ? [{ label: says.checks, click: () => { void check(); } }] : [];
+  const removes: MenuItemConstructorOptions[] = carries ? [{ label: says.remove, click: () => { void remove(); } }, line] : [];
+  const reload = (): void => { if (!main) return; if (pages.isOvis(main.webContents.getURL())) main.webContents.reload(); else void start.begin(); };
   return Menu.buildFromTemplate([
-    ...isMac ? [{ role: "appMenu" as const, submenu: [{ role: "about" as const }, ...checks, { type: "separator" as const }, ...carries ? [{ label: says.remove, click: () => { void remove(); } }, { type: "separator" as const }] : [], { role: "services" as const }, { type: "separator" as const }, { role: "hide" as const }, { role: "hideOthers" as const }, { role: "unhide" as const }, { type: "separator" as const }, { role: "quit" as const }] }] : [],
-    { label: says.file, submenu: [browser, { type: "separator" }, ...isMac ? [{ role: "close" as const }] : [...checks, { label: says.quit, accelerator: "Ctrl+Q", click: () => app.quit() }]] },
-    { role: "editMenu" },
-    { label: says.view, submenu: [{ label: says.reload, accelerator: "CmdOrCtrl+R", click: () => { if (main) if (pages.isOvis(main.webContents.getURL())) main.webContents.reload(); else void start.begin(); } }, { role: "toggleDevTools" }, { type: "separator" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }] },
-    ...isMac ? [{ role: "windowMenu" as const }] : [],
+    ...isMac ? [{ label: "Ovis", submenu: [item("about", of.about), ...checks, line, ...removes, item("services", of.services), line, item("hide", of.hide), item("hideOthers", of.hideOthers), item("unhide", of.unhide), line, item("quit", says.quit)] }] : [],
+    { label: says.file, submenu: [browser, line, ...isMac ? [item("close", of.close)] : [...checks, ...removes, { label: says.quit, accelerator: "Ctrl+Q", click: () => app.quit() }]] },
+    { label: of.edit, submenu: [item("undo", of.undo), item("redo", of.redo), line, item("cut", says.cut), item("copy", says.copy), item("paste", says.paste), item("selectAll", says.selectAll)] },
+    { label: says.view, submenu: [{ label: says.reload, accelerator: "CmdOrCtrl+R", click: reload }, item("toggleDevTools", of.devTools), line, item("resetZoom", of.size), item("zoomIn", of.larger), item("zoomOut", of.smaller), line, item("togglefullscreen", of.fullScreen)] },
+    ...isMac ? [{ label: of.window, role: "windowMenu" as const, submenu: [item("minimize", of.minimize), item("zoom", of.zoom), line, item("front", of.front)] }] : [],
   ]);
 }
 
@@ -230,7 +245,7 @@ function hear(): void {
     try { return await signIn.open(page); } finally { if (event.sender === main?.webContents) show(); }
   });
   ipcMain.on("ovis:sign-in-end", (event) => { if (from(event)) signIn.end(); });
-  ipcMain.on("ovis:tell", (event, now: unknown) => { const { waiting } = (now ?? {}) as { waiting?: unknown }; if (ofTray(event) && typeof waiting === "number" && Number.isSafeInteger(waiting) && waiting >= 0) sign.tell(waiting); });
+  ipcMain.on("ovis:tell", (event, waiting: unknown) => { if ((ofTray(event) || (from(event) && ovis?.here === false && event.sender === main?.webContents)) && typeof waiting === "number" && Number.isSafeInteger(waiting) && waiting >= 0) sign.tell(waiting); });
   ipcMain.on("ovis:fits", (event, height: unknown) => { if (ofTray(event) && typeof height === "number" && Number.isFinite(height)) sign.fits(Math.round(height)); });
   ipcMain.on("ovis:hide", (event) => { if (ofTray(event)) sign.hide(); });
   ipcMain.on("ovis:quit", (event) => { if (ofTray(event)) app.quit(); });
@@ -256,7 +271,8 @@ function begin(): void {
     if (app.isPackaged && process.platform === "win32" && !app.getApplicationNameForProtocol(`${LINK_SCHEME}://`)) app.setAsDefaultProtocolClient(LINK_SCHEME, process.execPath, ["--"]);
     pages.admit(session.defaultSession);
     wanted ??= linkIn(process.argv);
-    const isHidden = process.argv.includes(HIDDEN) && wanted === null, found = start.begin(), signs = await hasTray();
+    // a Mac opens it at sign-in with no words of ours
+    const isHidden = (process.argv.includes(HIDDEN) || (process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin)) && wanted === null, found = start.begin(), signs = await hasTray();
     if (signs) await sign.begin();
     if (!isHidden || !signs) show();
     Menu.setApplicationMenu(menu());

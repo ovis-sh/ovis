@@ -50,7 +50,7 @@ export class Updates {
   #handed: Held | null = null;
   #looks: Promise<Looked> | null = null;
   #failed = false;
-  /** `changed` hears of the version that is ready, and of none where that is gone again. `leaves` is told before the app is replaced. */
+  /** `changed` hears of the version that is ready, and of none where that is gone again. `leaves` hears that the windows are about to close for it. */
   constructor(private readonly env: Env, private readonly log: (line: string) => void, private readonly changed: (version: string | null) => void, private readonly leaves: () => void) {}
 
   get ready(): string | null { return this.#ready?.version ?? null; }
@@ -86,7 +86,11 @@ export class Updates {
       this.log(`Update ${version} is here.`);
       if (process.platform === "darwin") this.#handed = { version, file }; else this.#set({ version, file });
     });
-    if (process.platform === "darwin") squirrel.on("update-downloaded", () => { if (this.#handed) this.#set(this.#handed); this.#handed = null; });
+    if (process.platform === "darwin") {
+      squirrel.on("update-downloaded", () => { if (this.#handed) this.#set(this.#handed); this.#handed = null; });
+      // a Mac closes the windows first, and only then says that the app quits
+      squirrel.on("before-quit-for-update", this.leaves);
+    }
     setTimeout(() => { void this.look(); }, FIRST_MS);
     setInterval(() => { void this.look(); }, EVERY_MS);
   }
@@ -110,9 +114,7 @@ export class Updates {
   /** Replaces the app and opens it again. Where a .deb is not installed after all, as nobody gave a password, the app stays. */
   install(): void {
     this.#look();
-    if (!this.#updater || !this.#ready) return;
-    this.leaves();
-    this.#updater.quitAndInstall();
+    if (this.#ready) this.#updater?.quitAndInstall();
   }
 
   /** A later download that fails empties the folder of this one with it. */

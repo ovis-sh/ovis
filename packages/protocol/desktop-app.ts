@@ -12,6 +12,8 @@ export interface OvisApp {
   takeBack(tag: string): void;
   /** Whether somebody sits at one of the app's windows. */
   isSeen(): Promise<boolean>;
+  /** It is drawn, and so many agents wait for somebody: the app says that number from now on. For the small window, and for the large one where that has no small one beside it. */
+  tell(waiting: number): void;
   /** Shows the app's window, at `open` where that is given: an address of these screens. */
   show(open?: string): void;
   /** Hears where an alert, the tray or a link leads, also of one from before it listened. */
@@ -26,8 +28,6 @@ export interface OvisApp {
   };
   /** For the small window alone. */
   readonly tray?: {
-    /** It is drawn, and says how much stands behind the sign from now on. */
-    tell(now: { readonly waiting: number; readonly working: number }): void;
     /** So high is what it shows. */
     fits(height: number): void;
     hide(): void;

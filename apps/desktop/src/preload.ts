@@ -26,11 +26,12 @@ if (who?.page === "start") {
     alert: (alert: AppAlert) => ipcRenderer.invoke("ovis:alert", alert),
     takeBack: (tag) => ipcRenderer.send("ovis:take-back", tag),
     isSeen: () => ipcRenderer.invoke("ovis:is-seen"),
+    tell: (waiting) => ipcRenderer.send("ovis:tell", waiting),
     show: (open) => ipcRenderer.send("ovis:show", open),
     onOpen: heard<string>("ovis:open"),
     signIn: { returns: () => ipcRenderer.invoke("ovis:sign-in-returns"), open: (page) => ipcRenderer.invoke("ovis:sign-in", page), end: () => ipcRenderer.send("ovis:sign-in-end") },
     ...who.page === "tray" && { tray: {
-      tell: (now) => ipcRenderer.send("ovis:tell", now), fits: (height) => ipcRenderer.send("ovis:fits", height), hide: () => ipcRenderer.send("ovis:hide"), quit: () => ipcRenderer.send("ovis:quit"),
+      fits: (height) => ipcRenderer.send("ovis:fits", height), hide: () => ipcRenderer.send("ovis:hide"), quit: () => ipcRenderer.send("ovis:quit"),
       onUpdate: heard<string | null>("ovis:update"), update: () => ipcRenderer.send("ovis:install"),
     } satisfies NonNullable<OvisApp["tray"]> },
   } satisfies OvisApp);

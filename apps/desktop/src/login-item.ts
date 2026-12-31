@@ -11,7 +11,7 @@ const quoted = (word: string): string => `"${word.replace(/["`$\\]/g, "\\$&").re
 export const loginEntry = (program: string, word: string): string => `[Desktop Entry]\nType=Application\nName=Ovis\nIcon=ovis\nExec=${quoted(program)} ${word}\nX-GNOME-Autostart-enabled=true\n`;
 
 /** Whether the app opens in the tray once somebody signs in to this PC. Ovis itself starts then in any case. */
-export const opensAtLogin = (env: Env): boolean => process.platform === "linux" ? existsSync(loginFile(env)) : app.getLoginItemSettings().openAtLogin;
+export const opensAtLogin = (env: Env, word: string): boolean => process.platform === "linux" ? existsSync(loginFile(env)) : app.getLoginItemSettings({ args: [word] }).openAtLogin;
 export function openAtLogin(is: boolean, env: Env, word: string): void {
   if (process.platform !== "linux") { app.setLoginItemSettings({ openAtLogin: is, args: [word] }); return; }
   const file = loginFile(env);
