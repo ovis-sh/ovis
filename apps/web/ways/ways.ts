@@ -1837,8 +1837,8 @@ export const WAYS: Ways = {
     await open();
     const again = page.getByRole("alert").getByRole("button", { name: "Try again" });
     await see(again);
-    page.once("framenavigated", () => { pc.lacks = null; });
-    await again.tap();
+    pc.lacksUntilOpened = true;
+    await Promise.all([page.waitForEvent("domcontentloaded"), again.tap()]);
     await see(card(page));
     await see(box(page));
   } },
@@ -1928,8 +1928,8 @@ export const WAYS: Ways = {
     await page.getByRole("link", { name: "Settings" }).first().tap();
     const again = page.getByRole("alert").getByRole("button", { name: "Try again" });
     await see(again);
-    page.once("framenavigated", () => { pc.lacks = null; });
-    await again.tap();
+    pc.lacksUntilOpened = true;
+    await Promise.all([page.waitForEvent("domcontentloaded"), again.tap()]);
     await see(page.getByRole("dialog", { name: "Settings" }).getByText("Appearance").first());
   } },
 
