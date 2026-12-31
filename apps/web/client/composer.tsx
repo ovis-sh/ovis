@@ -197,7 +197,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     if (isDrop) moving = NO_PICTURES;
     const back = by && steps.current.go(text, by), pictures = back ?? standing(text, new Map([...collides ? [] : dropped, ...stay, ...brings.current]));
     last.current = caret;
-    if (!back) steps.current.add(text, pictures);
+    if (!back) steps.current.add(text, pictures, how, change);
     for (const place of places.current) place.at = follow(place.at, change, text);
     write(text, undefined, pictures);
     setCaret(caret);
@@ -512,6 +512,19 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     if (composes(event.nativeEvent)) {
       if ((sends || holds) && onceWhole(event.nativeEvent)) event.preventDefault();
       return;
+    }
+    // WebKit on macOS can undo a picture deletion and all the typing before it in one Command-Z.
+    if (event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "z" && !composing.current && navigator.vendor.startsWith("Apple")) {
+      const next = steps.current.pictureStep(event.shiftKey ? 1 : -1), field = box.current!;
+      if (next !== undefined && field.value === steps.current.now?.text) {
+        event.preventDefault();
+        if (next === null) return;
+        const { from, to, end } = changeOf(field.value, next, Math.max(0, field.selectionStart + next.length - field.value.length));
+        field.setRangeText(next.slice(from, end), from, to, "end");
+        byHand();
+        edited(event.shiftKey ? "historyRedo" : "historyUndo");
+        return;
+      }
     }
     // held, a key does no more than its first press did: Enter that took a command from the list, or Escape that closed it
     if (event.repeat && (sends || holds || event.key === "Escape")) return event.preventDefault();

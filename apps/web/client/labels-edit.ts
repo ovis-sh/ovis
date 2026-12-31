@@ -43,23 +43,51 @@ export function brokenBy(before: string, pictures: Pictures, change: Change): [f
 
 /** So many steps back a picture is found again: a browser takes back about as many. */
 const STEPS = 200;
+interface Step {
+  text: string;
+  pictures: Pictures;
+  /** Successive keystrokes of the same kind at the same caret make one undo. */
+  typing?: { kind: string; caret: number; continues: boolean };
+}
 /**
  * What the box held after each change. An undo or a redo goes to the nearest state with the text it brings, and has the
  * pictures of that one: a number may have been another picture's since.
  */
 export class Steps {
-  #all: { text: string; pictures: Pictures }[] = [];
+  #all: Step[] = [];
   #at = -1;
+  #hasPictures = false;
   /** What the box holds now by the last change that was told. */
   get now(): { text: string; pictures: Pictures } | undefined { return this.#all[this.#at]; }
   /** Another text stands there, of which the browser takes nothing back. */
-  begin(text: string, pictures: Pictures): void { this.#all = [{ text, pictures }]; this.#at = 0; }
-  add(text: string, pictures: Pictures): void {
-    this.#all.splice(this.#at + 1, Infinity, { text, pictures });
+  begin(text: string, pictures: Pictures): void { this.#all = [{ text, pictures }]; this.#at = 0; this.#hasPictures = pictures.size > 0; }
+  add(text: string, pictures: Pictures, kind = "", change?: Change): void {
+    const previous = this.#all[this.#at], step: Step = { text, pictures };
+    if (previous && samePictures(previous.pictures, pictures)) {
+      // WebKit can report the same deletion again after execCommand returned.
+      if (text === previous.text) return;
+      if (change && /^(insertText|deleteContentBackward|deleteContentForward)$/.test(kind)) {
+        const at = kind === "deleteContentBackward" ? change.to : change.from;
+        step.typing = { kind, caret: change.end, continues: previous.typing?.kind === kind && previous.typing.caret === at };
+      }
+    }
+    // Keep handling redo even after an edit discards the last picture in the redo stack.
+    this.#hasPictures ||= pictures.size > 0;
+    this.#all.splice(this.#at + 1, Infinity, step);
     // those between which nothing but words changed go first
     const same = (at: number): boolean => at < 0 || samePictures(this.#all[at]!.pictures, this.#all[at + 1]!.pictures);
     if (this.#all.length > STEPS) this.#all.splice(Math.max(0, this.#all.findIndex((_, at) => at < this.#all.length - 1 && same(at - 1) && same(at))), 1);
     this.#at = this.#all.length - 1;
+  }
+  /** WebKit can group all typing and picture changes into one undo. Use the same history in both directions
+   * for that draft. Undefined leaves a text-only draft to the browser, null stops at the end of our history. */
+  pictureStep(by: 1 | -1): string | null | undefined {
+    if (!this.#hasPictures) return undefined;
+    let at = this.#at + by;
+    if (!this.#all[at]) return null;
+    if (by < 0) while (at > 0 && this.#all[at + 1]!.typing?.continues) at--;
+    else while (this.#all[at + 1]?.typing?.continues) at++;
+    return this.#all[at]!.text;
   }
   /** The pictures of `text`, to which an undo (`by` -1) or a redo (1) came; undefined where it never stood there. */
   go(text: string, by: 1 | -1): Pictures | undefined {
