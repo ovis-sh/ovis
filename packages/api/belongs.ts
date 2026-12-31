@@ -271,14 +271,14 @@ function draws(shown: string, whole: string): boolean {
   return drawings(whole).some((one) => one === all || (above && below ? one.includes(part) : above ? one.endsWith(part) : below && one.startsWith(part)));
 }
 
-const PICK = " (Recommended)";
+const PICK = " (Recommended)", /** The answer for other words that omp has behind those of the agent. */ OTHER = /^Other(?: \(|: )/;
 /**
  * A question of which a dialog shows only a part, in the words of the call that `asks` it, and its answers whole. null where it
- * is not that one: something else is shown, or other answers are. Behind these a program may have one of its own, for other words.
+ * is not that one: something else is shown, or other answers are.
  */
 export function wholeOf({ text, options }: Asked, { question, options: answers, recommended }: Asks): Pick<Asked, "text" | "options"> | null {
   const whole = answers.map(({ label, description, preview }) => ({ label, detail: [description.trim(), preview.replace(FENCE, "").trim()].filter(Boolean).join(" │ ") }));
-  const isIt = draws(text, question) && [0, 1].includes(options.length - whole.length)
+  const isIt = draws(text, question) && options.length === whole.length + Number(OTHER.test(options[whole.length]?.label ?? ""))
     && whole.every(({ label, detail }, at) => { const shown = options[at]!; return [label, label + PICK].some((own) => draws(shown.label, own)) && draws(shown.detail ?? "", detail); });
   return !isIt ? null : { text: question, options: options.map((option, at) => {
     const { label, detail } = whole[at] ?? option;

@@ -127,13 +127,15 @@ test("a question of rpiv's has all of its words on the card where the record has
   const words = (least: number, most: number): fc.Arbitrary<string> => fc.array(fc.string({ unit: fc.constantFrom("a", "e", "7", "한"), minLength: 1, maxLength: 8 }).map((word) => `x${word}`), { minLength: least, maxLength: most }).map((all) => all.join(" "));
   const ask = fc.record({ header: words(1, 2), question: words(1, 90).map((text) => `${text}?`), many: fc.constant(false), options: fc.uniqueArray(fc.record({ label: words(1, 3), description: fc.oneof(fc.constant(""), words(1, 9)) }), { selector: ({ label }) => label, minLength: 2, maxLength: 4 }) });
   try {
-    await fc.assert(fc.asyncProperty(ask, fc.integer({ min: 44, max: 120 }), fc.integer({ min: 14, max: 40 }), fc.boolean(), fc.nat(), fc.nat(), async (ask, columns, high, has, moved, chosen) => {
-      const app = new Rpiv([ask], columns, "dark"), pick = chosen % ask.options.length, call = { type: "toolCall", id: "c", name: "ask_user_question", arguments: { questions: [{ ...ask, multiSelect: false }] } };
+    await fc.assert(fc.asyncProperty(ask, fc.integer({ min: 44, max: 120 }), fc.integer({ min: 14, max: 40 }), fc.boolean(), fc.boolean(), fc.nat(), fc.nat(), async (ask, columns, high, has, isTwice, moved, chosen) => {
+      // the agent may ask nearly the same once more, with an answer less
+      const app = new Rpiv([ask], columns, "dark"), pick = chosen % ask.options.length, call = (id: string, one: typeof ask): object => ({ type: "toolCall", id, name: "ask_user_question", arguments: { questions: [{ ...one, multiSelect: false }] } });
+      const calls = [call("c", ask), ...isTwice ? [call("d", { ...ask, question: `xb ${ask.question}`, options: ask.options.slice(0, -1) })] : []];
       app.high = high;
       setSystemTime(now += 5_000);
       for (let i = 0; i < moved % ask.options.length; i++) app.key("down");
       const line = (id: string, parentId: string | null, message: object): string => JSON.stringify({ type: "message", id, parentId, timestamp: "2026-12-01T00:00:00.000Z", message });
-      writeFileSync(record = join(folder, `${files++}.jsonl`), `${[JSON.stringify({ type: "session", version: 3, id: "s", cwd: folder }), line("1", null, { role: "user", content: [{ type: "text", text: said }] }), line("2", "1", { role: "assistant", content: has ? [call] : [{ type: "text", text: "I ask you." }] })].join("\n")}\n`);
+      writeFileSync(record = join(folder, `${files++}.jsonl`), `${[JSON.stringify({ type: "session", version: 3, id: "s", cwd: folder }), line("1", null, { role: "user", content: [{ type: "text", text: said }] }), line("2", "1", { role: "assistant", content: has ? calls : [{ type: "text", text: "I ask you." }] })].join("\n")}\n`);
       const runtime: Runtime = {
         kind: "herdr", read: none, open: none, change: none, watched: none, seen: none, state: async () => ({ agent: "pi", status: app.sent ? "working" : "blocked", mark: app.sent ? "a.2" : "a.1", since: 1 }), screen: async () => app.sent ? "● Done" : app.screen, history: async () => `${said}\n${app.screen}`,
         running: async () => ({ folder, processes: [{ pid: 2 ** 30, argv: ["pi"] }], session: record, held: () => record }), type: async (_, input) => { if ("key" in input) app.key(input.key); },
@@ -149,6 +151,6 @@ test("a question of rpiv's has all of its words on the card where the record has
       if (app.sent) return expect([result, app.sent.get(0)]).toEqual(["delivered", { options: [pick], text: null }]);
       // on the way to that row its answers went out of sight, or another part of the question came there, of which only the record tells that it is the same one
       expect([result, isCut, (await questions.look("a"))!.question!.options.length > 0 && has]).toEqual(["unclear", true, false]);
-    }), { numRuns: 80, examples: [[{ header: "Orders", question: `This deletes all orders before 2026 for good. ${Array.from({ length: 75 }, (_, i) => `w${i}`).join(" ")} Go on?`, many: false, options: [{ label: "Yes", description: "" }, { label: "No", description: "" }] }, 80, 24, true, 0, 1]] });
+    }), { numRuns: 80, examples: [[{ header: "Orders", question: `This deletes all orders before 2026 for good. ${Array.from({ length: 75 }, (_, i) => `w${i}`).join(" ")} Go on?`, many: false, options: [{ label: "Yes", description: "" }, { label: "No", description: "" }] }, 80, 24, true, true, 0, 1]] });
   } finally { setSystemTime(); rmSync(folder, { recursive: true, force: true }); }
 });
