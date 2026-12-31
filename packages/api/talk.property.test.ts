@@ -263,7 +263,7 @@ it("sends a message where a program may show it in a way that nobody has seen: i
   for (const [of, ...typed] of [["agy 1.6.3", "words", "enter"], ["devin 3000.18.13", "words", "enter"], ["pi 1.4.0", "words"]] as const) expect([of, ...await shows(of, text, end)]).toEqual([of, ...typed]);
   for (const sign of "%'+<^_~|") expect([sign, await shows("pi 1.4.0", `${sign} at the front of a message`, "at the front of a message")]).toEqual([sign, ["words", "enter"]]);
   // the rest of our last word, which omp proposes while it works
-  const works = drawingOf("omp 19.4.5 at work"), next = (paste: string): string => drawn(works, view, { paste }).replace(/\x1b\[[\d;]*ming\b/, "\n   $&");
+  const works = drawingOf("omp 19.4.5 at work"), next = (paste: string): string => drawn(works, view, { paste }).replace("\x1b[0;38;2;141;148;163ming", "\n   $&");
   expect([next("Fix the login").includes("\n   \x1b"), await typedFor("omp", "Fix the login", drawn(works, view), next)]).toEqual([true, ["words", "enter"]]);
 });
 
