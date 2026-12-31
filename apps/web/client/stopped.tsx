@@ -6,7 +6,7 @@ import { Mark, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { linkToNew, paneOf, pcOf, shownOf, stoppedIn, workspacesOf } from "./pcs.ts";
 import { inWords, refused } from "./refused.ts";
-import { shows } from "./used.ts";
+import { shows, use } from "./used.ts";
 import { fetch, isOwn } from "./way.ts";
 import { clock } from "./times.ts";
 import { language, t } from "./words.ts";
@@ -91,7 +91,7 @@ const nameOf = (folder: string): string => folder.split(/[\\/]/).filter(Boolean)
 /** Where one goes on with a conversation of the folder the agent was in, which is that of its workspace or none has one. */
 function Earlier({ pc, pane }: Offer) {
   const workspace = workspacesOf(pc).find(({ panes }) => panes.includes(pane)), folder = paneOf(pc, pane)?.folder;
-  return workspace && (workspace.folder ?? folder) === folder && <a className={`${QUIET} grid place-items-center`} href={`${linkToNew(pc, workspace.id)}/earlier`}>{WORDS.earlier}</a>;
+  return workspace && (workspace.folder ?? folder) === folder && <a {...use("stopped_earlier")} className={`${QUIET} grid place-items-center`} href={`${linkToNew(pc, workspace.id)}/earlier`}>{WORDS.earlier}</a>;
 }
 
 /** Of all PCs in one line, on top of what is open. */
@@ -101,14 +101,14 @@ export function StoppedAll({ pcs, inList }: { pcs: readonly PcView[]; inList?: b
   return <Line inList={inList} {...offers.some(({ pc }) => isOwn(pc.address)) && { "data-own": "", ...shows("stopped_sessions") }}>
     <span className="min-w-48 flex-1">{WORDS.stopped(offers.length)}</span>
     <span className="flex flex-wrap gap-1">
-      <button type="button" className={FIRST} disabled={busy} onClick={() => void act("start", offers)}>{busy ? WORDS.restoring : WORDS.all}</button>
-      <button type="button" className={QUIET} disabled={busy} aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>{WORDS.choose}</button>
-      <button type="button" className={QUIET} disabled={busy} onClick={() => void act("leave", offers)}>{WORDS.later}</button>
+      <button type="button" {...use("stopped_all")} className={FIRST} disabled={busy} onClick={() => void act("start", offers)}>{busy ? WORDS.restoring : WORDS.all}</button>
+      <button type="button" {...use("stopped_choose")} className={QUIET} disabled={busy} aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>{WORDS.choose}</button>
+      <button type="button" {...use("stopped_later")} className={QUIET} disabled={busy} onClick={() => void act("leave", offers)}>{WORDS.later}</button>
     </span>
     {said && <p className="basis-full text-blocked" role="alert">{said}</p>}
     {choosing && <ul className="max-h-[40vh] basis-full overflow-y-auto overscroll-contain" aria-label={WORDS.list}>{offers.map((one) => <li key={`${one.pc.address}|${one.pane}`} className="flex flex-wrap items-center gap-x-2 py-0.5">
       <Mark agent={one.agent} /><span className="flex min-w-40 flex-1 flex-wrap items-baseline gap-x-2"><span>{named && `${one.pc.name} · `}{WORDS.in(one.agent.name, nameOf(paneOf(one.pc, one.pane)!.folder))}</span><small className="text-xs text-dim">{WORDS.about(clock(one.at))}</small></span>
-      <Earlier {...one} /><button type="button" className={FIRST} disabled={busy} onClick={() => void act("start", [one])}>{WORDS.restore}</button>
+      <Earlier {...one} /><button type="button" {...use("stopped_one")} className={FIRST} disabled={busy} onClick={() => void act("start", [one])}>{WORDS.restore}</button>
     </li>)}</ul>}
   </Line>;
 }
@@ -119,6 +119,6 @@ export function StoppedHere({ pc, pane }: { pc: PcView; pane: string }) {
   if (!one) return said && <Line><span className="min-w-0 flex-1">{said}</span><button type="button" className={TOOL} aria-label={t.dismiss} onClick={forget}><X size={16} /></button></Line>;
   return <Line>
     <span className="min-w-48 flex-1">{WORDS.here(one.agent.name, clock(one.at))}{said && <b className="block font-normal text-blocked" role="alert">{said}</b>}</span>
-    <Earlier {...one} /><button type="button" className={FIRST} disabled={busy} onClick={() => void act("start", [one])}>{busy ? WORDS.restoring : WORDS.restore}</button>
+    <Earlier {...one} /><button type="button" {...use("stopped_one")} className={FIRST} disabled={busy} onClick={() => void act("start", [one])}>{busy ? WORDS.restoring : WORDS.restore}</button>
   </Line>;
 }

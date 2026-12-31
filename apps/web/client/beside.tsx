@@ -36,7 +36,7 @@ export function Beside({ list, toList, folded, fold, under, newSpace, children, 
   useKey("list", list ? fold(!folded) : toList);
   useKey("begin", begins ? () => go(`${HOME}${on.address}/new`) : undefined);
   useKey("settings", () => go(`${HOME}/settings`));
-  const plus = begins && isOn(on) && <button type="button" className={`${TOOL} text-dim disabled:opacity-50`} disabled={newSpace.busy(on)} aria-label={t.newSpace} title={t.newSpace} onClick={() => newSpace.start(on)}><Plus size={16} /></button>;
+  const plus = begins && isOn(on) && <button type="button" {...use("list_new")} className={`${TOOL} text-dim disabled:opacity-50`} disabled={newSpace.busy(on)} aria-label={t.newSpace} title={t.newSpace} onClick={() => newSpace.start(on)}><Plus size={16} /></button>;
   const open = <button type="button" data-unfolds {...use("sidebar_by_button")} className={`${TOOL} text-dim`} aria-label={t.showList} title={written("list", t.showList)} onClick={fold(false)}><PanelLeftOpen size={16} /></button>;
   return (
     <div inert={under} className="flex h-full overflow-clip bg-chrome">
@@ -95,7 +95,7 @@ function Strip({ pcs, stand, read, chosen, open, plus, unfold, peeks }: StripPro
                       const name = [...new Set([pane.title, pane.topic, nameOf(own), title, pc.name])].filter(Boolean).join(" · "), { shown } = stand.get(key)!;
                       return (
                         <li key={key}>
-                          <a href={linkTo(pc, pane.id)} title={name} aria-current={chosen === key ? "page" : undefined} className="group/pane relative grid size-8.5 flex-none place-items-center rounded-md text-dim hover:bg-hover hover:text-strong aria-[current]:bg-row aria-[current]:text-strong aria-[current]:shadow-control aria-[current]:hover:bg-row touch:size-11">
+                          <a {...use("list_folded_row")} href={linkTo(pc, pane.id)} title={name} aria-current={chosen === key ? "page" : undefined} className="group/pane relative grid size-8.5 flex-none place-items-center rounded-md text-dim hover:bg-hover hover:text-strong aria-[current]:bg-row aria-[current]:text-strong aria-[current]:shadow-control aria-[current]:hover:bg-row touch:size-11">
                             {pane.agent ? <Mark agent={pane.agent} size={16} tint="text-text" /> : <Terminal size={16} />}
                             <span className="sr-only">{name}</span>
                             {pane.agent && !isAway(pcs, pc) && <span className="absolute right-0.5 bottom-0.5 grid h-3 min-w-3 place-items-center rounded-full bg-chrome bg-[linear-gradient(var(--row-hover),var(--row-hover))] group-hover/pane:bg-hover group-hover/pane:bg-none group-aria-[current]/pane:bg-row group-aria-[current]/pane:bg-none group-aria-[current]/pane:group-hover/pane:bg-row empty:hidden"><StatusSign {...shown} status={standOf(seen, key, shown)} /></span>}
@@ -111,7 +111,7 @@ function Strip({ pcs, stand, read, chosen, open, plus, unfold, peeks }: StripPro
         ))}
       </div>
       {line}
-      <button type="button" className={`${TOOL} text-dim`} aria-label={t.search} title={written("search", t.search)} onClick={find}><Search size={16} /></button>
+      <button type="button" {...use("list_folded_search")} className={`${TOOL} text-dim`} aria-label={t.search} title={written("search", t.search)} onClick={find}><Search size={16} /></button>
       <SettingsLink size={16} />
     </nav>
   );

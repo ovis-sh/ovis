@@ -133,8 +133,8 @@ export function onKey(event: KeyboardEvent): void {
     // what was meant for one pane is not done to the next, which the page may show since
     if (location.pathname !== at) return;
     acts.get(key)?.();
-    // one somebody chose for themselves
-    if (isOwn(key)) used("own_shortcut");
+    // held it is one press. And one somebody chose for themselves
+    if (!event.repeat) used(`key_${key}`, ...isOwn(key) ? ["own_shortcut"] as const : []);
   };
   // in Chrome an input method may commit its open syllable right behind a 229 shortcut: moving focus first would double it into the new field
   if (waiting.length) waiting.push(run);

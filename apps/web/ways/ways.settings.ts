@@ -173,7 +173,41 @@ export const SETTINGS_WAYS: Ways = {
     await goesOn();
     const after = pc.told.slice(from);
     ok(after.length > 3);
-    deepEqual([told(from), after.filter(({ since }) => since !== undefined)], [[], []]);
+    deepEqual([told(from), after.filter(({ since, settings }) => since !== undefined || settings !== undefined)], [[], []]);
+    // nor does this device keep what told it from another one
+    equal(await page.evaluate(() => localStorage.getItem("ovis:count-device")), null);
+  } },
+
+  "each button, menu, shortcut, field and page is told by its name, and of the settings which ones were changed, but nothing that somebody wrote": { ...DESKTOP, async walk({ page, pc, open }) {
+    const used = (): string[] => pc.told.flatMap(({ used }) => used ?? []), shown = (): Set<string> => new Set(pc.told.flatMap(({ shown }) => shown ?? [])), settingsTold = () => pc.told.flatMap(({ settings }) => settings ?? []);
+    /** What it tells as somebody leaves the page, once the PC has said that it counts. */
+    const tells = async (): Promise<string[]> => { const from = pc.told.length, had = used().length; await until(async () => { await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); }); return pc.told.slice(from).some(({ since }) => since !== undefined); }); return used().slice(had); };
+    pc.gone("question:q1");
+    // a choice of its own words, one that is none of them, and one that is as it came; the ones that all devices share this PC knows itself
+    await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ chatWidth: "wide", wrapCode: true, terminalFontFamily: "Comic Secret", density: "comfortable", quickReplies: ["a secret reply"] })); });
+    await open("/pane/pay");
+    deepEqual(await tells(), []);
+    const [{ list, device, changed }] = settingsTold() as [{ list: number; device: string; changed: Record<string, string | null> }];
+    deepEqual([list, changed], [1, { chatWidth: "wide", terminalFontFamily: null, wrapCode: null }]);
+    match(device, /^[0-9a-f]{32}$/);
+    // once a day, and by the same device after it was loaded again
+    await tells();
+    equal(settingsTold().length, 1);
+    // a shortcut, a field however much is written in it, a menu of a row and what is chosen there
+    await page.keyboard.press("Control+Shift+K");
+    await page.keyboard.type("a secret word");
+    deepEqual(await tells(), ["key_search", "sidebar_filter"]);
+    await page.keyboard.press("Escape");
+    await page.locator(".pane > header").click({ button: "right" });
+    await page.keyboard.press("Escape");
+    // what was done before the PC had said that it counts goes too
+    await open("/settings/chat");
+    await see(sheet(page));
+    await sheet(page).getByRole("searchbox").pressSequentially("a secret wish");
+    deepEqual(await tells(), ["page_chat", "settings_search"]);
+    ok(shown().has("settings_search") && shown().has("tab_new"), "what stood there was not told");
+    equal(new Set(settingsTold().map(({ device }) => device)).size, 1);
+    ok(!/secret/i.test(JSON.stringify(pc.told)), "what somebody wrote was told");
   } },
   "what somebody types stays in its field though the page is drawn anew in that very moment": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");

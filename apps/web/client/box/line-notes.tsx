@@ -7,6 +7,7 @@ import { keep, kept, onKept } from "../kept.ts";
 import { composes } from "../keys.ts";
 import { pcOf } from "../pcs.ts";
 import { keptRun, noteOf, runOf } from "../run.ts";
+import { use } from "../used.ts";
 import { t } from "./words.ts";
 import type { BoxProps } from "./frame.tsx";
 
@@ -137,7 +138,7 @@ export function LineNotes({ pc, pane, ends, changes, path, was, children }: BoxP
     <div className={`flex flex-none items-center gap-3 text-sm ${now ? "" : "sheet:[:has(input[type=search])+&]:hidden"} ${bar ? "border-t border-hair bg-chrome px-safe-3 pt-1 pb-[calc(.25rem+var(--foot,env(safe-area-inset-bottom,0px)))]" : ""}`}>
       {/* always there, or a screen reader says nothing of what comes into it */}
       <p role="status" className={`min-w-0 flex-1 text-dim ${said ? "" : "truncate"}`}>{!bar ? "" : said || (now ? <>{t.lineAt[now.line.what](now.line.n)} <code className="ml-1 font-mono text-xs text-text">{now.line.text.trim().slice(0, 200)}</code></> : <>{t.pickLine}<span className="touch:hidden"> {t.pickByKeys}</span></>)}</p>
-      {bar && <button type="button" className="flex h-8.5 flex-none items-center gap-1.5 rounded-md border border-line px-3 text-text hover:bg-hover disabled:opacity-50 touch:h-11" disabled={!now || draft === undefined} onClick={begin}><MessageSquarePlus size={14} />{t.addNote}</button>}
+      {bar && <button type="button" {...use("changes_note")} className="flex h-8.5 flex-none items-center gap-1.5 rounded-md border border-line px-3 text-text hover:bg-hover disabled:opacity-50 touch:h-11" disabled={!now || draft === undefined} onClick={begin}><MessageSquarePlus size={14} />{t.addNote}</button>}
     </div>
     {draft && <form className="flex max-h-full flex-none flex-col gap-2 overflow-y-auto border-t border-hair bg-chrome px-safe-3 pt-2 pb-[calc(.5rem+var(--foot,env(safe-area-inset-bottom,0px)))]" onSubmit={(event) => { event.preventDefault(); add(); }}>
       <p className="flex-none text-xs text-dim [overflow-wrap:anywhere]">{pane.title} · {draft.path} · {t.lineAt[draft.line.what](draft.line.n)}</p>
@@ -148,7 +149,7 @@ export function LineNotes({ pc, pane, ends, changes, path, was, children }: BoxP
       <div className="flex flex-none items-center justify-end gap-2">
         <p role="alert" className="min-w-0 flex-1 text-sm text-blocked">{said}</p>
         <button type="button" className="h-8.5 rounded-md px-3 text-sm text-dim hover:bg-hover touch:h-11" onClick={() => { clear(draft); setSaid(""); back(); }}>{t.cancel}</button>
-        <button type="submit" className="h-8.5 rounded-md bg-primary px-3 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={!draft.text.trim()}>{t.addToMessage}</button>
+        <button type="submit" {...use("changes_add_note")} className="h-8.5 rounded-md bg-primary px-3 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={!draft.text.trim()}>{t.addToMessage}</button>
       </div>
     </form>}
   </>;

@@ -13,6 +13,7 @@ import { CARD } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { goneOf, isHeld, linkTo, paneOf, pcAt, placeAt } from "../pcs.ts";
 import { PHONE } from "../screens/pane.tsx";
+import { use } from "../used.ts";
 import { HOME } from "../way.ts";
 import { t } from "./words.ts";
 import { FileBox } from "./file.tsx";
@@ -68,7 +69,7 @@ export function Leads({ home, covered, met, busy, ...given }: Parameters<typeof 
 export function ToSide({ pc, pane, workspace, at, covered }: Pick<BoxProps, "pc" | "pane"> & Pick<Place, "at"> & { workspace: string; covered: boolean }) {
   const home = `${pc.address}|${workspace}`, any = `${pc.address}|`;
   useKey("reopen", !covered && canReopen(any) ? () => { const beside = reopen(any, (id) => paneOf(pc, id) !== undefined); if (beside !== undefined) go(linkTo(pc, beside)); } : undefined);
-  return <button type="button" className={TOOL} aria-label={t.besidePane} title={t.besidePane} onClick={() => toSide(pc, home, { pane: pane.id, at })}><PanelRight size={16} /></button>;
+  return <button type="button" {...use("file_beside")} className={TOOL} aria-label={t.besidePane} title={t.besidePane} onClick={() => toSide(pc, home, { pane: pane.id, at })}><PanelRight size={16} /></button>;
 }
 
 /** What is only shown around the tab, under a head by which it goes elsewhere there, and by a click on which one is in it. To put it away ends nothing in it. `stays` says of one that stood there before whether it can come back. */
@@ -76,8 +77,8 @@ export function Shown({ box, beside, stays }: { box: Open; beside: Beside; stays
   const { id, was } = box, { key, pane, where } = beside;
   // whoever was in it and pressed that goes on in the tab; with a key they have it still, and the next one is not for a terminal
   const leave = ({ detail }: MouseEvent): void => { change(SHOWN, (all) => without1(all, id)); if (placeNow() === key) enter(TAB, detail === 0); };
-  const away = <button type="button" className="flex h-6.5 flex-none items-center rounded-sm px-2 text-xs text-dim hover:bg-hover hover:text-strong touch:h-11 touch:px-3" aria-label={words.fromHere} title={words.fromHere} onClick={leave}>{words.takeAway}</button>;
-  const ends: Ends = { show: () => {}, after: away, before: was.length > 0 && <button type="button" className={`${TOOL} -ml-1.5`} aria-label={t.back} title={t.back} onClick={() => change(SHOWN, (all) => back(all, id, stays))}><ChevronLeft size={18} /></button> };
+  const away = <button type="button" {...use("box_away")} className="flex h-6.5 flex-none items-center rounded-sm px-2 text-xs text-dim hover:bg-hover hover:text-strong touch:h-11 touch:px-3" aria-label={words.fromHere} title={words.fromHere} onClick={leave}>{words.takeAway}</button>;
+  const ends: Ends = { show: () => {}, after: away, before: was.length > 0 && <button type="button" {...use("box_back")} className={`${TOOL} -ml-1.5`} aria-label={t.back} title={t.back} onClick={() => change(SHOWN, (all) => back(all, id, stays))}><ChevronLeft size={18} /></button> };
   // it has no number as the boxes have, for a link in it opens nothing in the place of one of them
   return <div ref={stands} data-box="" className="flex min-w-0 flex-1 p-0.75 data-drawn:opacity-55" onMouseDown={(event) => { if (inHead(event.target as Element)) event.preventDefault(); }} onClick={({ target, currentTarget }) => { if (/* a mouse is held by all of the box, whatever it pressed */ target === currentTarget || (inHead(target as Element) && !(target as Element).closest("button"))) enter(key); }}
     onPointerDown={({ nativeEvent, currentTarget }) => drawHead(nativeEvent, { key, run: box.run, name: pane.title, sign: currentTarget.querySelector(".mark"), where })}>
@@ -140,17 +141,17 @@ function OneBox({ pc, pane, workspace, box, busy, tabs, on, way, order }: { pc: 
   const editing = useCallback((on: boolean): void => { if (on) busy.current.add(id); else busy.current.delete(id); }, [id]);
   const pin = pinned ? t.unpin : t.pin, leaves = useRef<(() => void) | null>(null);
   const file = isFile(box), keep = (): void => change(workspace, (all) => all.map((box) => box.id === id ? { ...box, pinned: !pinned } : box));
-  const pins = <button type="button" className={`${TOOL} aria-pressed:text-accent`} aria-label={pin} title={pin} aria-pressed={!!pinned} onClick={keep}><Pin size={16} className={pinned ? "fill-current" : ""} /></button>;
+  const pins = <button type="button" {...use("box_pin")} className={`${TOOL} aria-pressed:text-accent`} aria-label={pin} title={pin} aria-pressed={!!pinned} onClick={keep}><Pin size={16} className={pinned ? "fill-current" : ""} /></button>;
   // a file has its cross on its tab, and a pin only where it stands on its own
   const after = file ? pinned && pins : <>{!at.startsWith("web/") && pins}
     <button type="button" className={TOOL} aria-label={t.close} title={t.close} onClick={() => { leaves.current?.(); close(workspace, id); }}><X size={18} /></button>
   </>;
   const rail: Ends["rail"] = file ? (shown) => <Tabs workspace={workspace} tabs={tabs ?? [box]} box={box} {...shown && { shown }} /> : undefined;
-  const more: Ends["more"] = file && !pinned ? [{ icon: SquareSplitVertical, label: t.onItsOwn, part: "", act: keep }, ...tabs && tabs.length > 1 ? [{ icon: CopyX, label: t.closeAll, part: "", ends: true as const, act: () => { for (const { id } of tabs) close(workspace, id); } }] : []] : [];
+  const more: Ends["more"] = file && !pinned ? [{ icon: SquareSplitVertical, label: t.onItsOwn, uses: "box_pin", part: "", act: keep }, ...tabs && tabs.length > 1 ? [{ icon: CopyX, label: t.closeAll, uses: "file_close_all" as const, part: "", ends: true as const, act: () => { for (const { id } of tabs) close(workspace, id); } }] : []] : [];
   if (!met.current) return null;
   const ends: Ends = {
     editing, leaves: (does) => { leaves.current = does; }, show: (to, meant) => { change(workspace, (all) => withNext(all, box, to, meant)); found(workspace, id, { pane: box.pane, at: to }); },
-    before: was.length > 0 && <button type="button" className={`${TOOL} -ml-1.5`} aria-label={t.back} title={t.back} onClick={() => change(workspace, (all) => withBack(all, id))}><ChevronLeft size={18} /></button>,
+    before: was.length > 0 && <button type="button" {...use("box_back")} className={`${TOOL} -ml-1.5`} aria-label={t.back} title={t.back} onClick={() => change(workspace, (all) => withBack(all, id))}><ChevronLeft size={18} /></button>,
     pictures: tabs ? { id, bring: (id) => change(workspace, (all) => withFront(all, id)), all: tabs.flatMap((one): Neighbour[] => {
       const thing = thingAt(one.at), path = thing.startsWith("file/") ? placed(decodeURIComponent(thing.slice("file/".length))).path : "", of = one === box ? pane : paneOf(pc, one.pane);
       return of && (one === box || PICTURE.test(path)) ? [{ id: one.id, pane: of, path }] : [];

@@ -6,6 +6,7 @@ import { handy, useBack } from "../back.ts";
 import { composes } from "../keys.ts";
 import { Mark, TOOL } from "../parts.tsx";
 import { touch } from "../settings.ts";
+import { use, useWhose } from "../used.ts";
 import { fetch } from "../way.ts";
 import { timeOf } from "./foot.tsx";
 import { below, mark } from "./found.ts";
@@ -135,25 +136,26 @@ export function Search({ asked, at, conversation, agent, reveal, onClose }: { /*
   // the bar covers nothing: what leads on from the chat still does
   useBack(close, handy() && there !== null, true);
   useBack(leave, handy() && open);
-  const button = (label: string, Icon: typeof X, act: () => void, ref?: Ref<HTMLButtonElement>) => <button ref={ref} type="button" className={`${TOOL} text-dim`} aria-label={label} title={label} onClick={act}><Icon size={16} /></button>;
+  const whose = useWhose();
+  const button = (label: string, Icon: typeof X, act: () => void, ref?: Ref<HTMLButtonElement>) => <button ref={ref} type="button" {...use("find_step")} className={`${TOOL} text-dim`} aria-label={label} title={label} onClick={act}><Icon size={16} /></button>;
   return <>
     {there && <div ref={bar} role="search" tabIndex={-1} aria-label={more.findInChat} className="absolute top-2 right-2 z-10 flex max-w-[calc(100%-1rem)] items-center gap-0.5 rounded-lg border border-hair-strong bg-raised p-1 shadow-card outline-none" onMouseDown={(event) => event.preventDefault()} onKeyDown={onBarKey}>
-      <button type="button" className="flex h-8.5 min-w-0 items-center gap-2 rounded-md px-2 text-sm hover:bg-hover touch:h-11 touch:outline-none" aria-label={`${more.allFinds}: ${wanted}`} title={more.allFinds} onClick={showAll}><Glass size={14} className="flex-none text-dim" /><span className="max-w-60 truncate">{wanted}</span></button>
+      <button type="button" {...use("find_all")} className="flex h-8.5 min-w-0 items-center gap-2 rounded-md px-2 text-sm hover:bg-hover touch:h-11 touch:outline-none" aria-label={`${more.allFinds}: ${wanted}`} title={more.allFinds} onClick={showAll}><Glass size={14} className="flex-none text-dim" /><span className="max-w-60 truncate">{wanted}</span></button>
       <span role="status" className={`flex-none px-1 text-xs text-dim tabular-nums ${going === "goes" ? "opacity-50" : ""}`}>{(open ? there.index : active) + 1}/{finds.length}{state === "looks" ? "…" : state === "many" ? "+" : ""}</span>
       {button(more.olderFind, ArrowUp, () => goOn(1), up)}{button(more.newerFind, ArrowDown, () => goOn(-1))}{button(more.close, X, close)}
     </div>}
     <Dialog.Root open={open} onOpenChange={(open) => { if (!open) leave(); }}>
-      <Dialog.Portal>
+      <Dialog.Portal {...whose}>
         <Dialog.Backdrop className="fixed inset-0 z-20 bg-scrim" />
         <Dialog.Popup initialFocus={field} finalFocus={() => !chosen.current} className="fixed inset-x-0 bottom-0 z-20 mx-auto flex h-[calc(100%-3rem)] flex-col overflow-hidden rounded-t-xl border border-hair-strong bg-panel pb-safe text-sm text-text shadow-menu outline-none wide:top-[12vh] wide:bottom-auto wide:h-auto wide:max-h-[76vh] wide:w-150 wide:max-w-[calc(100%-2rem)] wide:rounded-lg wide:pb-0">
           <Dialog.Title className="sr-only">{more.findInChat}</Dialog.Title>
           <div className="flex flex-none items-center gap-2 border-b border-hair p-3">
-            <input ref={field} type="search" value={words} maxLength={MOST} placeholder={more.findPlaceholder} aria-label={more.findInChat} role="combobox" aria-expanded={finds.length > 0} aria-controls="finds" aria-activedescendant={finds.length > 0 ? `find-${active}` : undefined} autoComplete="off" spellCheck={false}
+            <input ref={field} type="search" {...use("find_chat")} value={words} maxLength={MOST} placeholder={more.findPlaceholder} aria-label={more.findInChat} role="combobox" aria-expanded={finds.length > 0} aria-controls="finds" aria-activedescendant={finds.length > 0 ? `find-${active}` : undefined} autoComplete="off" spellCheck={false}
               onFocus={({ target }) => target.select()} onChange={({ target }) => { entered.current = false; setWords(target.value); if (target.value.trim() !== wanted) setFound(null); }} onKeyDown={onKeyDown} className="h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-11 touch:text-field" />
             <Dialog.Close className={`${TOOL} text-dim`} aria-label={more.close}><X size={18} /></Dialog.Close>
           </div>
           <ul id="finds" role="listbox" aria-label={more.findInChat} className={`min-h-0 overflow-y-auto overscroll-contain p-1 empty:hidden max-wide:flex-1`}>
-            {finds.map((find, i) => <li key={find.entry} ref={i === active ? comesUp : undefined} id={`find-${i}`} role="option" aria-selected={i === active} onPointerMove={() => { if (open && going !== "goes") setActive(i); }} onClick={() => void pick(i)}
+            {finds.map((find, i) => <li key={find.entry} ref={i === active ? comesUp : undefined} {...use("find_pick")} id={`find-${i}`} role="option" aria-selected={i === active} onPointerMove={() => { if (open && going !== "goes") setActive(i); }} onClick={() => void pick(i)}
               className="grid min-h-11 cursor-default grid-cols-[auto_1fr] items-start gap-x-2.5 rounded-md px-3 py-2 aria-selected:bg-hover">
               <span className="grid h-5 place-items-center text-dim">{find.mine ? <User size={14} aria-label={more.you} /> : <Mark agent={agent} size={14} />}</span>
               <span className="line-clamp-2 leading-5 [overflow-wrap:anywhere]">{find.lead}<b className="font-semibold text-strong underline decoration-accent decoration-2 underline-offset-2">{find.words}</b>{find.rest}</span>
@@ -162,7 +164,7 @@ export function Search({ asked, at, conversation, agent, reveal, onClose }: { /*
           </ul>
           <p role="status" className="flex min-h-10 flex-none items-center gap-2 border-t border-hair px-4 py-2 text-xs text-dim first:border-0">
             {(going === "goes" || (wanted.length >= LEAST && conversation !== null && (!state || state === "looks"))) && <LoaderCircle size={14} className="flex-none animate-spin motion-reduce:animate-none" />}<span>{says}</span>
-            {(state === "failed" || state === "gone") && going === null && <button type="button" className="ml-auto min-h-8 px-2 font-medium text-accent touch:min-h-11" onClick={() => setAgain(again + 1)}>{more.tryAgain}</button>}
+            {(state === "failed" || state === "gone") && going === null && <button type="button" {...use("trouble_again")} className="ml-auto min-h-8 px-2 font-medium text-accent touch:min-h-11" onClick={() => setAgain(again + 1)}>{more.tryAgain}</button>}
           </p>
         </Dialog.Popup>
       </Dialog.Portal>
