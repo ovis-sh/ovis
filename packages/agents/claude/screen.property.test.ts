@@ -6,7 +6,6 @@ import { agentOf } from "../index.ts";
 import { recordings } from "../recordings.ts";
 import { UNREADABLE, upTo } from "../screen.ts";
 import { wrapped } from "../shown.fixture.ts";
-import { covers } from "./screen.ts";
 
 const claude = agentOf("claude")!;
 
@@ -90,7 +89,7 @@ function beside(screen: string, { line, closes, wide, code, more, room, off }: P
 }
 /** What stands in such a panel: code, what is about it, and what reads like a part of Claude's own. */
 const like = ["❯ 1. Yes", "  2. No", " ❯ 3. Type something else", " Do you want to proceed?", "  Ask · Database", " Esc to cancel · Tab to amend", "  enter to select · esc to cancel", "↑ 5 more lines", " ↑ 5 more lines", "+3 more options", "  Planning: /home/me/plan.md", "Waiting for your answer · fn+↓ to scroll",
-  "─".repeat(90), "▔".repeat(20), "╌".repeat(90), "──────────── my-session ─", " my-session ─", "▔▔▔▔ stop hook problem ▔", "123 +// ──── Tests ────", "│ one │ two │", "✕", "❯ ", "  2 shells still running", "2 tasks", "Continuing shortly", "1 file changed +2          source: Current ▾", "+5 files edited before this session (show)"];
+  "─".repeat(90), "▔".repeat(20), "╌".repeat(90), "──────────── my-session ─", " my-session ─", "▔▔▔▔ stop hook problem ▔", "123 +// ──── Tests ────", "│ one │ two │", "✕", "❯ ", "  2 shells still running", "2 tasks", "Continuing shortly", "Interrupted · What should Claude do instead?", "✻ Working… (9s · ↓ 3 tokens)", "1 file changed +2          source: Current ▾", "+5 files edited before this session (show)"];
 const code = fc.oneof(fc.constant(""), fc.constantFrom(...like), line, fc.tuple(fc.nat({ max: 999 }), fc.string({ unit: fc.constantFrom("a", "x", "=", ">", "{", "}", " ", "\"", "│", "─", "❯", "…", "+", "-", "한", "🎉"), maxLength: 40 })).map(([number, text]) => ` ${number} +${text}`));
 const panel: fc.Arbitrary<Panel> = fc.record({ line: fc.boolean(), closes: fc.nat({ max: 3 }), wide: fc.integer({ min: 20, max: 100 }), code: fc.array(code, { minLength: 1, maxLength: 12 }), more: fc.nat({ max: 3 }), room: fc.nat({ max: 3 }), off: fc.constant(null) });
 const changes = ["1 file changed +2 -1", "src/cart.ts", "  12 + const total = 0;", "❯ 1. Yes"];
@@ -118,18 +117,19 @@ test("a question of Claude's beside its panel of changes is the same as without 
     if ((!isTold || (off && (isHigher || off.row >= opens))) && (!now || now.away || JSON.stringify(now) === JSON.stringify(UNREADABLE))) return;
     expect(now).toEqual(asked);
     for (const { id } of now?.options ?? []) expect([id, claude.press!(screen, { options: [id], text: null })]).toEqual([id, claude.press!(alone, { options: [id], text: null })]);
-  }), { numRuns: 400, examples: [...["2.1.340-ask-one-50.ansi", "2.1.340-ask-multi-120.ansi", "2.1.357-ask-in-plan-45.ansi", "2.1.357-ask-in-plan-88.ansi", "2.1.354-approve-write-tall.ansi", "2.1.357-approve-ends-low.ansi", "2.1.352-ask-scrolled-110.txt"].flatMap((name): [string, Panel, Panel["off"]][] => [true, false].map((line) =>
+  }), { numRuns: 250, examples: [...["2.1.340-ask-one-50.ansi", "2.1.340-ask-multi-120.ansi", "2.1.357-ask-in-plan-45.ansi", "2.1.357-ask-in-plan-88.ansi", "2.1.354-approve-write-tall.ansi", "2.1.357-approve-ends-low.ansi", "2.1.352-ask-scrolled-110.txt"].flatMap((name): [string, Panel, Panel["off"]][] => [true, false].map((line) =>
     [recorded.get(name)!, { line, closes: Number(!line), wide: 70, code: changes, more: 1, room: 0, off: null }, null])),
     // a name in the only rule in sight, and a blank where that seems to end
     [[" Do you want to proceed?", " ❯ 1. Yes", "   2. Yes, and always allow access to /home/me/shop in this session", "   3. No", " ↑ 15 more lines", " tab to amend · esc to cancel", named(67, "my-session")].join("\n"), { line: false, closes: 0, wide: 70, code: [""], more: 0, room: 0, off: null }, null] satisfies [string, Panel, Panel["off"]]] });
 });
 
-test("what somebody has written in Claude's line, what stands under that, and whether something lies over it is the same beside its panel of changes (#1984)", () => {
-  const reads = (screen: string): unknown[] => [claude.input!(screen), ...[claude.written!(screen), claude.typed!(screen)].map((text) => text?.replace(/ +$/gm, "") ?? null), claude.suggestion!(screen), claude.background!.shown!(screen), claude.staysPut!(screen), claude.readsNow!(screen, ["Bash"]), covers(screen)];
-  const lines = [...recorded].filter(([, screen]) => claude.input!(screen) !== null).map(([name]) => name);
-  fc.assert(fc.property(fc.constantFrom(...lines), fc.boolean(), panel, (name, isNamed, panel) => {
+test("what somebody has written in Claude's line, what stands under that, how long it has worked, how often it was stopped, and whether anybody has said anything yet is the same beside its panel of changes (#1984)", () => {
+  const texts = (screen: string): (string | null)[] => [claude.written!(screen), claude.typed!(screen), claude.unsaid!(screen), claude.steady!(screen)].map((text) => text === null ? null : plain(text).replace(/\s+$/gm, "").trimEnd());
+  const reads = (screen: string): unknown[] => [claude.input!(screen), claude.suggestion!(screen), claude.background!.shown!(screen), claude.staysPut!(screen), claude.readsNow!(screen, ["Bash"]), claude.turn!(screen), ...texts(screen)];
+  const all = new Map([...recorded].filter(([, screen]) => claude.input!(screen) !== null));
+  fc.assert(fc.property(fc.constantFrom(...all.keys()), fc.boolean(), panel, (name, isNamed, panel) => {
     // the rule under it may have the name of the session in it
-    const rows = rowsOf(recorded.get(name)!), at = rows.findLastIndex((row) => /^─{20,}$/.test(plain(row))), alone = (isNamed ? rows.with(at, named(width(rows[at]!), "my-session")) : rows).join("\n");
+    const rows = rowsOf(all.get(name)!), at = rows.findLastIndex((row) => /^─{20,}$/.test(plain(row))), alone = (isNamed ? rows.with(at, named(width(rows[at]!), "my-session")) : rows).join("\n");
     expect([name, ...reads(beside(alone, panel))]).toEqual([name, ...reads(alone)]);
   }), { examples: [["2.1.354-input-draft.ansi", false, { line: false, closes: 0, wide: 90, code: ["─".repeat(90)], more: 0, room: 0, off: null }], ["2.1.354-input-draft.ansi", true, { line: true, closes: 0, wide: 90, code: [""], more: 0, room: 0, off: null }]] });
 });

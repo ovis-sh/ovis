@@ -47,6 +47,12 @@ function partOf(screen: Screen): { given: string[]; own: string[]; side: number 
   return isThere ? { given, own: width > 0 ? rows.map((row) => upTo(row, width)) : given, side: width || null } : { given, own: given, side: Infinity };
 }
 
+/** The screen without such a panel, and then without colours. */
+export function own(screen: Screen): Screen {
+  const { own, side } = partOf(screen);
+  return side === Infinity ? screen : own.join("\n");
+}
+
 /** The width of the rule that opens a dialog. A side panel may stand right of it; a named session's rule ends in one more dash. */
 function openingRule(line: string): number | null {
   const [rule] = /^(?:─{8,}|▔{3,})/.exec(line) ?? [];
@@ -389,4 +395,4 @@ export function suggestion(screen: Screen): string | null {
 }
 
 /** Its name stands beside its picture, or in the frame around both. It puts that up anew for `/clear`. What it does by a name nobody has said to it, but where it was told to make a conversation shorter there is one. */
-export const unsaid = (terminal: string): string | null => written(terminal) === null ? null : unsaidUnder(terminal, /^(?: *[▐▛█▜▌▝▘]+ +|╭─+ )Claude Code v\d[\d.]*(?: ─*╮)?$/, /^ ?(?:❯(?! *\/(?!compact\b))|[●⏺])/);
+export const unsaid = (terminal: string): string | null => written(terminal) === null ? null : unsaidUnder(own(terminal), /^(?: *[▐▛█▜▌▝▘]+ +|╭─+ )Claude Code v\d[\d.]*(?: ─*╮)?$/, /^ ?(?:❯(?! *\/(?!compact\b))|[●⏺])/);
