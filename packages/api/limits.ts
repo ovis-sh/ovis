@@ -459,13 +459,12 @@ export class Limits {
   }
 
   /**
-   * How one stands that is new here. Where the hub had one by this address whose maker wants to be left alone, so does this one's as long as nobody can
-   * tell whether that is the same one, and nothing else is known of it. Where that one was of somebody here, this is another one.
+   * How one stands that is new here. Where the hub had one by this address whose maker wants to be left alone, so does this one's, whoever that one was
+   * of: only the hub tells whether it is the same one. Nothing else is known of it.
    */
   #anew(id: string, agent: string, account: string): Pick<Known, "limit" | "last" | "problem" | "until" | "next" | "soonest"> {
     const saved = this.#saved.get(digestOf(id)), until = saved?.soonest ?? 0;
-    // the keys here tell whose they are by one of their names, the hub's by its marks
-    if (!saved?.hub || until <= Date.now() || saved.whose.some((one) => saved.names?.includes(one))) return { limit: null, last: null, problem: null, next: 0, soonest: 0 };
+    if (!saved?.hub || until <= Date.now()) return { limit: null, last: null, problem: null, next: 0, soonest: 0 };
     const last: Limit = { kind: "limit", id, agent, account, plan: null, read: null, windows: [], extra: null, problem: null };
     return { limit: { ...last, problem: "slow_down", until }, last, problem: "slow_down", until, next: until, soonest: until };
   }
@@ -505,9 +504,9 @@ export class Limits {
       const own = there && who.some((one) => there.whose.includes(one)) ? there : undefined;
       // that it is known from disk the hub's marks may tell only now. One that is being asked about just now is not asked about once more for that
       const before = own?.at !== undefined || this.#turns.isTaken(id) ? own : this.#restore(id, agent, account, who) ?? own;
-      // whether it is the one that is known of the hub by that address, be it from disk alone, only the hub tells. Until then the names of both hide it
-      if (listed === "late" && !before && hub !== null && (there ? there.hub === hub : this.#saved.get(digestOf(id))?.hub === digestOf(hub))) {
-        if (there) there.names = [...new Set([...there.names, ...sources.flatMap((source) => source.names)])];
+      // whether it is the one that is known of the hub by that address, only the hub tells. Until then the names of both hide it
+      if (listed === "late" && there?.hub === hub && !before) {
+        there.names = [...new Set([...there.names, ...sources.flatMap((source) => source.names)])];
         accounts.delete(id);
         continue;
       }

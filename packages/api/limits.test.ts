@@ -1007,6 +1007,17 @@ there("knows an account of the hub by the names it has there last, and takes no 
   await hides("claude:cliproxy:a.json");
   maker.mockImplementation((async (url: string) => { if (url.startsWith("http://hub")) throw new Error("ECONNREFUSED"); return Response.json(USAGE); }) as unknown as typeof fetch);
   expect(await names(new Limits(state, () => new Set(["claude:cliproxy:a.json"])))).toEqual(["one@example.com"]);
+  // whoever has that address now, its maker is left alone as it has said, after a start and with a hub that does not answer
+  maker.mockImplementation((async (url: string) => url.endsWith("/credentials") ? Response.json({ files: [file("b.json", "one@example.com")] }) : new Response("", { status: 429, headers: { "retry-after": "3600" } })) as unknown as typeof fetch);
+  later += 6 * 60_000;
+  await names(new Limits(state, () => new Set()));
+  await claude(".claude", "other", "one@example.com", "key-other", Date.now() + 48 * HOUR);
+  maker.mockImplementation((async (url: string, { headers }: { headers: Record<string, string> }) => { asked.push(headers["authorization"]!); if (url.startsWith("http://hub")) throw new Error("ECONNREFUSED"); return Response.json(USAGE); }) as typeof fetch);
+  later += 6 * 60_000;
+  expect((await new Limits(state, () => new Set()).whole()).map(({ account, problem }) => `${account} ${problem}`)).toEqual(["one@example.com slow_down"]);
+  expect(asked).not.toContain("Bearer key-other");
+  later += HOUR;
+  await claude(".claude", "one", "one@example.com", "key-one", Date.now() + 48 * HOUR);
   // and it has the number that a hidden one had in another hub
   await write("ovis/cliproxy-hidden.json", { hub: "another", accounts: { "claude:cliproxy:c.json": ["index:claude:b.json"] }, keys: ["claude:cliproxy:c.json"], blind: false });
   lists(file("b.json", "one@example.com"));

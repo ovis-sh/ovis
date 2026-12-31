@@ -149,7 +149,7 @@ const settled = (): Promise<void> => new Promise((done) => { setImmediate(done);
  */
 async function play({ all, finds, lists, steps }: World, folder: string, alone?: number): Promise<{ lines: Line[]; wrong: string[]; begun: number[]; hubs: Set<number> }> {
   mkdirSync(folder);
-  const people = all.map((one, i) => ({ ...one, i, names: [`${i}@example.com`], file: `${i}.json`, heard: `${i}@example.com`, isFound: false, isJoined: false, asked: 0, came: 0, waits: 0, rests: { here: -Infinity, hub: -Infinity }, quiet: { ...NEVER } })), there = people.filter(({ i }) => alone === undefined || i === alone);
+  const people = all.map((one, i) => ({ ...one, i, names: [`${i}@example.com`], file: `${i}.json`, heard: `${i}@example.com`, isFound: false, found: -1, isJoined: false, asked: 0, came: 0, waits: 0, rests: { here: -Infinity, hub: -Infinity }, quiet: { ...NEVER } })), there = people.filter(({ i }) => alone === undefined || i === alone);
   type One = (typeof people)[number];
   const rowOf = ({ agent, i, file }: One, by: Step["by"]): string => by === "here" ? `${agent}:u${i}` : `${agent}:cliproxy:${file}`, marksOf = ({ agent, i, names }: One): string[] => [`email:${agent}:${names.at(-1)}`, `index:${agent}:${i}`];
   /** By the row, whose it was and by which marks. A hub that says nothing cannot say either that one has another address (`heard`) since it was hidden there. */
@@ -207,7 +207,7 @@ async function play({ all, finds, lists, steps }: World, folder: string, alone?:
       finding.add(agent);
       await later(finds[agent][(found[agent] = (found[agent] ?? -1) + 1) % finds[agent].length]!, 3);
       finding.delete(agent);
-      for (const one of there) if (one.agent === agent) { one.isFound = one.here; if (one.here) one.heard = one.names.at(-1)!; joins(one); }
+      for (const one of there) if (one.agent === agent) { [one.isFound, one.found] = [one.here, now]; if (one.here) one.heard = one.names.at(-1)!; joins(one); }
       return there.filter((one) => one.isFound && one.agent === agent).map(({ i, names, isOver }) => ({ ids: [`${agent}:u${i}`], name: names.at(-1)!, workspace: agent === "codex" ? "team" : null, key: async () => isOver ? { none: "signed_out" } : { key: `key-${i}` } }));
     })] : []),
     // what is read from the disk is there at once
@@ -224,6 +224,8 @@ async function play({ all, finds, lists, steps }: World, folder: string, alone?:
       const its = told.filter(({ agent, account, windows }) => agent === one.agent && (account ? one.names.includes(account) : windows.some(({ used }) => Math.floor(used * 10 + 1e-9) === one.i + 1))), text = its.map(({ account, windows, problem }) => `${account} ${windows.map(({ used }) => Math.round(used * 100)).join()} ${problem}`).sort().join(" and "), line = lines[one.i]!, last = line.at(-1);
       if (text && isOut(one)) wrong.push(`${one.i} is shown at ${now}, and is hidden: ${text}`);
       if (rowsOfHub().some(([row]) => row.startsWith(`${one.agent}:`))) hubs.add(one.i);
+      // whatever the hub does, who is found here is told of or asked about at once, unless their maker does not want that or somebody has hidden one there
+      if (one.isFound && one.found === now && !text && one.waits === 0 && now >= one.quiet.here.until && !isOut(one) && !rowsOfHub().some(([row]) => row.startsWith(`${one.agent}:`))) wrong.push(`${one.i} waits for the hub at ${now}`);
       if (text !== (last?.told ?? "") || one.came !== (last?.came ?? 0)) line.push({ at: now, told: text, came: one.came });
     }
   };
@@ -326,6 +328,8 @@ it("has no account of this PC wait for a hub that does not answer, shows none th
       // somebody signs in here to one that the hub has, whose maker may want to be left alone, and which was hidden here before
       ...(["tells", "waits"] as const).map((says): [World] => [of([{ here: false, inHub: true, answers: [{ after: 1, says }] }], { steps: [step(302, "waits"), step(1, "signs"), step(1, "restarts")] })]),
       [of([{ inHub: true }], { lists: [{ after: 0, says: "lists" }, { after: 0, says: "lists" }, { after: 9, says: "lists" }], steps: [step(1, "hides"), step(1, "signs"), step(70, "signs")] })],
+      // that one's maker does not mind to be asked, and the hub takes its time after the start
+      [of([{ here: false, inHub: true }], { lists: [{ after: 0, says: "lists" }, { after: 9, says: "lists" }], steps: [step(20, "signs"), step(1, "restarts"), step(100, "waits")] })],
       // the hub does not tell whether that is the same one, also after a start; nor of who has signed out and in again; nor that it has one that is gone here since the start
       ...[[], [step(1, "restarts")]].map((more): [World] => [of([{ here: false, inHub: true, answers: [{ after: 1, says: "waits" }] }], { lists: [{ after: 0, says: "lists" }, { after: 9, says: "nothing" }], steps: [step(20, "signs"), ...more, step(100, "waits")] })]),
       [of([{ inHub: true, answers: [{ after: 1, says: "waits" }] }], { lists: [{ after: 0, says: "lists" }, { after: 0, says: "lists" }, { after: 0, says: "nothing" }], steps: [step(20, "signs"), step(60, "signs"), step(100, "waits")] })],
