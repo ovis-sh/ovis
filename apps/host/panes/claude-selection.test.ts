@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:te
 import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { itself } from "../../../packages/agents/homes.fixture.ts";
 import { command, pauseRead, permissionHooks, screenPermission } from "./claude-permission.fake.ts";
 import { claudeForegroundWaiting, claudeProjectDir, forgetClaudeSessions } from "../agents/claude/claude-store.ts";
 import type { ApprovalHub } from "../approvals/hub.ts";
@@ -114,7 +115,7 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     const record = (pid: number, fields: Record<string, unknown>) =>
       writeFileSync(join(root, "sessions", `${pid}.json`), JSON.stringify({ pid, procStart: started(pid), ...fields }));
     const live = () => {
-      const child = Bun.spawn(["sleep", "60"], { env: { PATH: process.env["PATH"] ?? "", CLAUDE_CONFIG_DIR: root }, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      const child = itself(Bun.spawn(["sleep", "60"], { env: { PATH: process.env["PATH"] ?? "", CLAUDE_CONFIG_DIR: root }, stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
       children.push(child);
       return child.pid;
     };

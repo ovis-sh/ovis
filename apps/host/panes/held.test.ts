@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { itself } from "../../../packages/agents/homes.fixture.ts";
 import { records } from "../../../packages/agents/opencode/records.ts";
 import { heldBy } from "./next-held.ts";
 
@@ -13,7 +14,7 @@ linux("an OpenCode report selects its row in the private TUI or service database
   const dir = mkdtempSync(join(tmpdir(), "opencode-foreground-")), host = join(dir, "service.db"), data = join(dir, "data"), own = join(data, "opencode", "opencode.db");
   const before = process.env["OPENCODE_DB"];
   mkdirSync(join(data, "opencode"), { recursive: true });
-  const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 15000)"], { env: { HOME: dir, XDG_DATA_HOME: data } });
+  const child = itself(Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 15000)"], { env: { HOME: dir, XDG_DATA_HOME: data } }));
   try {
     process.env["OPENCODE_DB"] = host;
     const running = { folder: "/shop", processes: [{ pid: child.pid, argv: ["opencode"] }], session: null };
@@ -40,7 +41,7 @@ linux("an OpenCode report selects its row in the private TUI or service database
 
 linux("the live Claude session overrides a stale hook and follows the process across a resume", async () => {
   const dir = mkdtempSync(join(tmpdir(), "claude-foreground-"));
-  const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 15000)"], { env: { HOME: dir, CLAUDE_CONFIG_DIR: dir } });
+  const child = itself(Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 15000)"], { env: { HOME: dir, CLAUDE_CONFIG_DIR: dir } }));
   try {
     const { pid } = child, a = crypto.randomUUID(), b = crypto.randomUUID();
     const procStart = readFileSync(`/proc/${pid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19];

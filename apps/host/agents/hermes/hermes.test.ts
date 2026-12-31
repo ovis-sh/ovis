@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { createHermesStore, reuseToolCall } from "./hermes.fixture.ts";
+import { itself } from "../../../../packages/agents/homes.fixture.ts";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -71,7 +72,7 @@ describe("a Hermes process's own store", () => {
     mkdirSync(profile, { recursive: true });
     writeFileSync(join(profile, "state.db"), "");
     symlinkSync(profile, join(home, ".hermes", "profiles", "alias"));
-    const child = Bun.spawn(["/bin/cat"], { env: { HOME: home }, stdin: "pipe" });
+    const child = itself(Bun.spawn(["/bin/cat"], { env: { HOME: home }, stdin: "pipe" }));
     try {
       const lookup = (...args: string[]) => processHermesHome(child.pid, [...hermesLauncherArgv, ...args]);
       expect(await lookup("-p", "work", "--cli", "--resume", "previous")).toBe(profile);

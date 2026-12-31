@@ -8,6 +8,7 @@ import { join } from "node:path";
 import * as herdr from "../../herdr/client.ts";
 import * as lettaStore from "./letta-store.ts";
 import { isLettaProcess, type LettaProcess, lettaBinding, paneLettaProcess, lettaInStartFolder, lettaLocalOwner, lettaRecordOwned, lettaOpenedSessions, lettaSessionOf, lettaTranscriptFor, lettaTranscriptHeld, lettaTranscriptPath, parseEnviron, resolveLettaTranscript } from "./letta-store.ts";
+import { itself } from "../../../../packages/agents/homes.fixture.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 
 // Recorded from letta-code 0.34.27 in an isolated herdr session (local backend, herdr's Letta
@@ -894,10 +895,10 @@ describe("Letta conversation binding", () => {
     mkdirSync(join(root, "bin"));
     writeFileSync(script, "setInterval(() => {}, 60_000);\n");
     const lettaArgv = [process.execPath, script];
-    const child = Bun.spawn(lettaArgv, { env: { HOME: root, PWD: project, LETTA_CONFIG_DIR: config, PATH: process.env["PATH"] ?? "" }, cwd: project });
+    const child = itself(Bun.spawn(lettaArgv, { env: { HOME: root, PWD: project, LETTA_CONFIG_DIR: config, PATH: process.env["PATH"] ?? "" }, cwd: project }));
     // the same process after SetWorkingDirectory moved it from project1 into this project: its environment keeps project1
     mkdirSync(join(root, "project1"));
-    const movedIn = Bun.spawn(lettaArgv, { env: { HOME: root, PWD: join(root, "project1"), LETTA_CONFIG_DIR: config, PATH: process.env["PATH"] ?? "" }, cwd: project });
+    const movedIn = itself(Bun.spawn(lettaArgv, { env: { HOME: root, PWD: join(root, "project1"), LETTA_CONFIG_DIR: config, PATH: process.env["PATH"] ?? "" }, cwd: project }));
     let foreground = child.pid;
     const info = spyOn(herdr, "paneProcessInfo").mockImplementation(async () => ({
       pane_id: "w1:p1", foreground_processes: [{ pid: foreground, argv: lettaArgv, cwd: project }],
@@ -905,12 +906,6 @@ describe("Letta conversation binding", () => {
     const rpc = spyOn(herdr, "herdrRpc").mockImplementation(async () => ({}) as never);
     const resolve = (target: HerdrPane) => resolveLettaTranscript(target, [target]);
     try {
-      // for a moment after a spawn /proc gives an empty command line and environment of the child, and it is then bound to nothing
-      const until = Date.now() + 4_000;
-      while (fs.existsSync("/proc/self/environ") && [child, movedIn].some(({ pid }) => ["cmdline", "environ"].some((file) => fs.readFileSync(`/proc/${pid}/${file}`).length === 0))) {
-        if (Date.now() > until) throw new Error("the spawned letta never showed its command line and environment");
-        await Bun.sleep(1);
-      }
       const bound = pane("w1:p1", "local-conv-1", project);
       const path = lettaTranscriptPath(join(config, "transcripts"), AGENT, "local-conv-1");
       expect(await resolve(bound)).toBeNull();
