@@ -388,12 +388,13 @@ export const ACCESS_WAYS: Ways = {
     const lost = Date.now();
     await see(page.getByText("No connection").first());
     equal(pc.losses.length, 0);
+    const back = Date.now();
     pc.off = false;
     await until(() => pc.losses.length > 0);
     const { events } = pc.losses[0]!, [close, open_] = events;
     deepEqual(events.map(({ kind, visibility, online }) => [kind, visibility, online]), [["close", "visible", true], ["open", "visible", true]]);
-    // what was under way comes a moment after the cut still, and of a quiet PC the last word may be some seconds old
-    ok(close!.at <= lost + 1_000 && open_!.elapsed_ms === open_!.at - close!.at && open_!.elapsed_ms >= 3_900, JSON.stringify({ lost, events }));
+    // what was under way comes a moment after the cut still, and of a quiet PC the last word may be some seconds old. It is back no sooner than it can be
+    ok(close!.at <= lost + 1_000 && open_!.at >= back && open_!.elapsed_ms === open_!.at - close!.at, JSON.stringify({ lost, back, events }));
   } },
 
   "a PC that is reached by Tailscale Serve alone offers no relay, and says why": { ...DESKTOP, async walk({ page, pc, open }) {
