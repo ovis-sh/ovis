@@ -4925,6 +4925,32 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, []);
   } },
 
+  "behind an @ stand the skills of an agent that has them there, before the files, and are put in as they are written (#1489)": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.commands = [{ name: "compact", about: "Summarize" }, { name: "effect", about: "Applies it", sign: "@", inside: true }, { name: "readme-writer", about: "Writes a README", sign: "@", inside: true }];
+    await open();
+    const rows = page.getByRole("option"), names = async (): Promise<string[]> => (await rows.allInnerTexts()).map((row) => row.trim().split(/\s/)[0]!), lists = (...wanted: string[]): Promise<void> => until(async () => JSON.stringify(await names()) === JSON.stringify(wanted));
+    // all of them before a letter is there, and no file
+    await box(page).fill("@");
+    await lists("@effect", "@readme-writer");
+    await see(page.getByRole("listbox", { name: "Commands", exact: true }));
+    await box(page).fill("look at it by @READ");
+    await lists("@readme-writer", "README.md");
+    await see(page.getByRole("listbox", { name: "Commands · Files" }));
+    await page.keyboard.press("Enter");
+    await until(async () => await box(page).inputValue() === "look at it by @readme-writer ");
+    equal(await rows.count(), 0);
+    // what only contains the letters is a file here, and where no word begins there is no skill
+    await box(page).fill("@ead");
+    await lists("README.md");
+    await box(page).fill("(@READ");
+    await lists("README.md");
+    await see(page.getByRole("listbox", { name: "Files", exact: true }));
+    await box(page).fill("/");
+    await lists("/compact");
+    deepEqual(pc.typed, []);
+  } },
+
   "a name that is taken from a list in the middle of a text goes in there, and one is taken while a syllable is still composed without losing a letter": { on: "chromium", size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
@@ -12022,7 +12048,8 @@ export const WAYS: Ways = {
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await Bun.sleep(500);
     equal(pc.sent.get(log), times);
-    await page.getByText("Load again", { exact: true }).tap();
+    // the page has much to draw, and a sheet takes no tap in the first half second after it is seen
+    await tap(page.getByText("Load again", { exact: true }));
     await until(() => pc.sent.get(log) === times + 1);
     // nobody knows how many lines it has
     await open(`/pane/pay/file/${encodeURIComponent(`${log}#L199999`)}`);
@@ -21303,12 +21330,15 @@ async function besideIt(page: Page, pc: ScriptedPc): Promise<{ other: Page; anew
     const add = at.addEventListener;
     at.addEventListener = function (kind, does, ...rest) { return add.call(this, kind, kind === type && typeof does === "function" ? (event) => { if (globalThis.deaf !== true && globalThis.deaf !== type && !(globalThis.deaf && /draft-words/.test(event.key))) does(event); } : does, ...rest); };
   }`);
+  let times = 0;
+  // its box may stand there from what this device has kept: with the first word of its PC it looks at all drafts again, and one that was sent meanwhile is gone by then
+  const hears = async (): Promise<void> => { const title = `Beside it ${times += 1}`; pc.change("pay", { title }); await see(other.getByRole("heading", { level: 1, name: title })); await see(box(other)); };
   await other.goto(page.url());
-  await see(box(other));
+  await hears();
   return {
     other,
     // until its box is there it hears nothing of a file that is chosen in the first one
-    anew: async () => { await other.reload(); await see(box(other)); },
+    anew: async () => { await other.reload(); await hears(); },
     sends: (on) => on.getByRole("button", { name: "Send", exact: true }).tap(),
     both: async (text, files = 0, deaf = true) => {
       await box(page).fill(text);
