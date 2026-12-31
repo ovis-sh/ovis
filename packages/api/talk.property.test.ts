@@ -257,7 +257,7 @@ it("sends a message where a program may show it in a way that nobody has seen: i
   const view: View = { columns: 60, rows: 30, over: [] }, shows = async (of: string, text: string, paste: string): Promise<string[]> => { const drawing = drawingOf(of); return await typedFor(drawing.agent, text, drawn(drawing, view), () => drawn(drawing, view, { paste })); };
   const text = rowsOf(9, (at) => `Row ${at} of it`), end = text.split("\n").slice(-6).join("\n");
   // Pi says so where it has no room, these two were never seen like that
-  expect(await Promise.all(["agy 1.6.3", "devin 3000.18.13", "pi 1.4.0"].map((of) => shows(of, text, end)))).toEqual([["words", "enter"], ["words", "enter"], ["words"]]);
+  for (const [of, ...typed] of [["agy 1.6.3", "words", "enter"], ["devin 3000.18.13", "words", "enter"], ["pi 1.4.0", "words"]] as const) expect([of, ...await shows(of, text, end)]).toEqual([of, ...typed]);
   for (const sign of "%'+<^_~|") expect([sign, await shows("pi 1.4.0", `${sign} at the front of a message`, "at the front of a message")]).toEqual([sign, ["words", "enter"]]);
 });
 
