@@ -21,7 +21,7 @@ const folder: fc.Arbitrary<Folder> = fc.record({
   end: fc.constantFrom("\n", "\n", "\r\n"),
 });
 
-/** Makes them as git does, and answers each with a folder below it, of which every other one is not there, and the files that say what is checked out. */
+/** Makes them as git does, and answers each with a folder below it, of which every other one is not there, and the files that say what is checked out. One that is gone has the name that the system gives it, without a link in it. */
 function made(folders: readonly Folder[]): { all: string[]; heads: string[] } {
   const root = mkdtempSync(join(base, "run-")), all: string[] = [], heads: string[] = [], write = (path: string, text: string): void => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); };
   let main = "";
@@ -37,7 +37,7 @@ function made(folders: readonly Folder[]): { all: string[]; heads: string[] } {
     if (kind !== "main") write(join(path, ".git"), `gitdir: ${kind === "worktree" ? own : relative(realpathSync(path), own)}${end}`);
     all.push(path);
   }
-  return { heads, all: all.flatMap((path, n) => { const below = join(path, "src"); if (n % 2 === 0) mkdirSync(below, { recursive: true }); return [path, below]; }) };
+  return { heads, all: all.flatMap((path, n) => { const isThere = n % 2 === 0, below = join(isThere ? path : realpathSync(path), "src"); if (isThere) mkdirSync(below, { recursive: true }); return [path, below]; }) };
 }
 
 type Failure = "throws" | "ends" | "is cut";
@@ -157,8 +157,8 @@ it.skipIf(process.platform === "win32")("closes along with a repository on anoth
         }
         [isLate, machine.fails] = [false, null];
         for (const answer of answers) answer();
-        jest.advanceTimersByTime(3_000);
-        await looks();
+        // what it was asked before says where one was then, and only the next question where it is
+        for (let left = 2; left > 0; left--) { jest.advanceTimersByTime(3_000); await looks(); }
         // nobody has seen where one was meanwhile that is in none now
         const isKnown = ([id]: readonly [string, unknown]): boolean => how === null || works[Number(id.slice(1))] !== PLAIN;
         expect((await looks()).filter(isKnown)).toEqual(tells().filter(isKnown));
