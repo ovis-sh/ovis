@@ -19,6 +19,8 @@ export class Lab {
   readonly files: string;
   readonly runtime: Runtime;
   readonly calls: Call[] = [];
+  /** Asked before each of them is answered: it may refuse one. */
+  hears: (call: Call) => "refuses" | void = () => {};
   readonly #root = realpathSync(mkdtempSync(join(tmpdir(), "lab-")));
   readonly #server: { stop(force?: boolean): void };
 
@@ -34,7 +36,8 @@ export class Lab {
         const { id, method, params } = JSON.parse(Buffer.concat(connection.data.parts).toString()) as Call;
         connection.data.parts = [];
         if (method !== "machine.list") this.calls.push({ id, method, params });
-        connection.write(`${JSON.stringify({ jsonrpc: "2.0", id, ...this.#answer(method, params) })}\n`);
+        const refuses = method !== "machine.list" && this.hears({ id, method, params }) === "refuses";
+        connection.write(`${JSON.stringify({ jsonrpc: "2.0", id, ...refuses ? { error: { code: -32_000, message: "that terminal is gone", data: { kind: "not_found" } } } : this.#answer(method, params) })}\n`);
       },
     } });
     this.runtime = core(socket, undefined, { name: "lab", id: "m1" });

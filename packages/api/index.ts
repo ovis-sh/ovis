@@ -214,7 +214,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   /** Keeps a file for `pane` on the machine it is on, and answers its path there; null for one that is too large. */
   const keeps = async (pane: string, name: string, body: ReadableStream<Uint8Array> | null, access: AbortSignal): Promise<string | null> => {
     if (!runtime.put) return await keep((await runtime.running(pane)).folder, name, body, access);
-    const file = await allOf(body);
+    const file = await allOf(body, access);
     return file && await runtime.put(pane, cleaned(name), file, access);
   };
   const turns = new Turns(), terminals = new Terminals(runtime, turns, (pane) => host?.typed(pane), folder && join(folder, "next-sizes.json"));

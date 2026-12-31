@@ -9,44 +9,44 @@ const WAITS_MS = 24 * 60 * 60_000;
 /** So long a piece may be on its way, and so long after it the same window has the turn still: less than one waits that begins again after a miss, so that another gets it then. */
 const PIECE_MS = 30_000, TURN_MS = 2_000;
 
-/** Writes a new file, and says whether it could be kept: of one that is too large nothing stays, nor of one whose sender's `access` ends before it is whole. */
-async function put(path: string, body: ReadableStream<Uint8Array> | null, access?: AbortSignal): Promise<boolean> {
-  access?.throwIfAborted();
-  const file = await open(path, "wx", 0o600), parts = body?.getReader();
+/** Takes each part of a file as it comes, and says whether that was all of it: false for one that is too large. It fails where its sender's `access` ends before it is whole. */
+async function takes(body: ReadableStream<Uint8Array> | null, take: (part: Uint8Array) => unknown, access?: AbortSignal): Promise<boolean> {
+  const parts = body?.getReader();
   // a sender that has fallen silent is waited for no longer: what is being read ends with this
   const stop = (): void => { void parts?.cancel().catch(() => { /* it broke by itself */ }); };
   access?.addEventListener("abort", stop, { once: true });
-  let size = 0;
+  let size = 0, isWhole = false;
   try {
     for (let part = await parts?.read(); part && !part.done; part = await parts!.read()) {
       access?.throwIfAborted();
       size += part.value.byteLength;
-      if (size > MOST_BYTES) break;
-      await file.writeFile(part.value);
+      if (size > MOST_BYTES) return false;
+      await take(part.value);
     }
     access?.throwIfAborted();
-  } catch (error) {
-    size = Infinity;
-    throw error;
+    return isWhole = true;
   } finally {
     access?.removeEventListener("abort", stop);
-    if (size > MOST_BYTES) stop();
-    await file.close();
-    if (size > MOST_BYTES) await unlink(path);
+    if (!isWhole) stop();
   }
-  return size <= MOST_BYTES;
+}
+
+/** Writes a new file, and says whether it could be kept. Of one that did not come whole nothing stays. */
+async function put(path: string, body: ReadableStream<Uint8Array> | null, access?: AbortSignal): Promise<boolean> {
+  access?.throwIfAborted();
+  const file = await open(path, "wx", 0o600);
+  let kept = false;
+  try { return kept = await takes(body, (part) => file.writeFile(part), access); } finally {
+    await file.close();
+    if (!kept) await unlink(path);
+  }
 }
 
 /** All of a file, for another machine; null for one that is too large. */
-export async function allOf(body: ReadableStream<Uint8Array> | null): Promise<Uint8Array | null> {
+export async function allOf(body: ReadableStream<Uint8Array> | null, access?: AbortSignal): Promise<Uint8Array | null> {
+  access?.throwIfAborted();
   const parts: Uint8Array[] = [];
-  let size = 0;
-  for await (const part of body ?? []) {
-    size += part.byteLength;
-    if (size > MOST_BYTES) return null;
-    parts.push(part);
-  }
-  return Buffer.concat(parts);
+  return await takes(body, (part) => parts.push(part), access) ? Buffer.concat(parts) : null;
 }
 
 /** What no shell reads anything into, and with its end, by which an agent knows a picture. */

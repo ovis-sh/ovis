@@ -228,13 +228,20 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
   };
   const put: NonNullable<Runtime["put"]> = async (terminal, name, file, access) => {
     const parts: string[] = [];
-    for (let at = 0; at === 0 || at < file.length; at += PUT_BYTES) {
-      const data = Buffer.from(file.subarray(at, at + PUT_BYTES)).toString("base64");
-      parts.push(z.object({ path: z.string() }).parse(await ask("terminal.put", { terminal, name, data }, access)).path);
+    try {
+      for (let at = 0; at === 0 || at < file.length; at += PUT_BYTES) {
+        const data = Buffer.from(file.subarray(at, at + PUT_BYTES)).toString("base64");
+        parts.push(z.object({ path: z.string() }).parse(await ask("terminal.put", { terminal, name, data }, access)).path);
+      }
+      access?.throwIfAborted();
+      if (parts.length > 1 && (await exec(["/bin/sh", "-c", 'cat "$@" >> "$0" && rm "$@"', ...parts])).code !== 0) throw new Error(`${parts[0]} could not be put together there`);
+      access?.throwIfAborted();
+      return parts[0]!;
+    } catch (error) {
+      // nobody is told of what is there of it
+      if (parts.length > 0) await exec(["/bin/sh", "-c", 'rm -f "$@"', "sh", ...parts]).catch(() => {});
+      throw error;
     }
-    const [path = "", ...more] = parts;
-    if (more.length > 0 && (await exec(["/bin/sh", "-c", 'cat "$@" >> "$0" && rm "$@"', path, ...more])).code !== 0) throw new Error(`${path} could not be put together there`);
-    return path;
   };
   return {
     kind: "herdr-core", tellsBackground: true, ...machine && { elsewhere: machine.name, exec, put },
