@@ -1837,8 +1837,8 @@ export const WAYS: Ways = {
     await open();
     const again = page.getByRole("alert").getByRole("button", { name: "Try again" });
     await see(again);
-    page.once("framenavigated", () => { pc.lacks = null; });
-    await again.tap();
+    pc.lacksUntilOpened = true;
+    await Promise.all([page.waitForEvent("domcontentloaded"), again.tap()]);
     await see(card(page));
     await see(box(page));
   } },
@@ -1928,8 +1928,8 @@ export const WAYS: Ways = {
     await page.getByRole("link", { name: "Settings" }).first().tap();
     const again = page.getByRole("alert").getByRole("button", { name: "Try again" });
     await see(again);
-    page.once("framenavigated", () => { pc.lacks = null; });
-    await again.tap();
+    pc.lacksUntilOpened = true;
+    await Promise.all([page.waitForEvent("domcontentloaded"), again.tap()]);
     await see(page.getByRole("dialog", { name: "Settings" }).getByText("Appearance").first());
   } },
 
@@ -5710,7 +5710,7 @@ export const WAYS: Ways = {
   "the box says how far the plan is and what runs beside the answer, and a press shows all of it with what failed": { async walk({ page, pc, open }) {
     const now = Date.now(), step = (title: string, state: Step["state"]): Step => ({ title, state, began: state === "open" ? null : now - 150_000, ended: state === "done" ? now - 90_000 : null });
     const task = (id: string, title: string, state: Task["state"]): Task => ({ id, title, state, began: now - 125_000, ended: state === "runs" ? null : now - 60_000 });
-    const tasks = [task("t1", "bun test --watch", "runs"), task("t2", "Read how the till rounds", "runs"), task("t3", "bun run lint", "failed"), task("t4", "Look at the receipts", "done")];
+    const tasks = [task("t1", "bun test --watch", "runs"), task("t2", "Read how the till rounds", "runs"), task("t3", "bun run lint", "failed"), task("t4", "Look at the receipts", "done"), task("t5", "bun run docs", "unknown")];
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });
     pc.work.set("pay", { tasks, plan: [step("Keep the first answer", "done"), step("Refuse another body", "now"), step("Write it down", "open")] });
@@ -5720,8 +5720,10 @@ export const WAYS: Ways = {
     await see(all.getByText(/^running · 2m \d+s$/));
     await see(all.getByText("done · 1m"));
     equal(await all.getByText("bun run lint").count(), 0);
-    await tap(all.getByRole("button", { name: "2 recently ended · 1 failed" }));
+    await tap(all.getByRole("button", { name: "3 recently ended · 1 failed" }));
     await see(all.getByText("failed · 1m 5s"));
+    // that it is over is known of one of which nobody says how
+    await see(all.getByRole("listitem").filter({ hasText: "bun run docs" }).getByText("ended · 1m 5s"));
     await page.keyboard.press("Escape");
     await gone(all);
     // an agent at work writes all the time: it is asked now and then, and once more for the last of it
@@ -6085,6 +6087,7 @@ export const WAYS: Ways = {
     pc.another("pay", talk({ type: "user", text: "Why twice?" }, { type: "text", text: "It was the retry.", ends: true }));
     await open();
     await see(page.getByText("It was the retry."));
+    await see(page.locator(".foot time").last());
     const quote = page.getByRole("button", { name: "Quote", exact: true });
     // down over the time that stands under it, as a mouse is drawn to have all of it
     await until(async () => { await page.evaluate(`(() => { const all = document.createTreeWalker(document.querySelector(".scroller"), NodeFilter.SHOW_TEXT), texts = []; while (all.nextNode()) texts.push(all.currentNode); const from = texts.find((one) => one.data.includes("retry")), last = texts.at(-1); getSelection().setBaseAndExtent(from, 0, last, last.length); })()`); await Bun.sleep(100); return quote.isVisible(); });

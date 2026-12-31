@@ -1,4 +1,6 @@
+import type { Runs } from "../../wire/v1.ts";
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
+import { fullOf } from "../pi/models.ts";
 import { asProse, type Cell, cells, joined, linesOf, paragraphs, SENDS, showsText, unwrapped } from "../screen.ts";
 import { answersIn, type Box, boxOn, POINTER, type Row } from "./box.ts";
 
@@ -143,10 +145,13 @@ export function press(screen: Screen, { options: ids, text }: Choice): Press | n
   return own.length === 0 ? { at, text } : showsText(own, text) ? { at, key: "enter", last: true } : own.length === 1 && write === 0 ? { at, key: "ctrl+u" } : null;
 }
 
-const isRule = (line = ""): boolean => /^─{8,}$/.test(line);
+const isRule = (line = ""): boolean => /^(?:─{8,}|-{8,})$/.test(line);
+/** What its status has before how full the conversation is, or the size of its window alone: the usual sign, that of a Nerd Font, or a plain one. */
+const CHIP = /◫|(?:\ue70f|ctx:) \d/;
 /**
  * Where omp's line to write on stands at the end of these: words go from the row `from` to before `to`, and all from `top` on is part of it.
- * It has eight shapes, with the status over it or under it. The right end of that may be docked on the rule over it.
+ * It has eight shapes, with the status over it or under it. The right end of that may be docked on the rule over it. Whoever
+ * has omp draw with plain signs has frames and rules of `+-|`.
  */
 function lineOn(lines: readonly string[]): { top: number; from: number; to: number } | null {
   // near the end, or with nothing under it but the rest of a long text
@@ -154,10 +159,11 @@ function lineOn(lines: readonly string[]): { top: number; from: number; to: numb
     const at = lines.findLastIndex((line, at) => at < end && begins.test(line));
     return at >= lines.length - 12 || lines.slice(at + 1, end).every((line) => !line || line.startsWith("  ")) ? at : -1;
   };
-  const bow = lowest(/^╰─(?: |$)/), last = lines.length - 1;
+  // a box of plain signs begins as its last row does, but has a name there and a rule behind that
+  const bow = lowest(/^╰─(?: |$)|^\+- (?:.*[^-])?-\+$/), last = lines.length - 1;
   // the rows of a box over its last one stand between its sides
-  if (bow > 0) return { top: lines.findLastIndex((line, at) => at < bow && !line.startsWith("│")), from: bow, to: last + 1 };
-  const isTop = (at: number): boolean => isRule(lines[at]) || (/^─{4,}[^─].*─$/.test(lines[at] ?? "") && lines[at + 1]!.startsWith("❯"));
+  if (bow > 0) return { top: lines.findLastIndex((line, at) => at < bow && !/^[│|]/.test(line)), from: bow, to: last + 1 };
+  const isTop = (at: number): boolean => isRule(lines[at]) || (/^(?:─{4,}[^─].*─|-{4,}[^-].*-)$/.test(lines[at] ?? "") && lines[at + 1]!.startsWith("❯"));
   const end = lines.findLastIndex((line, at) => at < last && line !== "");
   let from = isRule(lines[end]) ? -1 : lowest(/^[❯▎▐]/, last), to = last, top = from;
   if (isRule(lines[end])) { top = lines.findLastIndex((_, at) => at < end && isTop(at)); from = top + 1; to = end; } else {
@@ -165,7 +171,7 @@ function lineOn(lines: readonly string[]): { top: number; from: number; to: numb
     while (/^[▎▐]/.test(lines[from] ?? "") && lines[from - 1]?.[0] === lines[from]![0]) from--;
     top = isTop(from - 1) ? from - 1 : from;
   }
-  return top >= 0 && (/ · .*\d%\/|◫/.test(lines[last]!) || (top < from && /\d%\/|◫/.test(lines[top]!))) ? { top, from, to } : null;
+  return top >= 0 && (CHIP.test(lines[last]!) || / · .*\d%\//.test(lines[last]!) || (top < from && (CHIP.test(lines[top]!) || /\d%\//.test(lines[top]!)))) ? { top, from, to } : null;
 }
 
 /**
@@ -175,8 +181,8 @@ function lineOn(lines: readonly string[]): { top: number; from: number; to: numb
 const listAt = (lines: readonly string[]): number => lines.findLastIndex((line, at) => /^[❯\uf054] /.test(line) && !lines.slice(at).some(isRule)
   && (isRule(lines[at - 1]) ? /^─{4,}.*─$/.test(lines[at - 3] ?? "") && /^(?:❯ | )\/\S*$/.test(lines[at - 2]!) : /^(?:╰─|[❯▎▐]) \/\S*(?: +(?:─╯|▌))?$/.test(lines[at - 1] ?? "")));
 
-/** What it draws beside a row of its line: `│ │` or `╰─ ─╯` of a box, `▐ ▌`, or a sign. */
-const EDGES = /^(?:│(.*)│|▐(.*?)▌?|(?:╰─|[❯▎])(.*?)(?:─╯)?)$/;
+/** What it draws beside a row of its line: `│ │` or `╰─ ─╯` of a box, `▐ ▌`, or a sign; and with plain signs, whose `| |` may be somebody's own in any other line. */
+const EDGES = /^(?:│(.*)│|▐(.*?)▌?|(?:╰─|[❯▎])(.*?)(?:─╯)?)$/, PLAIN_EDGES = /^(?:\|(.*)\||\+-(.*)-\+)$/;
 /**
  * The rows of its line without what is omp's own there: a hint at the right, and what it proposes to say next, or how a word may
  * go on, in the faint colour of the `π` the status starts with, its list of commands, and a cursor that it draws itself, in the
@@ -192,7 +198,8 @@ function rowsOn(screen: Screen): string[] | null {
   const rows = all.filter((_, at) => list < 0 || at < list || !/^(?:[❯\uf054]| ) /.test(lines[at]!)), at = lineOn(rows.map(words));
   if (!at) return null;
   const isUnder = at.to === rows.length, from = isUnder ? at.top + 1 : at.from, faint = rows.at(isUnder ? at.top : -1)?.find(({ char }) => !/[╭─ ]/.test(char));
-  const own = rows.slice(from, at.to).map((row) => words(faint?.char === "π" && faint.color ? row.filter(({ color }) => color !== faint.color) : row).replace(EDGES, "$1$2$3"));
+  const isPlain = isUnder && /^\+-/.test(words(rows[at.from] ?? []));
+  const own = rows.slice(from, at.to).map((row) => words(faint?.char === "π" && faint.color ? row.filter(({ color }) => color !== faint.color) : row).replace(isPlain ? PLAIN_EDGES : EDGES, isPlain ? "$1$2" : "$1$2$3"));
   // the hint is no word of theirs: it has another colour than the blanks before it
   const first = rows[from] ?? [], hint = first.findIndex(({ char }, at) => at > 9 && char !== " ");
   return /^ {10,}\S/.test(own[0] ?? "") && (!first[hint]?.color || first[hint].color !== first[hint - 1]!.color) ? [] : own;
@@ -206,6 +213,22 @@ export function typed(screen: Screen): string | null {
   const text = rowsOn(screen)?.join("\n").trim() ?? null, lines = linesOf(screen), card = lines.findLastIndex((line) => /^(?:╭─+|\+-+) (\S.* #\d+) (?:─+╮|-+\+)$/.exec(line)?.[1] === text);
   const size = card < 0 ? undefined : lines.slice(card).flatMap((line) => /^[╰+]-* (\+?\d+ (?:lines|chars)) /.exec(line)?.[1] ?? [])[0];
   return size ? `[paste ${size}]` : text;
+}
+
+/**
+ * How full the conversation is, says its status in a word of its own: `▶──6%───╎──┃──131K─` with the marks of where it will be shortened,
+ * `▶──131K─120%` once it is more than that, or `◫ 5.8%/131K` between two signs that part it. The name of the conversation may speak of the like.
+ */
+const FULL = [/(?:^| )[^ \p{L}\p{N}/~]+(?<used>[\d.]+)%[^ \p{L}\p{N}/]+(?<window>[\d.]+[KMB]?)[─-][^ \p{L}\p{N}/]*(?: |$)/u, /(?:^| )[^ \p{L}\p{N}/~]{3,}(?<window>[\d.]+[KMB]?)[─-](?<used>\d+)%[^ \p{L}\p{N}/]*(?: |$)/u, /(?:^|[^\p{L}\p{N}] )(?:◫|\ue70f|ctx:) (?<used>\d+\.\d)%\/(?<window>[\d.]+[KMB]?)(?=$| [^\p{L}\p{N}…])/u];
+/** While somebody looks at a helper its own stands there, and a ghost in the place of the `π`. */
+const HELPER = /^[^\p{L}\p{N}]*(?:👻|\u{f02a0}|@) /u;
+export function runs(screen: Screen, recorded: Runs | null): Runs {
+  // a long draft or a list to choose from may stand under the status
+  const lines = linesOf(screen.trimEnd()).slice(-40), at = lineOn(lines);
+  const status = !at ? [] : [...at.top < at.from ? [lines[at.top]] : [], ...at.to < lines.length ? [lines.at(-1)] : []];
+  // how often it was shortened already stands behind the window
+  const words = status.map((line = "") => line.replace(/ ×\d+/, "")), found = words.some((line) => HELPER.test(line)) ? undefined : FULL.flatMap((full) => words.map((line) => full.exec(line)?.groups)).find(Boolean);
+  return { ...recorded, context: fullOf(found?.["used"], found?.["window"]) };
 }
 
 /** Its head ends with its number. */
