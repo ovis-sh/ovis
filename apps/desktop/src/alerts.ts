@@ -1,5 +1,5 @@
 import { nativeImage, Notification } from "electron";
-import type { AppAlert } from "../../../packages/protocol/desktop-app.ts";
+import type { AppAlert } from "../../../packages/wire/desktop-app.ts";
 
 /** So long after an alert was handed to the system one that says nothing of it counts as shown. */
 const SAYS_MS = 2_000;

@@ -1,9 +1,9 @@
 /**
- * Hands a page what the app does for it: a page of Ovis its part (packages/protocol/desktop-app.ts), and the app's own page its
+ * Hands a page what the app does for it: a page of Ovis its part (packages/wire/desktop-app.ts), and the app's own page its
  * own (view.ts). The main process says which of the two this is, and looks again at each request who asks.
  */
 import { contextBridge, ipcRenderer } from "electron";
-import type { AppAlert, OvisApp } from "../../../packages/protocol/desktop-app.ts";
+import type { AppAlert, OvisApp } from "../../../packages/wire/desktop-app.ts";
 import type { Press, Shown, StartBridge } from "./view.ts";
 
 /** Hands on what the main process says on `channel`; what came before somebody listens waits, the last one alone. */

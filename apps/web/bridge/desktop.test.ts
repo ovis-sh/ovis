@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, it } from "bun:test";
-import type { AppAlert, OvisApp } from "../../../packages/protocol/desktop-app.ts";
+import type { AppAlert, OvisApp } from "../../../packages/wire/desktop-app.ts";
 import { appAlerts, desktopApp } from "./desktop.ts";
 
 const given = globalThis as unknown as { ovisApp?: OvisApp }, had = Object.getOwnPropertyDescriptor(globalThis, "localStorage");

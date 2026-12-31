@@ -6,7 +6,7 @@ import { appendFileSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, type BrowserWindowConstructorOptions, dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, Menu, type MenuItemConstructorOptions, nativeTheme, powerMonitor, screen, session, shell, type WebPreferences } from "electron";
-import { APP_AGENT } from "../../../packages/protocol/desktop-app.ts";
+import { APP_AGENT } from "../../../packages/wire/desktop-app.ts";
 import { placesOf } from "../../cli/setup/places.ts";
 import { Alerts, alertOf } from "./alerts.ts";
 import { extractedAppDir, othersRunFrom } from "./appimage.ts";

@@ -3,13 +3,15 @@
  * one inside an app. The app takes the return at an address of this PC (RFC 8252 section 7.3, apps/desktop/src/sign-in.ts), and
  * this page finishes it with the PKCE verifier it kept (signin.ts, finishOwnSignIn).
  */
-import type { OvisApp } from "../../../../../packages/protocol/desktop-app.ts";
 import { AccountService } from "../../../../../packages/account/service.ts";
 import { beginSignIn, finishOwnSignIn, type FinishOptions, takePendingSignIn } from "../../../../../packages/account/signin.ts";
 import type { AccountProvider, AccountSession, AccountStore, LinkSignIn } from "../../../../../packages/account/store.ts";
 
+/** The app's part (`OvisApp["signIn"]` in packages/wire/desktop-app.ts). */
+interface ByApp { returns(): Promise<string>; open(page: string): Promise<string>; end(): void }
+
 export async function appSignIn(provider: AccountProvider, { by, store, service, signal, link, fetch }: {
-  readonly by: OvisApp["signIn"];
+  readonly by: ByApp;
   readonly store: AccountStore;
   readonly service: string;
   readonly signal?: AbortSignal;

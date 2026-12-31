@@ -15,7 +15,7 @@ there: only such an Ovis is brought up to the app's version, and taken off with 
 | `src/ovis.ts` | finds, starts and sets up Ovis |
 | `src/main.ts` | the windows, the menus and what a page may ask of the app |
 | `src/tray.ts` | the sign, and the small window under it, whose page is the client's `tray-window.tsx` |
-| `src/preload.ts` | hands a page of Ovis `ovisApp` ([what it is](../../packages/protocol/desktop-app.ts)), by which it shows alerts and signs in |
+| `src/preload.ts` | hands a page of Ovis `ovisApp` ([what it is](../../packages/wire/desktop-app.ts)), by which it shows alerts and signs in |
 | `renderer/`, `src/start-page.ts` | the app's own page, before there is one of Ovis |
 
 - **Only pages of Ovis** get anything of the app: those of this PC's Ovis and of `app.ovis.sh`, by the origin of their

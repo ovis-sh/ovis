@@ -1,4 +1,4 @@
-import type { OvisApp } from "../../../packages/protocol/desktop-app.ts";
+import type { OvisApp } from "../../../packages/wire/desktop-app.ts";
 import { LANGUAGE_SETTINGS, resolveLanguage } from "./lib/i18n/language.ts";
 import { fields, kept } from "./shown.ts";
 import { SETTINGS_STORAGE_KEY } from "./lib/settingsKey.ts";

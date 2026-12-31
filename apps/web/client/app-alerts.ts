@@ -1,4 +1,4 @@
-import type { AppAlert, OvisApp } from "../../../packages/protocol/desktop-app.ts";
+import type { AppAlert, OvisApp } from "../../../packages/wire/desktop-app.ts";
 import { bring, type Shows } from "./alone.ts";
 import { leadsTo } from "./desktop.ts";
 import type { News } from "./news.ts";

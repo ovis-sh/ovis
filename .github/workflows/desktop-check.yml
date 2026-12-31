@@ -9,7 +9,7 @@ on:
       - 'apps/cli/setup.ts'
       - 'apps/cli/setup/**'
       - 'apps/web/client/tray-window.tsx'
-      - 'packages/protocol/desktop-app.ts'
+      - 'packages/wire/desktop-app.ts'
       - 'scripts/server-install.ts'
       - 'scripts/server-release-files.ts'
       - '.github/workflows/desktop.yml'

@@ -1,6 +1,6 @@
 import { type MouseEvent, type ReactNode, StrictMode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Root } from "react-dom/client";
-import type { OvisApp } from "../../../packages/protocol/desktop-app.ts";
+import type { OvisApp } from "../../../packages/wire/desktop-app.ts";
 import { alertTrouble } from "./alerts.ts";
 import { bringByApp } from "./app-alerts.ts";
 import { FRESH_MS } from "./card.tsx";

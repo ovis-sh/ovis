@@ -1,4 +1,4 @@
-import type { OvisApp } from "../../../packages/protocol/desktop-app.ts";
+import type { OvisApp } from "../../../packages/wire/desktop-app.ts";
 
 /** The desktop app around this page (apps/desktop): it shows the alerts of this device, and signs in by the browser of the system. */
 export const desktop = (globalThis as { readonly ovisApp?: OvisApp }).ovisApp;
