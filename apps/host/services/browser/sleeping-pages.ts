@@ -83,13 +83,13 @@ export class SleepingPages {
     this.wakesSeen();
   }
 
-  /** Waits for that one where it is on its way, and opens it for the agent in `pane` if that `goesOn` in it. It fails where there is no browser, and the page sleeps on. */
+  /** Opens that one for the agent in `pane` if that `goesOn` in it, or waits where it is on its way. Who does not waits for nothing. It fails where there is no browser, and the page sleeps on. */
   async starts(id: string, pane: InPane, goesOn: (page: KeptPage) => boolean): Promise<void> {
     let roster: SessionSnapshot | null | undefined;
     while (!this.stopped) {
-      const wakes = this.wakes.get(id), page = this.all.get(id);
+      const wakes = this.wakes.get(id), page = this.page(id);
+      if (!page || this.taken(id) || !sameHerdr(page.lifetime, pane.lifetime) || !goesOn(page)) return;
       if (wakes) await wakes.done.catch(() => undefined);
-      else if (!page || this.taken(id) || !sameHerdr(page.lifetime, pane.lifetime) || !goesOn(page)) return;
       else if (!roster) {
         // read now: the kept one may be that of the herdr before
         roster = await this.reads?.().catch(() => undefined) ?? this.local()?.snapshot;
@@ -148,7 +148,7 @@ export class SleepingPages {
     return sameHerdr(lifetime, now?.herdr_lifetime) ? now?.panes.find((pane) => sameAgent(agent, agentIn(pane))) : undefined;
   }
 
-  private panelLeft({ id, listed }: KeptPage): boolean {
+  private panelLeft({ id, listed }: Pick<KeptPage, "id" | "listed">): boolean {
     if (listed) try { this.panels.get(id); } catch { return true; }
     return false;
   }
@@ -165,7 +165,9 @@ export class SleepingPages {
 
   /** They are gone with their terminal, and with their panel unless a person had them. */
   forgets(): void {
-    const local = this.local(), known = local?.state === "connected" && local.snapshot !== null, before = this.all.size;
+    const local = this.local(), known = local?.state === "connected" && local.snapshot !== null, gone: string[] = [];
+    // one that a person has stays as its panel goes, also where it is open or on its way, and with it its place
+    for (const { panelId: id, listed, personUntil } of this.open.values()) if (personUntil === Infinity && this.panelLeft({ id, listed })) this.panels.keeps(id);
     for (const page of [...this.all.values()]) {
       if ((!known || this.paneWas(page)) && (page.taken || !this.panelLeft(page))) {
         this.hasPlace(page);
@@ -173,8 +175,10 @@ export class SleepingPages {
       }
       this.all.delete(page.id);
       this.panels.release(page.id);
+      gone.push(page.id);
     }
-    if (this.all.size !== before) this.writes();
+    if (gone.length > 0) this.writes();
+    for (const id of gone) this.tells(id);
   }
 
   /** Who is to hear of it beside its pane, where somebody looks. */

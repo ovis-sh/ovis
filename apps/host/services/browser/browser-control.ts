@@ -337,7 +337,7 @@ export class BrowserControls implements PanelPages {
     const held = this.free(panelId, pane);
     const key = this.newKey();
     if (held !== undefined) {
-      if (!this.agentLeft(held) && !fresh && tab === undefined && held.page !== null && held.own === chrome && goesOn(slept ? { ...held, keyHash: null } : held, pane)) {
+      if (!this.agentLeft(held) && !fresh && tab === undefined && held.page !== null && held.own === chrome && (chrome !== undefined || sameHerdr(held.lifetime, pane.lifetime)) && goesOn(slept ? { ...held, keyHash: null } : held, pane)) {
         this.unkey(held, false);
         if (pane.conversation === null || pane.conversation !== held.conversation || !sameAgent(pane.agent, held.agent)) held.acts.empties();
         Object.assign(held, { ...pane, keyHash: hash(key), driven: true, startedAt: this.now(), seen: CONTROL_VIEWPORT, unused: 0 } satisfies Partial<Control>);
@@ -698,7 +698,10 @@ export class BrowserControls implements PanelPages {
     // a tool heard nothing since the person took the page, and what it knew of it is old: it connects anew
     for (const socket of [...control.cdp.keys()]) socket.close("The page is yours again. Connect anew.");
     // a page they had while its pane or its panel went has nobody to go back to
-    if (this.agentLeft(control)) return this.end(control, this.endReason(control));
+    if (this.agentLeft(control)) {
+      this.sleeps.over(control.panelId);
+      return this.end(control, this.endReason(control));
+    }
     void control.page?.view(control.window);
     if (!control.listed) void this.list(control);
     this.changed(control.panelId);

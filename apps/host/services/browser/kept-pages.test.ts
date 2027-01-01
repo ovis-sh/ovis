@@ -254,6 +254,29 @@ describe("a page that a person had", () => {
     after.stop();
   }));
 
+  it("keeps its place, and is there after the next restart too, though its panel goes while it is open or on its way", () => withTempDir("ovis-kept-", async (dir) => {
+    for (const onItsWay of [false, true]) {
+      const before = server(dir), { id } = await before.panels.open({ machineId: "local", paneId: OTHER, url: SITE });
+      await before.controls.start(id, PANE);
+      before.controls.take(id);
+      before.stop();
+      const gate = Promise.withResolvers<void>(), after = server(dir, { opens: async () => { if (onItsWay) await gate.promise; } });
+      for (let at = 1; at < MAX_PANELS_PER_PC; at++) await after.opens(`https://example.com/${at}`);
+      await after.looks(PANE);
+      await after.roster(PANES.slice(0, 1));
+      expect(await code(after.opens("https://example.com/more"))).toBe("browser_panels_full");
+      gate.resolve();
+      await turns();
+      after.stop();
+      const next = server(dir);
+      await next.looks(PANE);
+      expect(next.pages.of(PANE)).toMatchObject({ id, page: { taken: true } });
+      next.controls.close(id);
+      for (const { id } of next.panels.list()) next.panels.close(id);
+      next.stop();
+    }
+  }));
+
   it("refuses an agent at once while the browser is still on its way", () => withTempDir("ovis-kept-", async (dir) => {
     const before = server(dir), id = await before.opens();
     await WAYS["a person took"]!.does(before, id);
@@ -313,6 +336,29 @@ describe("as a page is on its way", () => {
     works();
     await after.controls.start(id, PANE);
     expect([after.opened.at(-1)!.url, after.pages.of(PANE)?.page.driven]).toEqual([LATER, true]);
+  }));
+  it("one that they give back as its panel is gone is over, and does not come back as its browser does not start", () => fails((after, id) => {
+    after.panels.close(id);
+    after.controls.handBack(id);
+  }, async (after) => {
+    await after.looks();
+    await after.looks(PANE);
+    expect([after.opened.length, after.pages.of(PANE)]).toEqual([1, null]);
+  }));
+  it("keeps nobody waiting who does not go on in it", () => withTempDir("ovis-kept-", async (dir) => {
+    for (const [pane, how] of [[OTHER, {}], [PANE, { fresh: true }]] as const) {
+      const before = server(dir), id = await before.opens();
+      await before.controls.start(id, PANE);
+      before.stop();
+      const never = new Promise<void>(() => undefined);
+      let first = true;
+      const after = server(dir, { opens: async () => { if (first) { first = false; await never; } } });
+      await after.looks(PANE);
+      await after.controls.start(id, pane, how);
+      expect([after.opened.length, after.pages.of(pane)?.page.driven]).toEqual([2, true]);
+      after.controls.close(id);
+      after.stop();
+    }
   }));
   it("its browser may end before it is there: it sleeps on, and once alone", () => withTempDir("ovis-kept-", async (dir) => {
     const before = server(dir), id = await before.opens();
@@ -424,6 +470,18 @@ describe("a page that an agent had", () => {
     const after = server(dir, { fresh: roster(PANES, "life-2") });
     await after.controls.start(id, PANE);
     expect(after.opened.map(({ url }) => url)).toEqual([SITE]);
+    after.stop();
+  }));
+
+  it("nor is it handed to that one where somebody has looked before", () => withTempDir("ovis-kept-", async (dir) => {
+    const before = server(dir), id = await before.opens();
+    await before.controls.start(id, PANE);
+    await before.goes(LATER);
+    before.stop();
+    const after = server(dir, { fresh: roster(PANES, "life-2") });
+    await after.looks(PANE);
+    await after.controls.start(id, PANE);
+    expect(after.opened.map(({ url, closed }) => [url, closed])).toEqual([[LATER, true], [SITE, false]]);
     after.stop();
   }));
 
@@ -549,6 +607,18 @@ describe("what does not come back", () => {
     after.stop();
     await nothing(dir);
     said.mockRestore();
+  }));
+  it("one that they only used, whose panel is closed: an agent that waits for it hears of that at once", () => withTempDir("ovis-kept-", async (dir) => {
+    const before = server(dir), id = await before.opens();
+    await before.controls.start(id, PANE);
+    await before.controls.input(id, { kind: "text", text: "a" });
+    before.stop();
+    const after = server(dir), waits = after.controls.state(id, 0, undefined, true).then(({ control }) => control);
+    await turns();
+    after.panels.close(id);
+    after.controls.close(id);
+    expect(await waits).toBe(null);
+    after.stop();
   }));
   it("more pages than a PC has places for", () => withTempDir("ovis-kept-", async (dir) => {
     const page = { url: SITE, agent: { tab_id: "w1:t1", pane_id: PANE, terminal_id: "term-a" }, conversation: null, taken: true, opened: true, listed: false, chosen: 0 };
