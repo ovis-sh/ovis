@@ -44,6 +44,8 @@ export interface Pages {
   left(): { id: string; pane: string; url: string; title: string }[];
   /** Hears of each change of any of them. */
   listen(changed: () => void): void;
+  /** Beside which panes somebody who may use it looks at the page by now, or for it, each with who is told that it could not be opened again. */
+  shows?(panes: () => ReadonlyMap<string, (why: Extract<Answer, { type: "failed" }>) => void>): void;
   /** Which pages somebody looks at by now, by their ids. */
   looked?(pages: ReadonlySet<string>, congested: ReadonlySet<string>): void;
   /** Gives a page the room of a window, or takes that back. */
@@ -179,7 +181,7 @@ export class Browsers {
   connect(pane: string, query: URLSearchParams, may: boolean, until?: Until): Wired | null {
     const asked = BrowserQuery.safeParse(Object.fromEntries(query));
     if (!asked.success) return null;
-    const { viewer: name, watches, width, height, sharpness } = asked.data, room = width && height && sharpness ? { width, height, sharpness } : null, uses = may && !watches, key = `${uses} ${pane} ${name}`;
+    const { viewer: name, watches, hidden, width, height, sharpness } = asked.data, room = width && height && sharpness ? { width, height, sharpness } : null, uses = may && !watches, key = `${uses} ${pane} ${name}`;
     let mine: Wire | undefined, over: (() => void) | undefined;
     /** Whether no other connection of the same viewer has followed this one. */
     const is = (): boolean => mine !== undefined && this.#viewers.get(key)?.wire === mine;
@@ -189,7 +191,7 @@ export class Browsers {
         mine = wire;
         if (before) this.#letGo(before);
         // it takes the place that it had, with what it has begun there, and is told all of it anew
-        const viewer: Viewer = { pane, wire, uses, room, told: "", shown: null, waits: new OnTheirWay(), seen: 0, begun: before?.begun ?? new Map() };
+        const viewer: Viewer = { pane, wire, uses, room, told: "", shown: null, waits: new OnTheirWay(), seen: 0, hidden: hidden !== undefined, begun: before?.begun ?? new Map() };
         this.#viewers.set(key, viewer);
         clearTimeout(before?.leaving);
         before?.wire?.close(DONE);
@@ -324,9 +326,13 @@ export class Browsers {
     for (const button of [...viewer.begun.keys()]) if (typeof button === "number") this.#do(viewer, { type: "pointer", do: "up", x: -1, y: -1, button, buttons: 0, clicks: 0 });
   }
 
+  readonly #panes = () => new Map([...this.#viewers.values()].flatMap(({ pane, wire, uses, hidden }) => wire && uses && !hidden
+    ? [[pane, (why: Extract<Answer, { type: "failed" }>): void => { for (const one of this.#viewers.values()) if (one.pane === pane && one.uses) one.wire?.send(JSON.stringify(why)); }] as const] : []));
+
   /** One screencast feeds every active viewer of a page. Keep the sharper stream
    * while anyone can use it. Each slower viewer still has its own pacing window. */
   #looked(): void {
+    this.pages.shows?.(this.#panes);
     if (!this.pages.looked) return;
     const active = new Set<string>(), congested = new Set<string>();
     for (const { pane, wire, uses, waits, hidden } of this.#viewers.values()) {

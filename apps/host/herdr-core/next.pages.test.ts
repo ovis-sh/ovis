@@ -24,7 +24,9 @@ afterEach(() => {
 it("shows and drives the page beside a pane that went to another workspace, which the host knows by another id than the screens", async () => {
   writeFileSync(join(folder, "next-moved.json"), JSON.stringify([{ id: "w1:p1", own: "w2:p5", terminal: "t1" }]));
   const asked: string[] = [], done: [string, string][] = [], words: string[] = [];
+  let seen: () => ReadonlyMap<string, unknown> = () => new Map();
   const pages: Pages = {
+    shows: (panes) => { seen = panes; },
     of: (pane) => { asked.push(pane); return pane === "w2:p5" ? { id: "bp_1", held: false, picture: null, page: { url: "https://example.com/", title: "Shop", loading: false, back: false, forward: false, taken: false, driven: false } } : null; },
     does: async (pane, deed) => { done.push([pane, deed.type]); return undefined; },
     gives: async (pane, file) => { done.push([pane, file]); return true; },
@@ -41,6 +43,7 @@ it("shows and drives the page beside a pane that went to another workspace, whic
     for (const word of [{ type: "reload" }, { type: "files", file: "its field", files: [] }]) wired.message(JSON.stringify(word));
     for (let turn = 0; turn < 50 && done.length < 2; turn++) await Promise.resolve();
     expect([[...new Set(asked)], done]).toEqual([["w2:p5"], [["w2:p5", "reload"], ["w2:p5", "its field"]]]);
+    expect([...seen().keys()]).toEqual(["w2:p5"]);
     wired.close(1000);
   } finally { await next.stop(); }
 });

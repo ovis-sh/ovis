@@ -340,6 +340,11 @@ export class BrowserPanels {
     return id;
   }
 
+  /** The same for one that has its ID from the server before this one, and had its place there. */
+  keeps(id: string): void {
+    this.reserved.add(id);
+  }
+
   release(id: string): void {
     this.reserved.delete(id);
   }

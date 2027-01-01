@@ -1,0 +1,119 @@
+/**
+ * What is written down of the pages beside the panes (browser-control.ts), in `browser-pages.json`: where each was last and whose it
+ * is, so that the next server can open it again once somebody looks (`BrowserControls.shows`). Nothing of what stood in one is there,
+ * nor the key of an agent. A page in an empty profile of its own, and one in the person's own Chrome, is never in it.
+ */
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { controlUrl, type ControlAgent } from "../../../../packages/protocol/browser-control.ts";
+import { BROWSER_PANEL_ID } from "../../../../packages/protocol/browser-panel.ts";
+import { isJsonObject } from "../../platform/http.ts";
+import { damagedCopy, readStateDocument, writeStateDocument } from "../../platform/state-document.ts";
+
+export const BROWSER_PAGES_FILE = "browser-pages.json";
+const FILE_VERSION = 1;
+/** One that only goes from address to address is written down so often at most. */
+const MOVES_MS = 1_000;
+
+export interface KeptPage {
+  /** of its panel, or the one that it is to have */
+  readonly id: string;
+  /** where the page itself was last, whatever window stood in front of it */
+  readonly url: string;
+  /** the pane that it was beside: without a terminal ID nobody could tell that one again */
+  readonly agent: ControlAgent & { readonly terminal_id: string };
+  /** the herdr that had that pane: another one may give its terminal ID to another pane */
+  readonly lifetime?: string | undefined;
+  readonly kind?: string | undefined;
+  /** the conversation that alone goes on in it, unless a person had `opened` it */
+  readonly conversation: string | null;
+  /** a person had it, and no agent may see it or do anything there */
+  readonly taken: boolean;
+  readonly opened: boolean;
+  /** the panels name it */
+  readonly listed: boolean;
+  /** when a person chose it among those beside its pane, by a count; 0 where they did not */
+  readonly chosen: number;
+}
+
+const text = (value: unknown): value is string => typeof value === "string" && value !== "";
+
+function keptPage(value: unknown): KeptPage | null {
+  if (!isJsonObject(value)) return null;
+  const { id, agent, lifetime, kind, conversation, taken, opened, listed, chosen } = value, url = controlUrl(value["url"]);
+  if (!text(id) || !BROWSER_PANEL_ID.test(id) || url === null || !isJsonObject(agent)) return null;
+  const { tab_id, pane_id, terminal_id } = agent;
+  if (!text(tab_id) || !text(pane_id) || !text(terminal_id) || (lifetime !== undefined && !text(lifetime)) || (kind !== undefined && !text(kind)) || (conversation !== null && !text(conversation))) return null;
+  if (typeof taken !== "boolean" || typeof opened !== "boolean" || typeof listed !== "boolean" || typeof chosen !== "number" || !Number.isSafeInteger(chosen) || chosen < 0) return null;
+  return { id, url, agent: { tab_id, pane_id, terminal_id }, ...lifetime !== undefined && { lifetime }, ...kind !== undefined && { kind }, conversation, taken, opened, listed, chosen };
+}
+
+export class KeptPages {
+  private readonly path: string;
+  /** a newer Ovis's file, or one that cannot be read: it is never written */
+  private readOnly = false;
+  private damaged = false;
+  /** what the file holds, as far as this server knows, with the addresses and without */
+  private written = "[]";
+  private whose = "[]";
+  private late: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(stateDir: string) { this.path = join(stateDir, BROWSER_PAGES_FILE); }
+
+  load(): KeptPage[] {
+    let read: ReturnType<typeof readStateDocument>;
+    try { read = readStateDocument(this.path); } catch (error) {
+      this.readOnly = true;
+      console.error(`Cannot read ${this.path} (${(error as NodeJS.ErrnoException).code ?? "error"}); no web page is opened again, and none is written down`);
+      return [];
+    }
+    if (read.kind === "missing") return [];
+    const document = read.kind === "json" && isJsonObject(read.value) ? read.value : null, version = document?.["v"];
+    if (typeof version === "number" && version > FILE_VERSION) {
+      this.readOnly = true;
+      console.error(`${this.path} was written by a newer Ovis; no web page is opened again, and that file is left as it is`);
+      return [];
+    }
+    const rows = version === FILE_VERSION && Array.isArray(document?.["pages"]) ? document["pages"] as unknown[] : null, pages = new Map<string, KeptPage>();
+    this.damaged = rows === null;
+    for (const row of rows ?? []) {
+      const page = keptPage(row);
+      if (page === null || pages.has(page.id)) this.damaged = true;
+      else pages.set(page.id, page);
+    }
+    if (this.damaged) console.error(`${this.path} is not a list of web pages; the next change keeps it as ${damagedCopy(this.path)}`);
+    else this.knows([...pages.values()]);
+    return [...pages.values()];
+  }
+
+  private knows(pages: readonly KeptPage[]): void {
+    this.written = JSON.stringify(pages);
+    this.whose = JSON.stringify(pages.map((page) => ({ ...page, url: "" })));
+  }
+
+  /** Writes down that these are all: at once, or where they have only gone elsewhere, a moment later with what `all` has by then. */
+  save(all: () => readonly KeptPage[], now = false): void {
+    if (this.readOnly) return;
+    const pages = all();
+    if (JSON.stringify(pages) === this.written) return;
+    if (!now && JSON.stringify(pages.map((page) => ({ ...page, url: "" }))) === this.whose) {
+      this.late ??= setTimeout(() => { this.late = undefined; this.save(all, true); }, MOVES_MS).unref();
+      return;
+    }
+    this.stop();
+    try {
+      writeStateDocument(this.path, JSON.stringify({ v: FILE_VERSION, pages }), this.damaged);
+      this.damaged = false;
+      this.knows(pages);
+    } catch (error) {
+      console.warn(`Could not save ${this.path}: ${error instanceof Error ? error.message : String(error)}`);
+      // what it says may be old: an agent could go on in a page that a person has taken since
+      if (!this.damaged) try { rmSync(this.path, { force: true }); this.knows([]); } catch { /* the next change tries again */ }
+    }
+  }
+
+  stop(): void {
+    clearTimeout(this.late);
+    this.late = undefined;
+  }
+}
