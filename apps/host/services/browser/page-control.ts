@@ -23,8 +23,10 @@ export interface Control extends InPane {
   driven: boolean;
   /** it was opened again, of the server before this one */
   readonly reopened?: true | undefined;
-  /** the last address of a web page that it had, or is to have at first; null for that of a file, which would be saved once more */
+  /** the last address of a web page that it had, or is to have at first */
   address: string | null;
+  /** that address leads to a file, and the page has come to none: to go there again would save it once more */
+  file?: boolean | undefined;
   /** whether the panels name it: not a page that a person opened, before they gave it back */
   listed: boolean;
   startedAt: number;

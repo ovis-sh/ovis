@@ -22,6 +22,8 @@ export interface KeptPage {
   readonly id: string;
   /** where the page itself was last, whatever window stood in front of it */
   readonly url: string;
+  /** that leads to a file, which it is not to save again: the page was empty */
+  readonly file?: true | undefined;
   /** the pane that it was beside: without a terminal ID nobody could tell that one again */
   readonly agent: ControlAgent & { readonly terminal_id: string };
   /** the herdr that had that pane: another one may give its terminal ID to another pane */
@@ -45,12 +47,12 @@ const text = (value: unknown): value is string => typeof value === "string" && v
 
 function keptPage(value: unknown): KeptPage | null {
   if (!isJsonObject(value)) return null;
-  const { id, agent, lifetime, kind, conversation, taken, until, opened, listed, chosen } = value, url = controlUrl(value["url"]);
+  const { id, agent, file, lifetime, kind, conversation, taken, until, opened, listed, chosen } = value, url = controlUrl(value["url"]);
   if (!text(id) || !BROWSER_PANEL_ID.test(id) || url === null || !isJsonObject(agent)) return null;
   const { tab_id, pane_id, terminal_id } = agent;
-  if (!text(tab_id) || !text(pane_id) || !text(terminal_id) || (lifetime !== undefined && !text(lifetime)) || (kind !== undefined && !text(kind)) || (conversation !== null && !text(conversation))) return null;
+  if (!text(tab_id) || !text(pane_id) || !text(terminal_id) || (file !== undefined && file !== true) || (lifetime !== undefined && !text(lifetime)) || (kind !== undefined && !text(kind)) || (conversation !== null && !text(conversation))) return null;
   if ((until !== undefined && (typeof until !== "number" || !Number.isFinite(until))) || typeof taken !== "boolean" || typeof opened !== "boolean" || typeof listed !== "boolean" || typeof chosen !== "number" || !Number.isSafeInteger(chosen) || chosen < 0) return null;
-  return { id, url, agent: { tab_id, pane_id, terminal_id }, ...lifetime !== undefined && { lifetime }, ...kind !== undefined && { kind }, conversation, taken, ...until !== undefined && { until }, opened, listed, chosen };
+  return { id, url, ...file && { file }, agent: { tab_id, pane_id, terminal_id }, ...lifetime !== undefined && { lifetime }, ...kind !== undefined && { kind }, conversation, taken, ...until !== undefined && { until }, opened, listed, chosen };
 }
 /** All but what may be written a moment later. */
 const whose = (pages: readonly KeptPage[]): string => JSON.stringify(pages.map((page) => ({ ...page, url: "" })));

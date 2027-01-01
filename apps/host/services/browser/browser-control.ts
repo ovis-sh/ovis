@@ -193,16 +193,15 @@ export class BrowserControls implements PanelPages {
   shows(panes: () => ReadonlyMap<string, (error: unknown) => void>): void { this.sleeps.shows(panes); }
 
   /** Opens a page of the server before this one where it was. Whose it was, it is from the beginning. */
-  private async reopens({ id, url, agent, lifetime, kind, conversation, opened, listed, chosen, taken, until = 0 }: KeptPage): Promise<void> {
+  private async reopens({ id, url, file, agent, lifetime, kind, conversation, opened, listed, chosen, taken, until = 0 }: KeptPage): Promise<void> {
     const held = taken ? Infinity : until > this.now() ? until : 0;
-    const control = this.keep(id, { agent, kind, conversation, lifetime, named: null, rosterSeen: true }, { reopened: true, address: url, opened: opened ? url : null, driven: !opened, listed, chosen, ...held > 0 && { holder: "person", personUntil: held } });
+    const control = this.keep(id, { agent, kind, conversation, lifetime, named: null, rosterSeen: true }, { reopened: true, address: url, file, opened: opened ? url : null, driven: !opened, listed, chosen, ...held > 0 && { holder: "person", personUntil: held } });
     if (held > 0) this.lapses(control);
     const page = await this.open(control);
     page.tells({ kind: "reopened" });
     // they may have said meanwhile where else it is to go
-    const stop = control.inflight = new AbortController();
-    await page.navigate(control.address ?? url, stop.signal).catch((error: unknown) => { if (error instanceof IsFile) control.address = null; });
-    if (control.inflight === stop) control.inflight = null;
+    // nothing that an agent does: it goes on as a person takes the page
+    if (!file || control.address !== url) await page.navigate(control.address ?? url).catch((error: unknown) => { control.file = error instanceof IsFile; });
   }
 
   /** Which pages somebody looks at by now, by their controls: of one that is far away pictures come for them alone. */
@@ -368,7 +367,7 @@ export class BrowserControls implements PanelPages {
         act.ends("done");
       } catch (error) {
         kept = chrome !== undefined && isKept(error);
-        if (error instanceof IsFile) control.address = null;
+        control.file = error instanceof IsFile;
         // the page says why itself (a dev server not up yet): the control stands
         act.ends("failed", "unloaded");
       }
@@ -680,8 +679,6 @@ export class BrowserControls implements PanelPages {
     control.going?.ends("stopped");
     control.inflight?.abort();
     if (control.personUntil !== Infinity) control.personUntil = until;
-    // whose it is has to be known, also of one that has come to no page
-    if (taken(control) && control.listed && !this.panelLeft(control)) control.address ??= this.options.panels.get(control.panelId).url;
     this.lapses(control);
     this.changed(control.panelId);
   }

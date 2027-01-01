@@ -10,10 +10,13 @@ import { BrowserPanelRefused, type BrowserPanels } from "./browser-panels.ts";
 import { agentIn, type InPane, sameAgent } from "./in-pane.ts";
 import { type KeptPage, KeptPages } from "./kept-pages.ts";
 import { type Control, sameHerdr } from "./page-control.ts";
+import type { PageNote } from "./page-notes.ts";
 
 /** As a PC stops Ovis it may stop the browser first: a page whose browser has ended stays written down for so long. */
 const GOES_TOO_MS = 10_000;
 
+/** What a page says that has come to a file. */
+const SAVES: ReadonlySet<string | undefined> = new Set<PageNote["kind"]>(["saving", "saved", "unsaved", "large"]);
 /** By the pane that somebody looks at, who is told that a page could not be opened there. */
 type Seen = ReadonlyMap<string, (error: unknown) => void>;
 
@@ -107,17 +110,20 @@ export class SleepingPages {
     let roster: SessionSnapshot | null | undefined;
     while (!this.stopped && !gone?.aborted) {
       const wakes = this.wakes.get(id), page = this.page(id);
-      // another start was faster, and what that has is not the one that this one asked for
-      if (!page && slept && isIts(slept) && this.open.get(id)?.reopened === undefined && this.open.has(id)) throw new BrowserPanelRefused("browser_control_ended");
-      if (!page || this.taken(id) || !isIts(page)) return;
+      if (!page || this.taken(id) || !isIts(page)) break;
       // where that one has no browser it is tried for this one
       if (wakes) await waits(wakes).catch((error: unknown) => { if (wakes.over) throw error; });
       else if (!roster) {
         // read now: the kept one may be that of the herdr before
         roster = await this.reads?.().catch(() => undefined) ?? this.local()?.snapshot;
-        if (!roster) return;
-      } else return this.paneWas(page, roster) ? waits(this.wake(page)) : undefined;
+        if (!roster) break;
+      } else {
+        if (this.paneWas(page, roster)) await waits(this.wake(page));
+        break;
+      }
     }
+    // another start was faster, and what that has is not the one that this one asked for
+    if (slept && isIts(slept) && !this.page(id) && this.open.has(id) && !this.open.get(id)!.reopened) throw new BrowserPanelRefused("browser_control_ended");
   }
 
   /** The browser of that one has ended, and this server may be about to: it `ends`, and has its place until that is known. */
@@ -152,12 +158,14 @@ export class SleepingPages {
 
   private written(control: Control): KeptPage | undefined {
     const { panelId: id, agent: { tab_id, pane_id, terminal_id }, kind, conversation, opened, driven, listed, chosen, fresh, own, page, holder, personUntil } = control;
-    const url = control.address = controlUrl(page?.tabs()[0]?.url()) ?? control.address ?? opened;
+    const there = controlUrl(page?.tabs()[0]?.url()), url = control.address = there ?? control.address ?? opened, isTaken = personUntil === Infinity;
+    // that a person has such a page is to be known all the same
+    const file = control.file = there === null && (control.file === true || SAVES.has(page?.note()?.kind));
     // not that of the roster by now: it may be another herdr's, in which a person has the page still
     const lifetime = control.lifetime ??= this.local()?.snapshot?.herdr_lifetime;
-    if (fresh || own !== undefined || !terminal_id || url === null) return undefined;
+    if (fresh || own !== undefined || !terminal_id || url === null || (file && !isTaken)) return undefined;
     return {
-      id, url, agent: { tab_id, pane_id, terminal_id }, ...lifetime !== undefined && { lifetime }, ...kind !== undefined && { kind }, conversation, taken: personUntil === Infinity,
+      id, url, ...file && { file }, agent: { tab_id, pane_id, terminal_id }, ...lifetime !== undefined && { lifetime }, ...kind !== undefined && { kind }, conversation, taken: isTaken,
       // in steps, so that not every key they press is written down
       ...holder === "person" && personUntil !== Infinity && { until: Math.ceil(personUntil / PERSON_HOLD_MS) * PERSON_HOLD_MS }, opened: opened !== null && !driven, listed, chosen,
     };
