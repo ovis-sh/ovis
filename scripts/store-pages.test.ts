@@ -298,10 +298,13 @@ describe("the Google Play page against a stand-in Google Play", () => {
     expect(broken.calls.some((call) => call.includes(":commit"))).toBe(false);
     const refused = await run({ ...old(), commit: json({ error: { message: "changesNotSentForReview" } }, 400) });
     expect(refused.error?.message).toContain("Nothing was committed");
+    // what an account with release rights alone is told
+    const forbidden = await run({ ...old(), commit: json({ error: { code: 403, message: "The caller does not have permission", status: "PERMISSION_DENIED" } }, 403) });
+    expect(forbidden.error?.message).toContain("give it Manage store presence for this app");
     const { "ko-KR": _, ...rest } = old().pages;
     const missing = await run({ pages: rest });
     expect(missing.error?.message).toContain("no page in ko-KR");
-    for (const { calls } of [broken, refused, missing]) expect(calls.at(-1)).toBe("DELETE /edits/e1");
+    for (const { calls } of [broken, refused, forbidden, missing]) expect(calls.at(-1)).toBe("DELETE /edits/e1");
   });
 });
 
