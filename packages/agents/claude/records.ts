@@ -163,7 +163,8 @@ function tell(line: Json): Told[] {
       const before = handed.get(name);
       return reported(name, report, hand(name, { ...before && (before.text ?? report) === report && before, text: report }));
     }
-    if (line["isMeta"]) return [];
+    // what it says to itself: a scheduled prompt that it took from its queue is read so, after a dequeue that names nothing
+    if (line["isMeta"]) return line["type"] === "user" && text.trim() ? [{ type: "queued", at, text: unpasted(text).trim(), out: true, taken: true }] : [];
     // only what begins a turn says how much may be done in it: not `/model`, nor a command of the person's own
     const during = line["type"] !== "user" || typeof line["permissionMode"] !== "string";
     const user = (words: string): Told[] => words.trim() || held.pictures ? [{ type: "user", at, text: words.trim(), files: [], ...held, ...during && { during } }] : [];
@@ -179,8 +180,7 @@ function tell(line: Json): Told[] {
     if (!origin && /^\s*<bash-input>/.test(text)) return user(`! ${tagged("bash-input")}`);
     if (!origin && /^\s*<(?:bash|local-command)-std(?:out|err)>/.test(text)) return answered(text);
     if (!origin && blocks.length === 1 && /^\[Request interrupted by user[^\]]*\]$/.test(text)) return [...note(text.slice(1, -1), { of: "stop" }), { type: "over" }];
-    // a long paste stands in tags for the model, and without them on the screen
-    return user(text.replace(/<pasted_content id="([^"]+)">\r?\n([\s\S]*?)\r?\n<\/pasted_content id="\1">/g, "$2"));
+    return user(unpasted(text));
   };
   if (line["isSidechain"]) return [];
   const content = line["message"]?.content;
@@ -417,3 +417,6 @@ export const records: Records = {
     }
   },
 };
+
+/** A long paste stands in tags for the model, and without them on the screen. */
+const unpasted = (text: string): string => text.replace(/<pasted_content id="([^"]+)">\r?\n([\s\S]*?)\r?\n<\/pasted_content id="\1">/g, "$2");

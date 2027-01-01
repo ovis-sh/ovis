@@ -252,6 +252,21 @@ it("knows which of a person's words Claude has not read yet, and which tools hav
   expect(await left(out("two"), taken)).toEqual([]);
 });
 
+it("takes a scheduled prompt out of the queue once Claude reads it, though notices still wait there and its dequeue names nothing", async () => {
+  const file = join(folder, `${crypto.randomUUID()}.jsonl`), waits = async (...lines: Json[]): Promise<string[]> => { appendFileSync(file, lines.map((value) => `${JSON.stringify(value)}\n`).join("")); return (await records.work!(file)).queue(); };
+  const taken = { ...queued(""), operation: "dequeue", content: undefined }, check = "Check the roster (every 30 min).", fired = line({ type: "system", subtype: "scheduled_task_fire", content: "Running scheduled task (Jan 1 2:57am)" });
+  const scheduled = user(check, { isMeta: true, promptSource: "system", turnOrigin: "scheduled", permissionMode: "auto" });
+  expect(await waits(user("go", { promptSource: "typed", permissionMode: "default" }), queued(notice('Agent "x" finished', "ok")), queued(notice('Agent "y" finished', "ok")), queued(check), fired)).toEqual([check]);
+  // Claude takes it first, then reads it as words of its own; the notices still wait
+  expect(await waits(taken, scheduled)).toEqual([]);
+  // it fires again half an hour later, and once more it is read
+  expect(await waits(queued(check), fired, taken, scheduled)).toEqual([]);
+  // what a person typed meanwhile still waits: words of its own to itself that are no queued ones take nothing out, and count nothing
+  expect(await waits(queued("and the tests"), user("Another Claude session sent a message", { isMeta: true }))).toEqual(["and the tests"]);
+  expect(await waits(taken, taken)).toEqual(["and the tests"]);
+  expect(await waits(taken)).toEqual([]);
+});
+
 it("tells how much shorter a conversation became, where its record says it", async () => {
   const boundary = (more: Json): Json => line({ type: "system", subtype: "compact_boundary", content: "Conversation compacted", compactMetadata: { trigger: "auto", ...more } }), summary = (uuid: string): Json => user("The gist", { uuid, isCompactSummary: true });
   expect((await shown(boundary({ preTokens: 371_576, postTokens: 18_093, preservedSegment: { anchorUuid: "s1" } }), user("between", { isMeta: true }), summary("s1"), boundary({ preTokens: 160_000 }), summary("s2"))).notes)

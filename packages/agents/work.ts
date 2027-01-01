@@ -147,7 +147,7 @@ export class Work {
     else if (item.type === "wakes") { this.#wakes = item.at; this.#rings = item.at ?? 0; }
     else if (item.type === "schedule") { if (item.off) this.#schedules.delete(item.id); else this.#schedules.set(item.id, item.at); }
     else if (item.type === "queued") {
-      this.#waiting = Math.max(0, this.#waiting + (item.out ? -1 : 1));
+      if (!item.taken) this.#waiting = Math.max(0, this.#waiting + (item.out ? -1 : 1));
       if (item.text !== null) if (item.out) this.#read(item.text); else this.#queue.push({ text: item.text, began: item.at });
       if (this.#waiting === 0) this.#queue = [];
     }
