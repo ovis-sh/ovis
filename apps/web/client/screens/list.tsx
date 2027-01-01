@@ -50,7 +50,7 @@ const useCollie = later(() => import("./collie.tsx"));
 const OPENS = "hover:bg-row-hover aria-[current]:bg-row aria-[current]:font-semibold aria-[current]:text-strong";
 
 /** The workspaces of every PC with their worktrees, and below them every agent. `chosen` is the one beside it that somebody is in, `front` that of the address, and `hide` folds the list away. */
-export function List({ pcs: all, stand, outbox, drafts, read, chosen, front, covered, hide, newSpace }: ScreenProps & { stand: Standing; chosen?: string | undefined; front?: string | undefined; hide?: (() => void) | undefined; newSpace: NewSpace }) {
+export function List({ pcs: all, stand, outbox, drafts, read, chosen, front, covered, pending, hide, newSpace }: ScreenProps & { stand: Standing; chosen?: string | undefined; front?: string | undefined; hide?: (() => void) | undefined; newSpace: NewSpace }) {
   const pcs = shownOf(all), own = ownOf(all);
   // nobody knows what an agent does on a PC that is off
   const panesOf = (pc: PcView, workspace: Workspace): Pane[] => panesNow(pc, workspace).map((pane) => isAway(all, pc) ? { ...pane, status: "idle", failed: false, background: false, backgroundCount: undefined, since: undefined, context: undefined, plan: undefined, notes: undefined } : stand.get(`${pc.address}|${pane.id}`)!.shown);
@@ -207,6 +207,7 @@ export function List({ pcs: all, stand, outbox, drafts, read, chosen, front, cov
           {wanted && <Clear act={() => { field.current?.focus(); setWanted(""); }} />}
         </label>
         {grown && tree === "alone" && <><grown.Waits places={everyone.filter((place) => groupOf(place) === "blocked")} /><Arrange order={grown.orderIn(tree, order)} arrange={(change) => { reorder({ ...order, ...change }); free(); }} /></>}
+        {pending && <pending.Toggle phone />}
         {plus}
         {hides}
       </div>

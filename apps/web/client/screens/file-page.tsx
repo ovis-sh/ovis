@@ -28,7 +28,7 @@ function homeOf(pc: PcView, path: string): Pane {
 
 /** A file in a page of its own, as a link of the earlier client names one (earlier-link.ts): by its PC and its path alone. Each has a pane of its own to go back to. */
 export const FilePage = (given: ScreenProps) => <Page key={`${given.at["pc"]}|${placed(fileIn(given.path.slice(given.at["pc"]!.length + 1))).path}`} {...given} />;
-function Page({ pcs, at, path: own, covered }: ScreenProps) {
+function Page({ pcs, at, path: own, covered, pending }: ScreenProps) {
   // as a box is named, with what a text called the file behind it
   const pc = pcs.find(({ address }) => address === at["pc"]), boxes = useBoxes(), why = useAway(), file = own.slice(at["pc"]!.length + 1), { path } = placed(fileIn(file)), held = useRef<string>(undefined);
   // as long as that pane is there it stays the same one, wherever it goes
@@ -37,10 +37,10 @@ function Page({ pcs, at, path: own, covered }: ScreenProps) {
   const narrow = useNarrow(), workspace = pc && pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id));
   const address = at["pc"]!, linkFor = useCallback((at: string): string => `${HOME}${address}/${at}`, [address]);
   const read = new URLSearchParams({ read: fileIn(file) });
-  if (!pc || !pane || !boxes) return <main className="grid h-full place-items-center bg-panel p-8 text-center text-dim">{pane ? <Awaited part={useBoxes} /> : <span><None pcs={pcs} pc={pc} />{/* its Ovis is from before these screens, and shows the file in its own */ pc?.connection === "update" && why && <> <why.Older pc={pc} earlier={`${today(pc.address)}&${read}`} opens={read} /></>}</span>}</main>;
+  if (!pc || !pane || !boxes) return <main className="relative grid h-full place-items-center bg-panel p-8 text-center text-dim">{pending && <span className="absolute top-1 right-2"><pending.Toggle /></span>}{pane ? <Awaited part={useBoxes} /> : <span><None pcs={pcs} pc={pc} />{/* its Ovis is from before these screens, and shows the file in its own */ pc?.connection === "update" && why && <> <why.Older pc={pc} earlier={`${today(pc.address)}&${read}`} opens={read} /></>}</span>}</main>;
   return <Whose address={pc.address}><main {...awayAt(pc.address)} className="h-full min-w-0 bg-panel wide:pt-safe"><boxes.Box pc={pc} pane={pane} at={file} covered={covered} ends={{
     before: <a className={`back ${TOOL}`} href={cameFrom() ?? (pane.id ? linkTo(pc, pane.id) : `${HOME}/`)} aria-label={t.back} title={t.back}><ChevronLeft size={20} /></a>,
-    after: !narrow && workspace && <boxes.ToSide pc={pc} pane={pane} workspace={workspace.id} at={file} covered={covered} />,
+    after: !narrow && <>{pending && <pending.Toggle />}{workspace && <boxes.ToSide pc={pc} pane={pane} workspace={workspace.id} at={file} covered={covered} />}</>,
     linkFor, show: (at) => { if (!covered) go(linkFor(at), true); },
   }} /></main></Whose>;
 }

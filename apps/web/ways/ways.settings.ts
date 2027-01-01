@@ -267,6 +267,36 @@ export const SETTINGS_WAYS: Ways = {
     await page.keyboard.press("Enter");
     ok((await leaves(page, pc)).includes("composer_pick"));
   } },
+  "the panel of who waits is told by the names of what is in it, also beside a pane of another PC, but nothing of an agent there": { ...DESKTOP, async walk({ page, pc, pcs, open }) {
+    const panel = page.getByRole("complementary", { name: "Pending" }), toggle = page.locator("main.pane").getByRole("button", { name: /^Pending/ });
+    pc.gone("question:q1");
+    pcs.get("mini")!.change("flag", { status: "done", since: Date.now() });
+    await page.addInitScript(telling);
+    await open("/pane/log");
+    await see(toggle);
+    await leaves(page, pc);
+    await toggle.click();
+    await see(panel.getByText("--retry 옵션"));
+    deepEqual(await leaves(page, pc), ["pending_open"]);
+    await panel.getByRole("checkbox", { name: "Keep until I close it" }).check();
+    deepEqual(await leaves(page, pc), ["pending_keep"]);
+    await panel.getByRole("button", { name: "Done with 내보내기 버튼" }).click();
+    deepEqual(await leaves(page, pc), ["pending_done"]);
+    await panel.getByText("결제 중복 막기").click();
+    await page.waitForURL(/\/pane\/pay/);
+    deepEqual(await leaves(page, pc), ["pending_agent"]);
+    // to the other PC, and done with it there
+    await panel.getByText("--retry 옵션").click();
+    await page.waitForURL(/\/pc\/mini\/pane\/flag/);
+    await panel.getByRole("button", { name: "Done with --retry 옵션" }).click();
+    deepEqual(await leaves(page, pc), []);
+    // what closes it has no name, and what opens it is this page's own
+    await panel.getByRole("button", { name: "Close pending" }).click();
+    deepEqual(await leaves(page, pc), []);
+    await toggle.click();
+    await see(panel);
+    deepEqual(await leaves(page, pc), ["pending_open"]);
+  } },
   "the small window of the desktop app tells what is done in it as done on a computer, and nothing before somebody has it before them": { ...DESKTOP, size: { width: 360, height: 480 }, async walk({ page, pc, open }) {
     // as the app hands itself to that page (apps/desktop/src/preload.ts), which it keeps out of sight
     await page.addInitScript(() => {

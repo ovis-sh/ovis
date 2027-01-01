@@ -26,6 +26,8 @@ export const CONTROLS = {
   // the list of work and of the agents, with what puts them in order
   list: ["agent", "all_pcs", "fold", "folded_row", "folded_search", "helpers", "manage_pcs", "menu", "new", "page", "pc", "resize", "resize_agents", "waiting", "workspace"],
   sort: ["activity", "name", "reverse", "state", "waiting", "within", "workspace"],
+  // the panel of who waits
+  pending: ["agent", "done", "keep", "open", "resize"],
   // the menus of a workspace, an agent and a PC
   workspace: ["close", "close_group", "delete_worktree", "new_worktree", "open_worktree", "rename"],
   agent: ["close_picked", "mute"],
@@ -49,7 +51,7 @@ export const CONTROLS = {
   card: ["answer", "back", "key", "own_words", "submit", "type", "whole"],
   ask: ["no", "sign_in", "yes"],
   // the alert in the open app, and the line over all screens
-  note: ["answer"],
+  note: ["answer", "others"],
   notice: ["install", "open", "reload", "turn_on"],
   // files and folders, what changed in them, web pages and the browser that an agent has
   file: ["beside", "choose", "close_all", "close_tab", "conflict", "contents", "copy_all", "copy_link", "copy_path", "download", "edit", "large", "open_alone", "open_raw", "pdf_link", "read", "reload", "run_scripts", "source", "tab", "wrap"],

@@ -26,9 +26,10 @@ import icon from "../icon.png?no-inline";
 import { useAwake } from "../awake.ts";
 import { Mark, matching, NoticePlace, type NoticePlaces, SMALL, TO_ACTS, TO_NOTE, TO_TWO, TOOL, useNarrow, useRoomy, useUpdates } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { beginsFor, faceOf, halts, isAway, isHeld, isOn, isShell, lastLooked, linkTo, linkToNew, ownOf, paneOf, placeAt, seenWith, tabsOf, waitingAfter, wasShell, workspacesOf } from "../pcs.ts";
+import { beginsFor, faceOf, halts, isAway, isHeld, isOn, isShell, lastLooked, linkTo, linkToNew, ownOf, paneOf, placeAt, rowOf, seenWith, tabsOf, waitingAfter, wasShell, workspacesOf } from "../pcs.ts";
 import { type Asked, pullChoices, PullFoot, useOpens } from "../pull.tsx";
 import { standOf } from "../read.ts";
+import { keeps } from "../pending-open.ts";
 import { Restarted } from "../restarted.tsx";
 import { settings, settingsVersion, subscribeSettings, touch } from "../settings.ts";
 import { countOf, isAnother } from "../run.ts";
@@ -87,7 +88,7 @@ const CAME_MS = 10_000;
 
 /** One pane, as the face its address names. */
 export function PaneScreen(props: ScreenProps) {
-  const { pcs, read, at, covered, drafts, folded, place } = props;
+  const { pcs, read, at, covered, drafts, folded, place, pending } = props;
   const address = at["pc"]!;
   const pc = pcs.find((pc) => pc.address === address), pane = pc && paneOf(pc, at["pane"]!);
   /** Collie has a chat and nothing else: no terminal, no files of a project, and no workspace whose tabs could stand over it. */
@@ -117,7 +118,12 @@ export function PaneScreen(props: ScreenProps) {
   const ends = useCallback((ask: (() => boolean) | null): void => { inSight.current = ask; if (ask) seesEnd.current(); }, []);
   useEffect(() => {
     const place = its && itsPlace;
-    const add = (): void => { if (place && done && !covered && !isOver() && inSight.current?.()) read.add(place, its); };
+    // where somebody wants to say themselves when they are done with one, to look is not enough (pending.tsx)
+    const add = (): void => {
+      if (!place || !done || covered || isOver() || !inSight.current?.()) return;
+      const row = keeps() ? rowOf(pcs, itsPc!.address, its) : undefined;
+      if (row === undefined) read.add(place, its); else pending?.saw(row, its);
+    };
     const use = (): void => { if (place && done) touched.current = { place, since: its.since, at: Date.now() }; add(); };
     const look = (): void => {
       if (!place || covered || isOver() || !inFront()) { came.current = undefined; return; }
@@ -241,6 +247,7 @@ export function PaneScreen(props: ScreenProps) {
       ...collie && talks && isOn(pc) && !pc.watch ? talks.choicesFor(pane, (what) => setDoes({ of: `${address}|${pane.id}`, what })) : [],
       ...!roomy && alerts.can ? [{ icon: alerts.icon, label: t.alerts, uses: "pane_alerts" as const, hint: t.alertsNow(alerts.is), act: alerts.turn }] : [],
       // up to here as in the earlier screens, and then what is new
+      ...!roomy && pending ? [pending.choice()] : [],
       ...narrow ? changesOf : [],
       ...offered.filter(({ id }) => id !== "find"),
       ...holdsUnsent ? [{ icon: ArchiveRestore, label: t.recoverUnsent, uses: "unsent_look" as const, act: () => askUnsent(`${address}|${pane.id}`) }] : [],
@@ -269,6 +276,7 @@ export function PaneScreen(props: ScreenProps) {
             ? !isShell(address, pane) && FACES.map(({ face, icon: Icon, label }) => face !== shown && <a key={face} className={TOOL} href={linkTo(pc, pane.id, face)} data-replace {...shows("view_switch_header")} {...views(face)} aria-label={label} title={label}><Icon size={18} /></a>)
             : <>{switchOf(itsPc!, its!)}{!there && turnOf(pane, `${TOOL} @min-[38rem]:hidden`, 16)}{files && <a {...use(files.uses)} className={TOOL} href={files.href} aria-label={files.label} title={files.label} data-toggle-folder><FolderOpen size={16} /></a>}</>)}
           {talks && collie && pc && pane.earlier && !pc.watch && <talks.Talks key={`${address}|${pane.id}`} address={address} pane={pane} />}
+          {(roomy || !more) && pending && <pending.Toggle />}
           {roomy && <AlertButton {...alerts} />}</span>
           <span className={`contents ${narrow ? TO_ACTS : ""} wide:*:order-2`}>{more}</span>
         </div>

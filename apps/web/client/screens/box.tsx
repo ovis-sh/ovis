@@ -15,7 +15,7 @@ import { t } from "../words.ts";
 import { useBoxes } from "./pane.tsx";
 
 /** The box that its address names: alone on a phone, and on a PC beside its pane, whose address it then takes. */
-export function BoxScreen({ pcs, at, path, covered }: ScreenProps) {
+export function BoxScreen({ pcs, at, path, covered, pending }: ScreenProps) {
   const pc = pcs.find(({ address }) => address === at["pc"]), place = placeOf(HOME + path), boxes = useBoxes(), narrow = useNarrow();
   // a person may have the page of a pane that is gone, by which alone it is found then
   const isGone = pc?.connection === "live" && !paneOf(pc, at["pane"]!), pane = pc && (paneOf(pc, at["pane"]!) ?? (isGone && place?.at === BROWSER && showsPages(pc) ? goneOf(at["pane"]!) : undefined));
@@ -34,10 +34,10 @@ export function BoxScreen({ pcs, at, path, covered }: ScreenProps) {
     boxes.toSide(pc, beside, { pane: pane.id, at: asked.current ?? whole });
   }, [beside, boxes, large]);
   useEffect(() => { if (narrow && !covered && pc && place && whole && whole !== place.at) go(linkTo(pc, place.pane, whole), true); }, [narrow, covered, whole]);
-  if (!place || !pc || !pane || !boxes || beside) return <main className="grid h-full place-items-center bg-panel p-8 text-center text-dim">{!place ? t.gone : pc && pane ? <Awaited part={useBoxes} /> : <span><None pcs={pcs} pc={pc} /></span>}</main>;
+  if (!place || !pc || !pane || !boxes || beside) return <main className="relative grid h-full place-items-center bg-panel p-8 text-center text-dim">{pending && <span className="absolute top-1 right-2"><pending.Toggle /></span>}{!place ? t.gone : pc && pane ? <Awaited part={useBoxes} /> : <span><None pcs={pcs} pc={pc} /></span>}</main>;
   // back to what was there before: the chat, or the folder it was opened from
   const before = cameFrom() ?? (isGone ? `${HOME}/` : linkTo(pc, pane.id));
   return <Whose address={pc.address}><main {...awayAt(pc.address)} className="h-full min-w-0 bg-panel wide:pt-safe"><boxes.Box pc={pc} pane={pane} at={whole ?? place.at} covered={covered} ends={{
-    before: <a className={`back ${TOOL}`} href={before} aria-label={t.back} title={t.back}><ChevronLeft size={20} /></a>, back: () => go(before), show: (at) => { if (!covered) go(linkTo(pc, pane.id, at), true); },
+    before: <a className={`back ${TOOL}`} href={before} aria-label={t.back} title={t.back}><ChevronLeft size={20} /></a>, after: !narrow && pending && <pending.Toggle />, back: () => go(before), show: (at) => { if (!covered) go(linkTo(pc, pane.id, at), true); },
   }} /></main></Whose>;
 }

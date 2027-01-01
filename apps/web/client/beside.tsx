@@ -27,7 +27,7 @@ const usePeek = later(() => import("./peek.tsx"));
 interface StripProps { pcs: readonly PcView[]; stand: Standing; read: ReadMarks; chosen: string | undefined }
 
 /** The list beside the screen on a PC: as wide as somebody wants it, or folded to a strip of marks. Without a list the screen has all of it. */
-export function Beside({ list, toList, folded, fold, under, newSpace, children, ...strip }: StripProps & { /** The settings or new work lie over all of it: it stays in sight, and nobody gets there. */ under: boolean; /** Where there is no room beside the screen: opens the list over it, or closes it. */ toList: () => void; folded: boolean; fold: (now: boolean) => () => void; newSpace: NewSpace; /** With `hide` it has the button that folds it away. */ list: ((hide?: () => void) => ReactNode) | null; children: ReactNode }) {
+export function Beside({ list, toList, folded, fold, under, newSpace, children, aside, ...strip }: StripProps & { /** What stands on its other side. */ aside: ReactNode; /** The settings or new work lie over all of it: it stays in sight, and nobody gets there. */ under: boolean; /** Where there is no room beside the screen: opens the list over it, or closes it. */ toList: () => void; folded: boolean; fold: (now: boolean) => () => void; newSpace: NewSpace; /** With `hide` it has the button that folds it away. */ list: ((hide?: () => void) => ReactNode) | null; children: ReactNode }) {
   const [width, resize] = useSize("ovis:next-list-width", "ovis:sidebar-width");
   // on the PC of what is open beside the list
   const { pcs, chosen } = strip, on = pcAt(pcs, chosen) ?? ownOf(pcs);
@@ -52,7 +52,8 @@ export function Beside({ list, toList, folded, fold, under, newSpace, children, 
           className="relative z-10 w-0 flex-none cursor-col-resize outline-none before:absolute before:inset-y-0 before:-left-0.5 before:w-2 after:absolute after:inset-y-0 after:-left-px after:w-px hover:after:bg-line-strong focus-visible:after:bg-accent active:after:bg-accent" />
       </>)}
       {/* what stands left of it keeps clear of the notch of a phone on its side */}
-      <div className={`flex min-w-0 flex-1 flex-col ${list ? "[--beside:0px]" : ""}`}>{list && folded && !peeks && newSpace.said}<div className="min-h-0 flex-1">{children}</div></div>
+      <div data-page className={`flex min-w-0 flex-1 flex-col ${list ? "[--beside:0px]" : ""}`}>{list && folded && !peeks && newSpace.said}<div className="min-h-0 flex-1">{children}</div></div>
+      {aside}
     </div>
   );
 }

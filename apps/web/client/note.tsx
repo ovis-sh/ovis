@@ -17,6 +17,7 @@ import { linkTo, showsPages, workspacesOf } from "./pcs.ts";
 import { say } from "./spoken.tsx";
 import { awayAt, shows, use, used, wasShown } from "./used.ts";
 import { HOME, isOwn } from "./way.ts";
+import { show } from "./pending-open.ts";
 import { t } from "./card-words.ts";
 
 /** So long the line of something that needs no answer stays, once there is room for it. */
@@ -32,7 +33,7 @@ export function Note({ pcs, news, outbox }: { pcs: readonly PcView[]; news: News
   const place = useRef<HTMLDivElement>(null);
   return (
     <div ref={place} className="absolute inset-x-3 top-[calc(4rem+var(--top))] z-10 mx-auto max-w-85 wide:top-[calc(3.375rem+var(--top))] wide:max-w-99">
-      {item && <Held key={item.key} instead={() => <Gone news={news} item={item} />}><One {...{ item, news, outbox, place }} sent={item.question && answerTo(all, item.address, item.question)} pc={pcs.find(({ address }) => address === item.address)} many={pcs.length > 1} others={items.length - 1} /></Held>}
+      {item && <Held key={item.key} instead={() => <Gone news={news} item={item} />}><One {...{ item, news, outbox, place }} sent={item.question && answerTo(all, item.address, item.question)} pc={pcs.find(({ address }) => address === item.address)} many={pcs.length > 1} others={items.length - 1} leads={items.some((one, i) => i > 0 && !one.ends)} /></Held>}
     </div>
   );
 }
@@ -43,8 +44,8 @@ function Gone({ news, item: { key } }: { news: News; item: Item }) {
   return null;
 }
 
-function One({ item, sent, news, outbox, place, pc, many, others }: {
-  item: Item; sent: Sent | undefined; news: News; outbox: Outbox; place: RefObject<HTMLDivElement | null>; pc: PcView | undefined; many: boolean; others: number;
+function One({ item, sent, news, outbox, place, pc, many, others, leads }: {
+  item: Item; sent: Sent | undefined; news: News; outbox: Outbox; place: RefObject<HTMLDivElement | null>; pc: PcView | undefined; many: boolean; others: number; /** One of them stands among who waits: a terminal that ended does not. */ leads: boolean;
 }) {
   const { key, address, question } = item, pane = item.ends ? undefined : item.pane;
   const said = sent && saidOf(sent), trouble = sent && isTrouble(sent) ? sent : undefined, asks = waits(item);
@@ -96,7 +97,8 @@ function One({ item, sent, news, outbox, place, pc, many, others }: {
           <span className="min-w-0 flex-1"><b className="block truncate text-sm font-semibold text-strong">{item.pane ? item.pane.title : pc?.name || "Ovis"}</b>
             <small className="flex items-center gap-1 text-xs text-dim"><Sign size={12} className={`flex-none ${tone}`} /><span className={`${item.pane ? "flex-none" : "truncate"} ${tone}`}>{what}</span><span className="truncate">{where}</span></small></span>
         </Head>
-        {others > 0 && <span className="flex-none rounded-full bg-raised px-2 text-xs/5 text-dim">{t.others(others)}</span>}
+        {others > 0 && (leads ? <button type="button" data-own="" {...use("note_others")} className="grid min-h-11 flex-none place-items-center" onClick={() => show(true)}><span className="rounded-full bg-raised px-2 text-xs/5 text-dim hover:text-strong">{t.others(others)}</span></button>
+          : <span className="flex-none rounded-full bg-raised px-2 text-xs/5 text-dim">{t.others(others)}</span>)}
         <button type="button" className={`${TOOL} text-dim`} aria-label={t.dismiss} onClick={() => news.drop(key)}><X size={16} /></button>
       </header>
       {asks && form === "all" && <>
