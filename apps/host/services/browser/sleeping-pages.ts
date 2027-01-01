@@ -18,7 +18,7 @@ const GOES_TOO_MS = 10_000;
 type Seen = ReadonlyMap<string, (error: unknown) => void>;
 
 /** One that is being opened again: until that is done it is as it was, and then as `page` says it has become meanwhile. */
-interface Waking { page: KeptPage; done: Promise<void> }
+interface Waking { page: KeptPage; done: Promise<void>; /** another page is in its place, or none */ over?: true }
 
 export class SleepingPages {
   private readonly file: KeptPages | undefined;
@@ -63,7 +63,11 @@ export class SleepingPages {
   }
 
   /** It is there again, or another one is in its place: what is on its way is no more to sleep on. */
-  over(id: string): void { for (const before of [this.all, this.lost, this.tried, this.wakes]) before.delete(id); }
+  over(id: string): void {
+    const waking = this.wakes.get(id);
+    if (waking) waking.over = true;
+    for (const before of [this.all, this.lost, this.tried, this.wakes]) before.delete(id);
+  }
 
   /** Somebody closed it. */
   closes(id: string): void {
@@ -83,18 +87,28 @@ export class SleepingPages {
     this.wakesSeen();
   }
 
-  /** Opens that one for the agent in `pane` if that `goesOn` in it, or waits where it is on its way. Who does not waits for nothing. It fails where there is no browser, and the page sleeps on. */
-  async starts(id: string, pane: InPane, goesOn: (page: KeptPage) => boolean): Promise<void> {
+  /**
+   * Opens that one for the agent in `pane` if that `goesOn` in it, or waits where it is on its way. Who does not waits for nothing. It fails
+   * where there is no browser, and the page sleeps on, and where another page has come in its place meanwhile. Once whoever asks is `gone` nothing is waited for.
+   */
+  async starts(id: string, pane: InPane, goesOn: (page: KeptPage) => boolean, gone?: AbortSignal): Promise<void> {
+    const waits = async (waking: Waking): Promise<void> => {
+      const { promise: leaves, resolve } = Promise.withResolvers<void>();
+      gone?.addEventListener("abort", () => { resolve(); }, { once: true });
+      await Promise.race([waking.done, leaves]);
+      if (waking.over) throw new BrowserPanelRefused("browser_control_ended");
+    };
     let roster: SessionSnapshot | null | undefined;
-    while (!this.stopped) {
+    while (!this.stopped && !gone?.aborted) {
       const wakes = this.wakes.get(id), page = this.page(id);
       if (!page || this.taken(id) || !sameHerdr(page.lifetime, pane.lifetime) || !goesOn(page)) return;
-      if (wakes) await wakes.done.catch(() => undefined);
+      // where that one has no browser it is tried for this one
+      if (wakes) await waits(wakes).catch((error: unknown) => { if (wakes.over) throw error; });
       else if (!roster) {
         // read now: the kept one may be that of the herdr before
         roster = await this.reads?.().catch(() => undefined) ?? this.local()?.snapshot;
         if (!roster) return;
-      } else return this.paneWas(page, roster) ? this.wake(page) : undefined;
+      } else return this.paneWas(page, roster) ? waits(this.wake(page)) : undefined;
     }
   }
 
@@ -192,14 +206,14 @@ export class SleepingPages {
     for (const page of [...this.all.values()]) {
       if (!this.sees(page)) this.tried.delete(page.id);
       // who looks is told of it there
-      else if (!this.tried.has(page.id)) this.wake(page).catch(() => undefined);
+      else if (!this.tried.has(page.id)) this.wake(page).done.catch(() => undefined);
     }
   }
 
-  private wake(page: KeptPage): Promise<void> {
+  private wake(page: KeptPage): Waking {
     const { id } = page, opens = this.opens(page).then(() => undefined, (error: unknown) => error), waking: Waking = { page, done: opens.then((error) => { this.woke(id, waking, error); }) };
     this.wakes.set(id, waking);
-    return waking.done;
+    return waking;
   }
 
   /** It is there, or somebody has closed it, or else it sleeps on as it has become meanwhile, and may be opened the next time. */

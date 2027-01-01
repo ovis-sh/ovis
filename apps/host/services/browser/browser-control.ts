@@ -67,7 +67,7 @@ import { AgentCdp, type CdpSocket } from "./agent-cdp.ts";
 import { AgentCdpServer, type CdpConnection } from "./agent-cdp-server.ts";
 import { does as agentDoes, TAKES_MS, windowOf } from "./agent-does.ts";
 import { BrowserPanelRefused, type BrowserPanels, type PanelPages } from "./browser-panels.ts";
-import { aside } from "./chrome-cdp.ts";
+import { aside, CALL_WAIT_MS, inTime } from "./chrome-cdp.ts";
 import { type ControlledPage, NotStarted, type OpenPage, type PageView } from "./controlled-page.ts";
 import { agentIn, type InPane, inPane, sameAgent, terminalOf } from "./in-pane.ts";
 import { ActionFailed, type GoingAct, PageActs, siteOf } from "./page-acts.ts";
@@ -200,7 +200,7 @@ export class BrowserControls implements PanelPages {
     const page = await this.open(control);
     page.tells({ kind: "reopened" });
     // they may have said meanwhile where else it is to go
-    await page.go({ url: control.address ?? url }).catch(() => undefined);
+    await inTime(page.go({ url: control.address ?? url }), CALL_WAIT_MS).catch(() => undefined);
   }
 
   /** Which pages somebody looks at by now, by their controls: of one that is far away pictures come for them alone. */
@@ -325,7 +325,7 @@ export class BrowserControls implements PanelPages {
     const slept = this.sleeps.has(panelId), opener = await this.options.panels.agentPaneFor(panelId, paneId);
     const pane = await this.pane(opener ?? paneId, true);
     this.free(panelId, pane);
-    await this.sleeps.starts(panelId, pane, ({ conversation, opened, url }) => !fresh && own === false && tab === undefined && goesOn({ conversation, opened: opened ? url : null, keyHash: null, fresh }, pane));
+    await this.sleeps.starts(panelId, pane, ({ conversation, opened, url }) => !fresh && own === false && tab === undefined && goesOn({ conversation, opened: opened ? url : null, keyHash: null, fresh }, pane), gone);
     const before = this.free(panelId, pane);
     const asks = own !== false || (!fresh && before?.own !== undefined && goesOn(before, pane)), chromes = this.options.own;
     this.options.panels.asksOwn(panelId, pane.agent, asks);
@@ -349,7 +349,7 @@ export class BrowserControls implements PanelPages {
       this.end(held);
     }
     this.unchosen(pane.agent);
-    const control = this.keep(panelId, pane, { fresh, own: chrome, of: tab, keyHash: hash(key), driven: true }), admitted = { turn: control.turn, keyHash: control.keyHash };
+    const control = this.keep(panelId, pane, { fresh, own: chrome, of: tab, keyHash: hash(key), driven: true, address: panel.url }), admitted = { turn: control.turn, keyHash: control.keyHash };
     const page = await this.open(control);
     // they may have paused that browser as the page came there, and nobody has the key yet
     if (chrome !== undefined && control.turn !== admitted.turn && control.holder === "agent") {

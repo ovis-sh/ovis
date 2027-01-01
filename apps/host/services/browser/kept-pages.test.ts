@@ -22,7 +22,7 @@ const file = (dir: string): string => join(dir, BROWSER_PAGES_FILE);
 const kept = (dir: string): KeptPage[] => existsSync(file(dir)) ? (JSON.parse(readFileSync(file(dir), "utf8")) as { pages: KeptPage[] }).pages : [];
 
 /** A server on the state folder `dir`: the second one there is that after a restart. */
-function server(dir: string, { panes = PANES as HerdrPane[] | null, lifetime = "life-1", opens, reads, now, reading, fresh }: { now?: () => number; /** before each look at the roster as it is now, and what that is where the kept one is behind */ reading?: () => Promise<void>; fresh?: SessionSnapshot; panes?: HerdrPane[] | null; lifetime?: string; opens?: () => Promise<void>; /** the roster as it is read now, while none is kept */ reads?: SessionSnapshot } = {}) {
+function server(dir: string, { panes = PANES as HerdrPane[] | null, lifetime = "life-1", opens, reads, now, reading, fresh, going }: { /** before a page comes to an address */ going?: () => Promise<void>; now?: () => number; /** before each look at the roster as it is now, and what that is where the kept one is behind */ reading?: () => Promise<void>; fresh?: SessionSnapshot; panes?: HerdrPane[] | null; lifetime?: string; opens?: () => Promise<void>; /** the roster as it is read now, while none is kept */ reads?: SessionSnapshot } = {}) {
   let machines = [pc(panes, lifetime)], keys = 0;
   const opened: { url: string; fresh: boolean; closed: boolean; events: PageEvents }[] = [], told: unknown[] = [];
   const openPage: OpenPage = async (events, options) => {
@@ -30,7 +30,7 @@ function server(dir: string, { panes = PANES as HerdrPane[] | null, lifetime = "
     let note: PageNote | undefined;
     opened.push(one);
     await opens?.();
-    const goes = async (to: Parameters<ControlledPage["go"]>[0]): Promise<void> => { if (typeof to === "object") one.url = to.url; events.onChange?.(); };
+    const goes = async (to: Parameters<ControlledPage["go"]>[0]): Promise<void> => { await going?.(); if (typeof to === "object") one.url = to.url; events.onChange?.(); };
     return fakePage("", () => undefined, { url: () => one.url, go: goes, navigate: (url) => goes({ url }), close: () => { one.closed = true; }, note: () => note, tells: (given) => { note = { id: "1", ...given }; }, reads: () => { note = undefined; } });
   };
   const panels = new BrowserPanels({ stateDir: dir, machines: () => machines });
@@ -327,7 +327,7 @@ describe("as a page is on its way", () => {
     return fails(async (after, id) => {
       let { seq } = await after.controls.state(id, undefined, undefined, true);
       void (async () => { while (!over) { const state = await after.controls.state(id, seq, AbortSignal.timeout(300), true); heard.push(state.control?.holder); ({ seq } = state); } })().catch(() => undefined);
-    }, async (_, id) => { await Bun.sleep(50); over = true; expect([id !== "", heard.filter((holder) => holder !== "person")]).toEqual([true, []]); });
+    }, async (_, id) => { await turns(); over = true; expect([id !== "", heard.filter((holder) => holder !== "person")]).toEqual([true, []]); });
   });
   it("what they do meanwhile holds though its browser does not start: another address, and that they give it back", () => fails(async (after, id) => {
     await after.controls.openBeside(PANE, LATER);
@@ -359,6 +359,53 @@ describe("as a page is on its way", () => {
       after.controls.close(id);
       after.stop();
     }
+  }));
+  it("is theirs, too, where they took it before it had come to its first address", () => withTempDir("ovis-kept-", async (dir) => {
+    const never = new Promise<void>(() => undefined), before = server(dir, { going: () => never }), id = await before.opens();
+    void before.controls.start(id, PANE).catch(() => undefined);
+    await turns();
+    before.controls.take(id);
+    before.stop();
+    expect(kept(dir)).toMatchObject([{ id, url: SITE, taken: true, opened: false }]);
+    const after = server(dir);
+    expect(await code(after.controls.start(id, PANE))).toBe("browser_control_paused");
+    after.stop();
+  }));
+  it("one start that waits for it does not end what another has put in its place", () => withTempDir("ovis-kept-", async (dir) => {
+    for (const looks of [false, true]) {
+      const before = server(dir), id = await before.opens();
+      await before.controls.start(id, PANE);
+      before.stop();
+      const gate = Promise.withResolvers<void>();
+      let first = true;
+      const after = server(dir, { going: async () => { if (first) { first = false; await gate.promise; } } });
+      if (looks) await after.looks(PANE);
+      const waits = code(after.controls.start(id, PANE));
+      await turns();
+      const { key } = await after.controls.start(id, PANE, { fresh: true });
+      // as a page that closes ends what is on its way there
+      gate.resolve();
+      expect(await waits).toBe("browser_control_ended");
+      await after.controls.act(id, key, { kind: "read" });
+      expect(after.opened.map(({ fresh, closed }) => [fresh, closed])).toEqual([[false, true], [true, false]]);
+      after.controls.close(id);
+      after.stop();
+    }
+  }));
+  it("a start whose caller is gone waits no longer, and takes nothing over", () => withTempDir("ovis-kept-", async (dir) => {
+    const before = server(dir), id = await before.opens();
+    await before.controls.start(id, PANE);
+    before.stop();
+    const gate = Promise.withResolvers<void>(), gone = new AbortController(), after = server(dir, { going: () => gate.promise });
+    const waits = code(after.controls.start(id, PANE, {}, gone.signal));
+    await turns();
+    gone.abort();
+    expect(await waits).toBe("browser_control_unavailable");
+    expect([after.pages.of(PANE)?.page.driven, after.opened.length]).toEqual([false, 1]);
+    gate.resolve();
+    await after.controls.start(id, PANE);
+    expect([after.pages.of(PANE)?.page.driven, after.opened.length]).toEqual([true, 1]);
+    after.stop();
   }));
   it("its browser may end before it is there: it sleeps on, and once alone", () => withTempDir("ovis-kept-", async (dir) => {
     const before = server(dir), id = await before.opens();
