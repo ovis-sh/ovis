@@ -43,11 +43,12 @@ export function brokenBy(before: string, pictures: Pictures, change: Change): [f
 
 /** So many steps back a picture is found again: a browser takes back about as many. */
 const STEPS = 200;
+interface Typing { kind: string; caret: number; group: symbol }
 interface Step {
   text: string;
   pictures: Pictures;
-  /** Successive keystrokes of the same kind at the same caret make one undo. */
-  typing?: { kind: string; caret: number; continues: boolean };
+  /** One typing run or IME composition. Its identity survives removing older entries. */
+  group?: symbol;
 }
 /**
  * What the box held after each change. An undo or a redo goes to the nearest state with the text it brings, and has the
@@ -57,20 +58,30 @@ export class Steps {
   #all: Step[] = [];
   #at = -1;
   #hasPictures = false;
+  #typing: Typing | undefined;
   /** What the box holds now by the last change that was told. */
   get now(): { text: string; pictures: Pictures } | undefined { return this.#all[this.#at]; }
   /** Another text stands there, of which the browser takes nothing back. */
-  begin(text: string, pictures: Pictures): void { this.#all = [{ text, pictures }]; this.#at = 0; this.#hasPictures = pictures.size > 0; }
-  add(text: string, pictures: Pictures, kind = "", change?: Change): void {
+  begin(text: string, pictures: Pictures): void {
+    this.#all = [{ text, pictures }];
+    this.#at = 0;
+    this.#typing = undefined;
+    this.#hasPictures = pictures.size > 0;
+  }
+  add(text: string, pictures: Pictures, kind = "", change?: Change, composition?: symbol | null): void {
     const previous = this.#all[this.#at], step: Step = { text, pictures };
+    let typing: Typing | undefined;
     if (previous && samePictures(previous.pictures, pictures)) {
       // WebKit can report the same deletion again after execCommand returned.
       if (text === previous.text) return;
-      if (change && /^(insertText|deleteContentBackward|deleteContentForward)$/.test(kind)) {
+      if (composition) step.group = composition;
+      else if (change && /^(insertText|deleteContentBackward|deleteContentForward)$/.test(kind)) {
         const at = kind === "deleteContentBackward" ? change.to : change.from;
-        step.typing = { kind, caret: change.end, continues: previous.typing?.kind === kind && previous.typing.caret === at };
+        step.group = this.#typing?.kind === kind && this.#typing.caret === at ? this.#typing.group : Symbol();
+        typing = { kind, caret: change.end, group: step.group };
       }
     }
+    this.#typing = typing;
     // Keep handling redo even after an edit discards the last picture in the redo stack.
     this.#hasPictures ||= pictures.size > 0;
     this.#all.splice(this.#at + 1, Infinity, step);
@@ -81,16 +92,23 @@ export class Steps {
   }
   /** WebKit can group all typing and picture changes into one undo. Use the same history in both directions
    * for that draft. Undefined leaves a text-only draft to the browser, null stops at the end of our history. */
-  pictureStep(by: 1 | -1): string | null | undefined {
+  pictureStep(by: 1 | -1): Step | null | undefined {
     if (!this.#hasPictures) return undefined;
     let at = this.#at + by;
     if (!this.#all[at]) return null;
-    if (by < 0) while (at > 0 && this.#all[at + 1]!.typing?.continues) at--;
-    else while (this.#all[at + 1]?.typing?.continues) at++;
-    return this.#all[at]!.text;
+    const group = this.#all[by < 0 ? this.#at : at]!.group;
+    if (group) {
+      if (by < 0) while (at > 0 && this.#all[at]!.group === group) at--;
+      else while (this.#all[at + 1]?.group === group) at++;
+    }
+    // The same text can occur twice within this group. Keep the exact entry we reached.
+    this.#typing = undefined;
+    this.#at = at;
+    return this.#all[at]!;
   }
   /** The pictures of `text`, to which an undo (`by` -1) or a redo (1) came; undefined where it never stood there. */
   go(text: string, by: 1 | -1): Pictures | undefined {
+    this.#typing = undefined;
     for (let at = this.#at + by; this.#all[at]; at += by) if (this.#all[at]!.text === text) { this.#at = at; return this.#all[at]!.pictures; }
     return undefined;
   }

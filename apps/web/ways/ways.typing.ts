@@ -165,6 +165,18 @@ export const TYPING_WAYS: Ways = {
       await has(withPicture + "more", true);
       await box.press("Meta+Shift+z");
       await has(withPicture + "more", true);
+      // A completed syllable takes one undo, even though the keyboard rewrote it twice.
+      await box.evaluate((field) => field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })));
+      await type(page, [{ edits: HAN.map((part, i): Edit => ["insertCompositionText", part, i ? 1 : 0]) }], box);
+      await box.evaluate((field) => field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "한" })));
+      await has(withPicture + "more한", true);
+      await box.press("Meta+z");
+      await has(withPicture + "more", true);
+      await page.keyboard.type("now");
+      await box.press("Meta+z");
+      await has(withPicture + "more", true);
+      await box.press("Meta+Shift+z");
+      await has(withPicture + "morenow", true);
     },
   },
 
