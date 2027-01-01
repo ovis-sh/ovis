@@ -50,7 +50,7 @@ export function nextRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnsw
   const person = !permissions.readOnly && personCaller(route, { device: pc === null && request.headers.has(PERSON_HEADER) });
   const until = permissions.streamLifetime(devices), owner = permissions.alertOwner === undefined ? OPEN : permissions.alertOwner, [, pane, line] = LINE.exec(path) ?? [];
   // only `upgrade` knows whether it can be one: what comes through the relay has no header that says so
-  const relay = pc === null ? next.socket(url, !permissions.readOnly, until, owner)
+  const relay = pc === null ? next.socket(url, !permissions.readOnly, until, owner, !permissions.readOnly && personCaller(route))
     : machines && line ? passOnSocket(machines, pc, path + url.search, permissions.readOnly) : null;
   // nor does another page draw a file of another PC, which cannot see who asks
   if ((relay || pc !== null) && !sameOrigin(request)) return failure(403, "invalid_origin", "Another page asks for this");

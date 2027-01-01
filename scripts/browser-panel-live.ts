@@ -472,14 +472,18 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await until("signed in once more", () => sites.signed.length === 2);
     assert.deepEqual(sites.signed[1], { name: "Kim", told: sites.accounts });
     await until("no window is left", async () => (await driver.state()).control?.window === false);
-    // what no page shows waits for their word: that they give it in the terminal of its agent is enough
+    // what no page shows waits for their word: that they give it in the terminal of its agent is enough, as soon as they have sent it
     await driver.handOver("어느 계정인지 확인해 주세요");
     await page.getByText("“어느 계정인지 확인해 주세요”").waitFor();
     await page.mouse.click(...await on(page, 300, 400));
     await assert.rejects(driver.read(), { code: "browser_control_paused" });
     await page.getByRole("textbox", { name: "Terminal input" }).focus();
     await page.keyboard.type("맞아");
-    assert.match((await driver.read()).text, /Kim is signed in/);
+    await page.keyboard.press("ArrowLeft");
+    await Bun.sleep(1_000);
+    await assert.rejects(driver.read(), { code: "browser_control_paused" });
+    await page.keyboard.press("Enter");
+    await until("its agent has it", () => driver.read().then(({ text }) => /Kim is signed in/.test(text), () => false));
     await page.getByText("“어느 계정인지 확인해 주세요”").waitFor({ state: "detached" });
     return `${took} ms after they had signed in`;
   });

@@ -18,18 +18,20 @@ export interface Keeps {
   readonly ms: number;
   /** it is theirs with that, if it was not yet */
   readonly begins: boolean;
-  /** they only look around: the page is in another place, and as it was */
+  /** they only look: the page is as it was */
   readonly looks: boolean;
+  /** another part of it is seen since */
+  readonly moves?: true;
 }
 const does = (ms: number, begins = true): Keeps => ({ ms, begins, looks: false }), looks = (ms: number, begins: boolean): Keeps => ({ ms, begins, looks: true });
 /** While they are in the middle of it: what ends that may be lost with their connection. */
 const AMID_MS = 60_000;
 /**
  * A press (`deed`), what they write, what they are in the `middle` of, as with a button down, what goes `on` with that and what ends it. A turn of the
- * `wheel` shows them another part of the page. And what is on its `way` there, as a mouse that only goes over the page, takes it from nobody, and
- * keeps it from nobody either: one that lies on a desk may tremble.
+ * `wheel` shows them another part of the page, and a `copy` of what is marked there nothing new. And what is on its `way` there, as a mouse that only
+ * goes over the page, takes it from nobody, and keeps it from nobody either: one that lies on a desk may tremble.
  */
-export const KEEPS = { deed: does(PERSON_HOLD_MS), write: does(PERSON_WRITE_MS), middle: does(AMID_MS), on: does(AMID_MS, false), end: does(PERSON_HOLD_MS, false), wheel: looks(PERSON_LOOK_MS, true), way: looks(0, false) } as const;
+export const KEEPS = { deed: does(PERSON_HOLD_MS), write: does(PERSON_WRITE_MS), middle: does(AMID_MS), on: does(AMID_MS, false), end: does(PERSON_HOLD_MS, false), wheel: { ...looks(PERSON_LOOK_MS, true), moves: true }, copy: looks(PERSON_LOOK_MS, true), way: looks(0, false) } as const;
 
 /** What the page asks of whoever has it. */
 const asksOf = (page: ControlledPage): readonly (string | undefined)[] => [page.dialog()?.id, page.file()?.id];
@@ -82,28 +84,25 @@ export class Turns {
    * A person does that in the page, and nobody had to say so before: it is theirs with that, and for as long after it as that keeps it,
    * unless it waits for their word. Answers whether it is. `rests`: no agent is at work there.
    */
-  uses(control: Control, page: ControlledPage, { ms, begins, looks }: Keeps, rests: boolean): boolean {
-    const has = this.isTheirs(control) && taken(control), until = this.around.now() + ms;
+  uses(control: Control, page: ControlledPage, { ms, begins, looks, moves }: Keeps, rests: boolean): boolean {
+    const has = this.isTheirs(control) && taken(control), leaves = this.around.now() + ms;
     // with the page a tool of its agent's loses its connection: to look around is not worth that
     if (!has && (!begins || (looks && !rests && control.cdp.size > 0))) return false;
     // nobody's until now, it is theirs to leave to any agent, as one that they opened is
     if (begins && !looks && control.keyHash === null) control.opened ??= page.url();
+    control.leftAt = has && looks ? Math.max(control.leftAt, leaves) : leaves;
     if (!has) {
       Object.assign(control, { inUse: true, askedBefore: asksOf(page) } satisfies Partial<Control>);
-      this.holds(control, until);
+      this.holds(control, control.leftAt);
       control.usedAt = control.turn;
     } else if (control.inUse) {
-      control.personUntil = looks ? Math.max(control.personUntil, until) : until;
+      control.personUntil = control.leftAt;
       this.arms(control);
     }
     control.unused = 0;
-    if (begins) Object.assign(control, (looks ? { seen: { ...control.seen, moved: true } } : { deeds: control.deeds + 1, told: false }) satisfies Partial<Control>);
+    if (moves) control.seen = { ...control.seen, moved: true };
+    if (begins && !looks) Object.assign(control, { deeds: control.deeds + 1, told: false } satisfies Partial<Control>);
     return true;
-  }
-  /** What they were asked for there is done, and the page is as any that they use. */
-  done(control: Control): void {
-    Object.assign(control, { inUse: true, askedBefore: [], personUntil: this.around.now() + PERSON_HOLD_MS } satisfies Partial<Control>);
-    this.arms(control);
   }
 
   /** The hold of a page they only used lapses once the person has left it alone long enough, and has answered what it asked them; whoever waits on the panel hears it. Where its pane or its panel went meanwhile it stays theirs: nobody is there to go on. */
@@ -114,7 +113,7 @@ export class Turns {
   }
   /** It is the agent's again. */
   gives(control: Control): void {
-    Object.assign(control, { holder: "agent", personUntil: 0, inUse: false, told: false } satisfies Partial<Control>);
+    Object.assign(control, { holder: "agent", personUntil: 0, inUse: false, told: false, returns: control.returns + 1 } satisfies Partial<Control>);
     clearTimeout(control.release);
     // a tool heard nothing since the person took the page, and what it knew of it is old: it connects anew
     for (const socket of [...control.cdp.keys()]) socket.close("The page is yours again. Connect anew.");

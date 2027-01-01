@@ -376,8 +376,9 @@ browser: press, type, scroll, or write another address. There is nothing to take
 - **The agent goes on by itself** once you leave the page alone: about 10 seconds after your last press, 20 after
   the last letter you typed, and 3 after a scroll. It looks at what you have done before it does anything. A question
   that the page asks you, such as "Delete it?", is yours to answer first.
-- **Or say so in the chat.** Send the agent a message, and it may go on at once. If a page that you opened yourself
-  stands in front, it can see that too from then on. Before that no agent knows of your page.
+- **Or say so in the chat.** Send the agent a message, or press Enter in its terminal, and it may go on at once. If a
+  page that you opened yourself stands in front, it can see that too from then on. Before that no agent knows of your
+  page. To let the agent run something, or to stop it, shows it nothing.
 - **Where the agent asks you for something,** as for a sign-in, the page waits for you, however long that takes. Once
   you are signed in, it goes on by itself. For anything else, such as an order to look at, tell it in the chat that
   you are done, or press **Hand it to** with its name.

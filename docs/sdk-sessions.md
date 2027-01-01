@@ -270,18 +270,20 @@ stands beside, in that pane's own panel. A page on a PC's `localhost` is framed 
 other site opens on this PC and is drawn by the agent browser while an agent drives it. Where another agent drives the page at
 that address, whoever asks gets a page of its own.
 
-`browser.control` starts driving the page for an agent in a pane of this PC, from this PC itself; the panel shows
-what the agent does. Nobody asks for a turn there. The person has the page as soon as they press, type or scroll in it. The
-agent has it again once they leave it alone, 10 seconds after a press, 20 after a letter and 3 after a scroll, or as soon as they
-say something to it in its pane. A question that the page asks them, as a dialog, is theirs to answer before that.
+`browser.control` starts driving the page for an agent in a pane of this PC, from this PC itself; the panel shows what the
+agent does. Nobody asks for a turn there. The person has the page as soon as they press, type or scroll in it. The agent has
+it again once they leave it alone, 10 seconds after a press, 20 after a letter and 3 after a scroll, or as soon as they say
+something to it in its pane: a message, an answer to what it asks in its own words, or Enter in its terminal. To allow it
+something says nothing. A question that the page asks them, as a dialog, is theirs to answer before that.
 
 While the person has the page the agent can neither act on it nor learn what is on it, and `browser.state` says who holds it
-and nothing else. `browser.read`, `browser.screenshot`, `browser.wait` and `browser.collect` wait until they have left it alone, for
-up to 25 seconds; the same call waits on. Every other call fails with `browser_control_paused`, one that was under way too. The
-first of these calls after that fails with `browser_page_used`, so that an agent reads what they have done before it goes on. A
-call that was done just before they began answers `done`, with `url` and `title` empty. After a scroll alone, only a press by the
-coordinates of an earlier screenshot fails. That keeps out whoever asks as an agent does: a program on this PC
-that forges a window's request, on the new screens' connection to the page too, is not told apart from a window.
+and nothing else. `browser.read`, `browser.screenshot`, `browser.wait` and `browser.collect` wait until they have left it
+alone, for up to 25 seconds; the same call waits on. Every other call fails with `browser_control_paused`, one that was
+under way too. Once they have done something there, such a call fails with `browser_page_used`, one time, unless the agent
+has looked at the page since: it is to read what they have done before it goes on. A call that was done just before they
+began answers `done`, with `url` and `title` empty. After a scroll alone, only a press by the coordinates of an earlier
+screenshot fails. That keeps out whoever asks as an agent does: a program on this PC that forges a window's request, on the
+new screens' connection to the page too, is not told apart from a window.
 
 The agent browser keeps one profile in Ovis's state folder, so sign-ins last from one control to the next; `fresh` gives a
 control an empty profile of its own. It does not take over the account of the computer either, as Edge would by itself in a new
@@ -326,12 +328,13 @@ it stays theirs. **Disconnect** ends it for every conversation and closes all th
 computer did not answer, are the person's to close. What the agent does there is done as the person: whatever a site lets them do
 without asking again, it lets the agent do.
 
-`browser.end` gives up the control and closes nothing: the page stays open in its panel for the person. The agent that had it
-goes on there as it left it, with a `browser.control` in the same conversation. Where Ovis cannot tell that it is the same
-one, for any other agent, and with `fresh` then or now, that opens a new page at the panel's address, with nothing of what was
-written in the one before. A page that a person opened, or used while no agent had it, is theirs to leave to the agents:
-whichever starts a control of it goes on there. `browser.list` names one that they opened beside an agent's pane as soon as they say
-something to that agent while the page stands in front. `browser.close` closes a page and its panel.
+`browser.end` gives up the control and closes nothing: the page stays open in its panel for the person. The agent that had
+it goes on there as it left it, with a `browser.control` in the same conversation. Where Ovis cannot tell that it is the
+same one, for any other agent, and with `fresh` then or now, that opens a new page at the panel's address, with nothing of
+what was written in the one before. A page that a person opened, or used while no agent had it, is theirs to leave to the
+agents: whichever starts a control of it goes on there. `browser.list` names one that they opened beside an agent's pane as
+soon as they say something to that agent while the page stands in front, and never before. `browser.close` closes a page and
+its panel.
 
 A page that nobody uses for three hours is closed, so that it takes no more memory and processor: its control ends, the
 panel stays, and `browser.control` opens it again at the panel's address. Sign-ins stay, except with `fresh`. What stood in a
@@ -404,8 +407,9 @@ up to 160 characters, without an address. The page waits for the person then, ho
 again when one of these happens:
 
 - They give it back with the button in the panel. Closing the page ends the control.
-- They say something to the agent in its pane. Its next call has the page then, and not before: only the agent can tell whether
-  they said that they are done, or asked something.
+- They say something to the agent in its pane. The page is the agent's with its next call there, as `browser.read`, and not
+  before: only the agent can tell whether they said that they are done, or asked something. `browser.state` only tells who
+  has the page, and does not count as such a call.
 - They sign in. Where the page asked for a password or a code and does so no more, it goes back by itself once they leave it
   alone. No page shows whether somebody has looked at an order or approves of it, so nothing else goes back by itself.
 

@@ -6,8 +6,8 @@
 import type { PageWindow } from "./controlled-page.ts";
 import { hasThere } from "./page-parts.ts";
 
-/** One of these, and somebody signs in there. */
-const SIGNS = 'input[type="password" i], input[autocomplete*="one-time-code" i]';
+/** One of these, and somebody signs in there. By its name a field is that only where no other word has it in it: "footprint" has an "otp" too. */
+const SIGNS = ['input[type="password" i]', 'input[autocomplete*="one-time-code" i]', ...["name", "id"].flatMap((by) => [`input[${by}^="otp" i]`, `input[${by}$="otp" i]`, `input[${by}*="passcode" i]`])].join(", ");
 /** With one of these it may go on though no password is asked for any more: a code that comes to a phone. */
 const CODES = [
   ...["otp", "passcode", "verif", "2fa", "mfa"].flatMap((name) => [`input[name*="${name}" i]`, `input[id*="${name}" i]`]), ...["code", "pin"].flatMap((name) => [`input[name="${name}" i]`, `input[id="${name}" i]`]),

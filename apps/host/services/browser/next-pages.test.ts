@@ -2,11 +2,11 @@ import { expect, it, jest, spyOn } from "bun:test";
 import { join } from "node:path";
 import { OWN_CHROME, type OwnChrome, type Question } from "../../../../packages/wire/v1.ts";
 import type { Deed, Pages } from "../../../../packages/api/browser.ts";
-import { type ControlFrame, PERSON_HOLD_MS } from "../../../../packages/protocol/browser-control.ts";
+import { type AgentAction, type ControlFrame, PERSON_HOLD_MS, PERSON_WRITE_MS } from "../../../../packages/protocol/browser-control.ts";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import { chromesAs, pagesAs } from "../../herdr-core/next.ts";
 import { BrowserControls } from "./browser-control.ts";
-import { BrowserPanels } from "./browser-panels.ts";
+import { type BrowserPanelRefused, BrowserPanels } from "./browser-panels.ts";
 import { type ControlledPage, NotStarted, type OpenPage, type PageWindow } from "./controlled-page.ts";
 import { inputOf, nextPages } from "./next-pages.ts";
 import type { OpenField, PagePick } from "./page-fields.ts";
@@ -188,6 +188,22 @@ it("has the first thing that a person does in a page come there after what its a
   expect([did, await scrolls]).toMatchObject([["mouseWheel", "mousePressed", "mouseReleased", "Input.insertText"], { code: "browser_control_paused" }]);
 }));
 
+it("does nothing in the page that they did in an earlier time of theirs, where it took nothing for so long that its agent has gone on there since", () => withTempDir("ovis-pages-", async (dir) => {
+  const did: string[] = [], stuck = Promise.withResolvers<void>(), { panels, controls, pages, tick } = await pcOf(dir, async () => fakePage(SITE, () => undefined, { input: async ([call]) => { const [method, { type = method, text, key = text }] = call!; did.push([type, key].filter(Boolean).join(" ")); if (type === "mouseWheel") await stuck.promise; } }));
+  const { id } = await panels.open({ machineId: "local", paneId: "w1:p1", url: SITE }), { key: its } = await controls.start(id, "w1:p1"), does = (action: AgentAction): Promise<unknown> => controls.act(id, its, action).then(({ kind }) => kind, (error: BrowserPanelRefused) => error.code);
+  const scrolls = does({ kind: "scroll", dy: 100 });
+  await turns();
+  const earlier = why(pages, { type: "text", text: "earlier" });
+  expect(await scrolls).toBe("browser_control_paused");
+  tick(PERSON_WRITE_MS);
+  expect([await does({ kind: "press", key: "Tab" }), await does({ kind: "press", key: "Tab" })]).toEqual(["browser_page_used", "done"]);
+  await why(pages, { type: "text", text: "later" });
+  stuck.resolve();
+  await earlier;
+  // the caret is in another field by now
+  expect(did.filter((one) => one.startsWith("Input.insertText"))).toEqual(["Input.insertText later"]);
+}));
+
 it("has the mouse go over a page that nobody is at work in as over any, and tells what it looks like there, and takes it from nobody with that", () => withTempDir("ovis-pages-", async (dir) => {
   const moved: string[] = [], { panels, controls, pages, is } = await pcOf(dir, async () => fakePage(SITE, () => undefined, { input: async ([call]) => { moved.push(call![1]["type"] as string); }, evaluate: async () => "pointer" }));
   const { id } = await panels.open({ machineId: "local", paneId: "w1:p1", url: SITE }), goes = async (): Promise<unknown[]> => { await why(pages, { ...pointer, do: "move" }); await turns(); const { taken, shape } = pages.of("w1:p1")!.page; return [moved.splice(0), taken, shape]; };
@@ -217,6 +233,8 @@ it("keeps the page theirs for ten seconds after a press, twice as long after a l
   // they may think of how a text goes on, which is not to be sent as it is, but not once they have sent it themselves
   const letter = [key("a", "KeyA", 65), key("a", "KeyA", 65, { do: "up" })], enter = [key("Enter", "Enter", 13), key("Enter", "Enter", 13, { do: "up" })];
   expect([await lasts(...letter), await lasts({ type: "text", text: "Kim" }), await lasts({ type: "composing", text: "ㄱ" }), await lasts(...letter, ...enter)]).toEqual([20, 20, 20, 10]);
+  // a copy changes nothing there, and a key with Ctrl or ⌘ is no letter of a text
+  expect([await lasts({ type: "copy", n: 1 }), await lasts(key("c", "KeyC", 67, { held: ["command"] })), await lasts(key("A", "KeyA", 65, { held: ["shift"] }))]).toEqual([3, 10, 20]);
   // the button is down still, and then a list is open that they have to choose from
   expect([await lasts(down), await lasts(down, { ...pointer, do: "move", buttons: 1 })]).toEqual([60, 60]);
   lists = true;

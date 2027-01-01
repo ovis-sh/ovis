@@ -127,7 +127,7 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
   const [line] = useState(() => new BrowserLine(`${pc.address}/v1/panes/${encodeURIComponent(pane.id)}/browser`, () => usedAt(pc.address, "browser_takeover"))), { page, tabs, ended, sent, uses, drawn, lost, failed, browser, acts } = useSyncExternalStore(line.subscribe, line.now);
   const box = useRef<HTMLDivElement>(null), picture = useRef<HTMLCanvasElement>(null), field = useRef<HTMLTextAreaElement>(null), other = useRef<HTMLTextAreaElement>(null), address = useRef<HTMLInputElement>(null);
   const agent = pane.agent?.name, /** Its turn is over: it has the page still, and does nothing there. */ rests = pane.status === "idle" || pane.status === "done", /** Its pane is gone, and a person has it still. */ isLeft = !paneOf(pc, pane.id);
-  const sharpest = isRelayed(pc.address) ? SHARPEST_RELAYED : SHARPEST, /** They are about to open one more page beside those that are there. */ [isFresh, setFresh] = useState(false), /** Where that one is to go, and which stood in front as they said so: it is there once another one does. */ [going, setGoing] = useState<{ url: string; on: string | undefined } | null>(null), [folded, setFolded] = useState(false), fresh = isFresh && !!page && tabs !== undefined;
+  const sharpest = isRelayed(pc.address) ? SHARPEST_RELAYED : SHARPEST, /** They are about to open one more page beside those that are there. */ [isFresh, setFresh] = useState(false), /** Where that one is to go, and which stood in front as they said so: it is there once another one does. */ [going, setGoing] = useState<{ url: string; on: string | undefined } | null>(null), [folded, setFolded] = useState(false), /** They are about to write another address, though its agent is at work there. */ [seeks, setSeeks] = useState(false), fresh = isFresh && !!page && tabs !== undefined;
   const /** They do there what they like, whoever has it: it is theirs with that. */ may = uses && !fresh && !!page, mine = may && page.taken, /** Its agent is at work there. */ works = page?.driven === true && !page.taken && !rests, { dialog, pick, file, note } = page ?? {}, /** What they press and write goes to the page. */ hears = may && !dialog && !file;
   /** What the page is; or what it was as it was drawn last, while that is all there is to see of it: another window has come in front since, or there is no connection, and it may have gone on. */
   const is = drawn && (drawn.front !== page?.front || lost && drawn.url !== page?.url) ? drawn : page, url = fresh ? going?.url ?? "" : sent ?? is?.url ?? "";
@@ -174,7 +174,7 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
   useLayoutEffect(() => drives(picture.current!, [field, other].flatMap(({ current }) => current ?? []), {
     // a mouse that only goes over the page is nothing to an agent at work there
     say: (word) => line.now().uses && (alones.current || word.type !== "pointer" || word.do !== "move" || word.buttons > 0) && line.does(word), seen: line.seen,
-    ask: line.ask, leave: () => address.current!.focus(), copy: () => void copies(), tooLong: () => say("long"), scale: () => touch ? inPicture() : into(box.current!), finger: touch,
+    ask: line.ask, leave: () => { if (address.current) address.current.focus(); else setSeeks(true); }, copy: () => void copies(), tooLong: () => say("long"), scale: () => touch ? inPicture() : into(box.current!), finger: touch,
   }), [line]);
   useLayoutEffect(() => line.start(touch ? null : roomIn(box.current!, sharpest), (image) => {
     const { width, height } = image, canvas = picture.current!;
@@ -234,6 +234,7 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
   // where it could not be opened, as the PC has too many, the next try is for one more as well
   useEffect(() => { if (going && front !== going.on) setFresh(false); }, [going, front]);
   useEffect(() => { if (fresh) address.current?.focus(); else setGoing(null); }, [fresh]);
+  useLayoutEffect(() => { if (seeks) address.current?.focus(); }, [seeks]);
 
   function open(typed: string, beside = false): boolean {
     const url = siteTyped(typed) ?? searchTyped(typed, inOwn !== undefined);
@@ -295,7 +296,7 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
   </>;
   return <Frame icon={inOwn ? AppWindow : Globe} name={name} is="browser_panel" place={inOwn?.name} tabs={strip} {...ends} tools={<>{touch && inOwn && <span className={`${sign} mr-1 bg-accent-soft text-accent`} title={named(inOwn.browser, (keep) => t.inOwnChrome(keep(inOwn.name)))}><AppWindow size={14} aria-hidden /><span className={strip ? "sr-only" : ""}>{named(inOwn.browser, () => t.ownChrome)}</span></span>}{theirs}</>}>
     {page === undefined && !touch && <div className={BAR} />}
-    {uses && !(touch && works && !fresh) && page !== undefined && !(isLeft && !page) && <div className={`${BAR} @container relative z-10`}>
+    {uses && !(touch && works && !fresh && !seeks) && page !== undefined && !(isLeft && !page) && <div className={`${BAR} @container relative z-10`} onBlur={() => setSeeks(false)}>
       {page && !fresh && ([[ArrowLeft, t.pageBack, "back", page.back], [ArrowRight, t.pageForward, "forward", page.forward], [RotateCw, t.reload, "reload", true]] as const).map(([Icon, label, type, can]) => <button key={type} type="button" {...use(`browser_${type}`)} className={`${TOOL} disabled:pointer-events-none disabled:opacity-40`} aria-label={label} title={label} disabled={lost || !can} onClick={press(type, true)}>
         <Icon size={15} className={type === "reload" && page.loading ? "animate-spin" : ""} /></button>)}
       <Address key={fresh ? "new" : "page"} url={url} short={!!tells} goes={open} wrong={failed === "address"} changes={() => line.fails(null)} starts={() => setFolded(true)} input={address} back={() => { setFresh(false); toPage(); }} />
@@ -304,7 +305,7 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
       {tells && <Told {...told} asks={asks} folds={() => setFolded(true)} />}
     </div>}
     {/* on a phone it stands in place of the address */}
-    {touch && uses && works && !fresh && <Whose sign={<StatusSign status={pane.status} background={pane.background} />} says={whose} more={then} isBad={last?.ends === "failed"} />}
+    {touch && uses && works && !fresh && !seeks && <Whose sign={<StatusSign status={pane.status} background={pane.background} />} says={whose} more={then} isBad={last?.ends === "failed"} />}
     <div ref={box} className={`relative flex min-h-0 flex-1 flex-col overflow-hidden ${touch ? "touch-none" : ""}`}
       // whoever goes on in the page has read what hangs over it. The press is the page's all the same
       onPointerDownCapture={() => setFolded(true)} onKeyDownCapture={() => setFolded(true)}>

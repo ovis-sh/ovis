@@ -74,7 +74,8 @@ export interface BrowserCdp {
  * it asked on answers with `file`: `giveFiles` gives it one, or the person does once they have the page.
  * The person has the page by using it, at any time, and nobody is asked. `read`, `screenshot`, `wait` and `collect` then wait
  * until they have left it alone, for up to 25 seconds. Any other call but `state` is refused with `browser_control_paused`, one that
- * was under way too, and the first one after that with `browser_page_used`: read what they have done before you go on. A page that
+ * was under way too. Once they have done more there than to scroll, such a call is refused one time with `browser_page_used`, unless you
+ * have looked at the page since: read what they have done before you go on. A page that
  * was handed over (`handOver`) refuses all of them until the person is done. Once the control has ended (by `end`, with its pane or the panel, or as nobody used the
  * page for three hours) every call is refused with `browser_control_ended`, one that was under way too.
  */
@@ -124,7 +125,7 @@ export interface BrowserDriver {
   /**
    * Gives the page to the person, for what is theirs to do there: a sign-in, a code, a file, the last press where they keep that. `reason` tells them
    * what, on their devices' alerts too: a line of plain text, without an address. The page is theirs until they give it back, have
-   * signed in where it asked for a password, or close it, which `state` with `after` waits for; or until the next call here after they
+   * signed in where it asked for a password, or close it, which `state` with `after` waits for; or until the next call here but `state` after they
    * have said something to the agent in its pane.
    */
   handOver(reason: string, options?: BrowserPanelOptions): Promise<BrowserControl>;

@@ -8,5 +8,5 @@
 - A page that you open beside an agent's chat is there for that agent once you send it a message, and
   needs no **Hand it to** any more.
 - For agents: `browser.read`, `browser.screenshot`, `browser.wait` and `browser.collect` wait while the
-  person uses the page instead of failing at once. The first other call after that fails with
-  `browser_page_used`, so that an agent reads the page before it goes on.
+  person uses the page instead of failing at once. Once the person has done something there, any other
+  call fails one time with `browser_page_used` unless the agent has looked at the page since.

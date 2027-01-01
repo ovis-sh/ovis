@@ -457,8 +457,8 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("page-far
     await mine.is("it is the agent's again", ({ taken, waits }) => !taken && !waits);
     assert.ok(took > 2_500 && took < 4_000, `after ${took} ms`);
     // a press that lands in the middle of what the agent does comes there, and after it
-    const before = told("click").length, scrolling = code(driver.scroll(12_000));
-    await until("the agent scrolls", () => told("scroll").length > 0 && told("scroll").at(-1)!.text !== "0");
+    const before = told("click").length, scrolls = told("scroll").length, scrolling = code(driver.scroll(12_000));
+    await until("the agent scrolls", () => told("scroll").length > scrolls);
     mine.press(50, 395);
     assert.equal(await scrolling, "browser_control_paused");
     await until("their press", () => told("click").length > before);
@@ -469,8 +469,8 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("page-far
   });
   await check("a person takes it in the middle of what the agent does, and it does nothing more until they give it back", async () => {
     const driver = driven!, watching = await look(hub.origin, path, ROOM, { watches: true });
-    const scrolling = code(driver.scroll(12_000));
-    await until("the agent scrolls", () => told("scroll").length > 0 && told("scroll").at(-1)!.text !== "0");
+    const scrolls = told("scroll").length, scrolling = code(driver.scroll(12_000));
+    await until("the agent scrolls", () => told("scroll").length > scrolls);
     mine.says({ type: "take" });
     assert.equal(await scrolling, "browser_control_paused");
     await mine.is("it is theirs", ({ taken, driven }) => taken && driven);

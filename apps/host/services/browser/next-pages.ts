@@ -94,10 +94,11 @@ function keepsFor(deed: Deed): Keeps | undefined {
   switch (deed.type) {
     // the page has the button until that comes up
     case "pointer": return KEEPS[deed.do === "down" ? "middle" : deed.do === "up" ? "end" : deed.buttons ? "on" : "way"];
-    case "key": return KEEPS[deed.do === "up" || isHeld(deed) ? "way" : /^(?:Enter|Escape)$/.test(deed.key) ? "deed" : "write"];
+    // with ⌘ or Ctrl a letter is none that they write
+    case "key": return KEEPS[deed.do === "up" || isHeld(deed) ? "way" : /^(?:Enter|Escape)$/.test(deed.key) || deed.held?.includes("command") ? "deed" : "write"];
     case "composing": return KEEPS[deed.text ? "write" : "way"];
     case "text": return KEEPS.write;
-    case "wheel": case "copy": return KEEPS.wheel;
+    case "wheel": case "copy": return KEEPS[deed.type];
     case "use": case "back": case "forward": case "reload": case "answer": case "pick": case "close_window": return KEEPS.deed;
     case "open": case "take": case "give": case "close": case "show": case "close_tab": case "read": return undefined;
   }
@@ -230,6 +231,7 @@ export function nextPages(controls: BrowserControls): Pages {
     const page = within === undefined || !whole ? whole?.front() : [whole, ...whole.windows()].find(({ targetId }) => targetId === within);
     // the page is theirs with this, and has still to get what its agent sent there last
     if (page && !had && controls.takenBy(id)) read.set(page, controls.sentTo(id));
+    const times = controls.times(id);
     const acts = (): void => {
       if (!page || !closesOne(deed)) return;
       closes(page);
@@ -261,8 +263,8 @@ export function nextPages(controls: BrowserControls): Pages {
       case "pointer": case "wheel": case "key": case "text": case "composing":
     }
     if (page && read.has(page)) await read.get(page);
-    // they may have given it back meanwhile
-    if (!page || has() !== whole) return;
+    // it may have gone back meanwhile, and be theirs again: the caret is where its agent left it then
+    if (!page || has() !== whole || controls.times(id) !== times) return;
     const its = deed.type === "pointer" ? meant(page, deed, by) : deed;
     if (!its) return;
     if (deed.type === "pointer") acts();

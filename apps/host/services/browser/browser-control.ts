@@ -56,7 +56,7 @@ import { isKept } from "../../../../packages/browser/sites.ts";
 import type { OwnChromes } from "./own-chromes.ts";
 import { hasOngoingWork, isAgentAtRest, paneStatus } from "../../../../packages/protocol/agent-status.ts";
 import {
-  CONTROL_VIEWPORT, CONTROL_WAIT_MS, KEY_HEADER, PERSON_HOLD_MS, controlUrl,
+  CONTROL_VIEWPORT, CONTROL_WAIT_MS, KEY_HEADER, PERSON_HOLD_MS, PERSON_LOOK_MS, controlUrl,
   type ActionResult, type AgentAction, type OpenTab, type OwnBrowserId, type BrowserControl, type ControlAction,
   type ControlHolder, type ControlStarted, type ControlState, type PersonInput,
 } from "../../../../packages/protocol/browser-control.ts";
@@ -357,7 +357,7 @@ export class BrowserControls implements PanelPages {
   /** A control kept before anything is waited for: whoever asks for the panel meanwhile finds it there. */
   private keep(panelId: string, pane: InPane, given: Partial<Control>): Control {
     const control: Control = {
-      panelId, ...pane, fresh: false, own: undefined, keyHash: null, opened: null, listed: true, startedAt: this.now(), nth: ++this.kept, chosen: 0, page: null, window: null, seen: CONTROL_VIEWPORT, holder: "agent", personUntil: 0, inUse: false, askedBefore: [], told: false, deeds: 0, known: 0, usedAt: 0, waiting: 0, heldAt: this.watches.next,
+      panelId, ...pane, fresh: false, own: undefined, keyHash: null, opened: null, listed: true, startedAt: this.now(), nth: ++this.kept, chosen: 0, page: null, window: null, seen: CONTROL_VIEWPORT, holder: "agent", personUntil: 0, inUse: false, askedBefore: [], told: false, deeds: 0, known: 0, usedAt: 0, leftAt: 0, returns: 0, waiting: 0, heldAt: this.watches.next,
       lastAction: null, unused: 0, called: false, lane: Promise.resolve(), sent: Promise.resolve(), turn: 0, inflight: null, acts: new PageActs(this.now, () => this.changed(panelId), () => ++this.acted), going: null, lastAct: null, ended: false, endedReason: null, release: undefined, cdp: new Map(), ...given,
     };
     this.endedReasons.delete(panelId);
@@ -621,6 +621,8 @@ export class BrowserControls implements PanelPages {
   }
   /** Over once the page has all that its agent sent there last: what a person does next comes after that. */
   sentTo(panelId: string): Promise<unknown> { return this.controls.get(panelId)?.sent ?? Promise.resolve(); }
+  /** So many times a person has had that page: what they did in an earlier time of theirs comes too late in this one. */
+  times(panelId: string): number | undefined { return this.controls.get(panelId)?.returns; }
 
   /**
    * A person has said something to the agent in that pane, and with that it is its turn: what they have used there is its again at once,
@@ -655,17 +657,24 @@ export class BrowserControls implements PanelPages {
     if (!control.ended) this.changed(panelId);
   }
 
-  /** Where the page that was handed over asked for a password or a code, and does no more once they have done something there, they are signed in: nobody has to say so, and it goes back as any that they use. */
+  /**
+   * Where the page that was handed over asked for a password or a code, and does no more once they have done something there and left it alone, they
+   * are signed in: nobody has to say so, and it is its agent's again. What it shows until then tells nothing yet: a code may be asked for a moment after
+   * the password is gone, and take them a while to get.
+   */
   private async signsIn(control: Control): Promise<void> {
-    const { lastAction, deeds } = control, waits = (): boolean => !this.stopped && !control.ended && control.lastAction === lastAction && !control.inUse, hasBegun = (): boolean => control.deeds > deeds;
-    for (let asked = false, looked = -1; waits(); await this.watches.until(control.panelId, () => !waits(), SIGNS_MS)) {
+    const { lastAction, deeds } = control, waits = (): boolean => !this.stopped && !control.ended && control.lastAction === lastAction;
+    let asked = false, looked = -1, /** Since when it asks for nothing of that. */ since = Infinity;
+    const isOver = (): boolean => asked && this.now() >= Math.max(control.leftAt, since + PERSON_LOOK_MS);
+    for (; waits(); await this.watches.until(control.panelId, () => !waits(), SIGNS_MS)) {
       const { seq } = this.watches.of(control.panelId);
       // it may wait for a whole night: what shows nothing new is as it was, and what they have not begun yet is not over
-      if (seq === looked || (asked && !hasBegun())) continue;
+      if ((seq === looked && !isOver()) || (asked && control.deeds === deeds)) continue;
       const is = await signInOn(control.page!.front());
       looked = is === undefined ? -1 : seq;
       asked ||= is === "asks";
-      if (asked && is === "none" && hasBegun() && waits()) return this.turns.done(control);
+      since = is === "none" ? Math.min(since, this.now()) : Infinity;
+      if (isOver() && waits()) { this.handBack(control.panelId); return; }
     }
   }
 

@@ -4,7 +4,7 @@ import { mkdtemp } from "node:fs/promises";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
-import { agentAction, CONTROL_WAIT_MS, KEY_HEADER, PERSON_HOLD_MS, type AgentAction, type ControlFrame, type PageDialog, type PageFile } from "../../../../packages/protocol/browser-control.ts";
+import { agentAction, CONTROL_WAIT_MS, KEY_HEADER, PERSON_HOLD_MS, PERSON_WRITE_MS, type AgentAction, type ControlFrame, type PageDialog, type PageFile } from "../../../../packages/protocol/browser-control.ts";
 import { BROWSER_CONTROL_END_REASONS, BROWSER_REFUSALS, browserNotStarted, PAGE_REFUSALS } from "../../../../packages/protocol/browser-panel.ts";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../../../../packages/protocol/opencode-session.ts";
@@ -828,6 +828,12 @@ describe("a page that a person only uses", () => {
 
   using("keeps what its agent knows where they have only turned the wheel, but for where that is on its last picture", async ({ comes, uses, tick, fake }) => {
     await comes({ kind: "screenshot" }).over;
+    // who copies something has moved nothing
+    uses("copy");
+    tick(3_000);
+    const same = comes({ kind: "click", x: 5, y: 6 });
+    await same.over;
+    expect([same.said, fake.sent.splice(0)]).toEqual(["done", ["1 click 5,6"]]);
     uses("wheel");
     tick(3_000);
     const point = comes({ kind: "click", x: 5, y: 6 }), one = comes(SELF);
@@ -1048,6 +1054,34 @@ describe("the agent hands the page over", () => {
       expect((await waiting).control).toMatchObject({ holder: "agent", last_action: { by: "person", kind: "hand-back" } });
     }));
 
+    it("it stays theirs where a code is asked for a moment after the password is gone, however long that takes to come to them, until they have given that too", () => signs(async ({ controls, panelId, key, asks, shows, passes, isTheirs, fake }) => {
+      shows("password");
+      await controls.handOver(panelId, key, REASON);
+      await passes(1_000);
+      asks.length = 0;
+      controls.uses(panelId, KEEPS.deed);
+      // the page fetches what comes next, and shows nothing of it meanwhile
+      shows("neither");
+      fake.opened[0]!.leads("http://localhost:5173/next");
+      await passes(1_500);
+      // no picture tells of that
+      shows("code");
+      await passes(120_000);
+      expect([isTheirs(), controls.askedBy("w1:p1")?.reason, asks]).toEqual([true, REASON, []]);
+      await expect(controls.act(panelId, key, { kind: "read" })).rejects.toMatchObject({ code: "browser_control_paused" });
+      // so too where they have allowed it on their phone, and left the page alone for long by then
+      for (const next of ["neither", "password"] as const) { shows(next); fake.opened[0]!.leads(`http://localhost:5173/${next}`); await passes(1_500); }
+      await passes(60_000);
+      expect(isTheirs()).toBe(true);
+      controls.uses(panelId, KEEPS.write);
+      shows("neither");
+      fake.opened[0]!.leads("http://localhost:5173/home");
+      await passes(PERSON_WRITE_MS - 1_000);
+      expect(isTheirs()).toBe(true);
+      await passes(3_000);
+      expect([isTheirs(), asks]).toEqual([false, [["w1:p1", false, undefined]]]);
+    }));
+
     it("it waits for their word where no page asked for a password, as to look at an order and press its last button, and where they only looked", () => signs(async ({ controls, panelId, key, fake, shows, passes, isTheirs }) => {
       await controls.handOver(panelId, key, "Look at it, then press Pay");
       controls.uses(panelId, KEEPS.deed);
@@ -1068,7 +1102,7 @@ describe("the agent hands the page over", () => {
       controls.uses(panelId, KEEPS.deed);
       await passes(2_000);
       controls.spoke("w1:p1");
-      expect(isTheirs()).toBe(false);
+      expect([controls.refuses(panelId), isTheirs()]).toEqual([false, false]);
     }));
   });
 

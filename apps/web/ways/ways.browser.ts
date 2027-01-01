@@ -257,6 +257,27 @@ export const BROWSER_WAYS: Ways = {
     await until(async () => await address(page).inputValue() === "example.com/other");
   } },
 
+  "a web page beside a chat: on a tablet the shortcut for the address has its field come, also where that says what an agent does there": { size: { width: 1000, height: 1300 }, device: { platform: "iPhone", touch: 5 }, async walk({ page, pc, open }) {
+    const browser = await atWork(page, pc), did = news(browser);
+    pc.put({ ...pc.entities.get("pc") as Pc, browses: true, glances: true });
+    browser.put({ taken: true });
+    await open(PLACE);
+    await see(picture(page));
+    await button(page, "Keyboard").click();
+    await typesThere(page);
+    // its agent goes on, and has done nothing yet: the keyboard is where it was
+    browser.put({ taken: false });
+    await see(page.getByText("Claude Code is using it"));
+    await gone(address(page));
+    await typesThere(page);
+    await page.keyboard.press("Meta+l");
+    await until(async () => await address(page).evaluate((field) => field === field.ownerDocument.activeElement));
+    await page.keyboard.press("Escape");
+    await see(page.getByText("Claude Code is using it"));
+    await gone(address(page));
+    await did();
+  } },
+
   "a web page beside a chat: on a PC with an older Ovis the first press takes the page over, which is theirs until they give it back": { ...PC, async walk({ page, pc, open }) {
     const browser = await atWork(page, pc), did = news(browser);
     browser.put({ shared: undefined });

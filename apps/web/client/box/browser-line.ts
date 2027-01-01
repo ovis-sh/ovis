@@ -15,7 +15,7 @@ export type Ask = { type: Act } | Extract<BrowserInput, { type: "open" | "show" 
 
 /** What makes the page theirs who do it: not a key that only holds another one, with which somebody may be about to leave this window, nor what goes elsewhere. */
 const begins = (word: BrowserInput): boolean => word.type === "pointer" ? word.do === "down" : word.type === "key" ? word.do === "down" && !/^(?:Shift|Control|Alt|Meta)$/.test(word.key)
-  : word.type === "open" ? !word.tab : /^(?:wheel|text|composing|back|forward|reload|answer|pick|files|close_window)$/.test(word.type);
+  : word.type === "open" ? !word.tab : /^(?:wheel|text|composing|copy|back|forward|reload|answer|pick|files|close_window)$/.test(word.type);
 
 /** What a person is shown of the page beside a pane, and of the connection. */
 export interface Shown {
@@ -175,7 +175,7 @@ export class BrowserLine {
   /** The text that is marked in the page: "" where none is, null where it could not be read. */
   readonly copied = (): Promise<string | null> => new Promise((give) => {
     const n = this.#asked += 1, seen = this.seen();
-    if (!seen || !this.say({ type: "copy", n, front: seen.front })) return give(null);
+    if (!seen || !this.does({ type: "copy", n, front: seen.front })) return give(null);
     const late = setTimeout(() => this.#copies.get(n)?.(null), COPIED_MS);
     this.#copies.set(n, (text) => { clearTimeout(late); this.#copies.delete(n); give(text); });
   });

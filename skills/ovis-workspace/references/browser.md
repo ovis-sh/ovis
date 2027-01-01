@@ -111,12 +111,13 @@ that page.
    control back. End your control with `browser.end` when done. Use `browser.close` only
    for a page you opened that nobody needs.
 
-The person uses the page too, whenever they like, and nobody asks for a turn. While they do,
-`browser.read`, `browser.screenshot`, `browser.wait` and `browser.collect` wait until they have
-left it alone, for up to 25 seconds: make the same call again to wait on. Anything else returns
-`browser_control_paused` then, and once after it `browser_page_used`: read the page, and go on
-from what they have done. Keep what they have filled in, and never send what they may still be
-writing: ask.
+The person uses the page too, whenever they like, and nobody asks for a turn. While they
+do, `browser.read`, `browser.screenshot`, `browser.wait` and `browser.collect` wait
+until they have left it alone, for up to 25 seconds: make the same call again to wait
+on. Anything else returns `browser_control_paused` then. After that read the page before
+you do anything else there, and go on from what they have done: an action without that
+returns `browser_page_used`. Keep what they have filled in, and never send what they may
+still be writing: ask.
 
 For a page that they have open beside you and speak of, look in `browser.list` for the panel
 whose `owners` name your pane, and take control of that one: it is there as they left it.

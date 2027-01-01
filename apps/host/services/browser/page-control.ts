@@ -45,6 +45,10 @@ export interface Control extends InPane {
   known: number;
   /** the `turn` with which they began to use it last */
   usedAt: number;
+  /** when they will have left it alone, by what they did there last, also where it waits for their word */
+  leftAt: number;
+  /** so many times it went back to its agent: what they did there before that is over */
+  returns: number;
   /** so many calls of its agent wait until they have left it alone */
   waiting: number;
   /** the change with which it became theirs: the last one its agent hears of until it has the page back */

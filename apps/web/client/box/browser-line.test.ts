@@ -88,13 +88,14 @@ it("does what they do in the page whoever has it, says so before only where the 
   };
   const shared = { shared: true } as const;
   for (const [page, before] of [[shared, []], [{}, ["take"]]] as const) {
-    for (const word of [down, letter, wheel, { type: "text", text: "a" }, { type: "reload" }, { type: "answer", dialog: "1", accept: true }] as const) expect([page, heard(page, word)]).toEqual([page, [...before, "do" in word ? `${word.type} ${word.do}` : word.type]]);
+    for (const word of [down, letter, wheel, { type: "text", text: "a" }, { type: "copy", n: 1 }, { type: "reload" }, { type: "answer", dialog: "1", accept: true }] as const) expect([page, heard(page, word)]).toEqual([page, [...before, "do" in word ? `${word.type} ${word.do}` : word.type]]);
     // what begins nothing there, or goes beside it, takes it from nobody
     for (const word of [up, goes, held, lifted, beside, { type: "close_tab", tab: "1" }, { type: "read", note: "1" }, { type: "give" }] as const) expect([page, word, heard(page, word)]).toEqual([page, word, ["do" in word ? `${word.type} ${word.do}` : word.type]]);
     // it is theirs already
     expect(heard({ ...page, taken: true }, down, opens)).toEqual(["pointer down", "open"]);
   }
   expect([heard(shared, opens), heard({}, opens)]).toEqual([["use", "open"], ["take", "open"]]);
+
   // an address goes out once there is a connection, and so does that
   last().says({ type: "page", uses: true, page: { ...PAGE, ...shared, taken: false } });
   last().heard.length = 0;
@@ -396,6 +397,11 @@ it("says whose picture is drawn, and not of what the last one is that came, nor 
   await shows({ ...PAGE, front: undefined }, "older");
   await draws();
   expect(line.seen()).toEqual({ front: undefined });
+  // and it tells what is marked there only to who has the page
+  last().says({ type: "page", uses: true, page: { ...PAGE, front: undefined, taken: false } });
+  last().heard.length = 0;
+  void line.copied();
+  expect(last().heard.map(({ type }) => type)).toEqual(["take", "copy"]);
 });
 
 it("has the PC send on where a window came in front of pictures that nobody had seen", async () => {
