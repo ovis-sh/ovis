@@ -196,6 +196,7 @@ export class Browsers {
         clearTimeout(before?.leaving);
         before?.wire?.close(DONE);
         over = until?.(() => { if (is()) this.#leave(key); });
+        this.#seen();
         this.#size();
         this.#tell(viewer);
       },
@@ -215,6 +216,7 @@ export class Browsers {
     };
     this.#letGo(viewer);
     viewer.wire = null;
+    this.#seen();
     this.#size();
     if (lost) viewer.leaving = setTimeout(go, LOST_MS).unref();
     else go();
@@ -227,6 +229,7 @@ export class Browsers {
     if (word?.type === "visibility") {
       if (viewer.uses && !!viewer.hidden !== word.hidden) {
         viewer.hidden = word.hidden;
+        this.#seen();
         this.#looked();
       }
       return;
@@ -326,13 +329,14 @@ export class Browsers {
     for (const button of [...viewer.begun.keys()]) if (typeof button === "number") this.#do(viewer, { type: "pointer", do: "up", x: -1, y: -1, button, buttons: 0, clicks: 0 });
   }
 
+  /** Somebody has come, has gone, or has turned to another tab. Each picture is told of by itself, and is nothing to that. */
+  #seen(): void { this.pages.shows?.(this.#panes); }
   readonly #panes = () => new Map([...this.#viewers.values()].flatMap(({ pane, wire, uses, hidden }) => wire && uses && !hidden
     ? [[pane, (why: Extract<Answer, { type: "failed" }>): void => { for (const one of this.#viewers.values()) if (one.pane === pane && one.uses) one.wire?.send(JSON.stringify(why)); }] as const] : []));
 
   /** One screencast feeds every active viewer of a page. Keep the sharper stream
    * while anyone can use it. Each slower viewer still has its own pacing window. */
   #looked(): void {
-    this.pages.shows?.(this.#panes);
     if (!this.pages.looked) return;
     const active = new Set<string>(), congested = new Set<string>();
     for (const { pane, wire, uses, waits, hidden } of this.#viewers.values()) {

@@ -340,9 +340,11 @@ export class BrowserPanels {
     return id;
   }
 
-  /** The same for one that has its ID from the server before this one, and had its place there. */
-  keeps(id: string): void {
+  /** The same for one that has its ID already, from the server before this one too; false where no place is left. */
+  keeps(id: string): boolean {
+    if (!this.reserved.has(id) && this.list(LOCAL_MACHINE).length + this.reserved.size >= MAX_PANELS_PER_PC) return false;
     this.reserved.add(id);
+    return true;
   }
 
   release(id: string): void {

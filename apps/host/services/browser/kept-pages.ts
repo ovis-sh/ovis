@@ -1,13 +1,15 @@
 /**
  * What is written down of the pages beside the panes (browser-control.ts), in `browser-pages.json`: where each was last and whose it
  * is, so that the next server can open it again once somebody looks (`BrowserControls.shows`). Nothing of what stood in one is there,
- * nor the key of an agent. A page in an empty profile of its own, and one in the person's own Chrome, is never in it.
+ * nor the key of an agent. Where several servers share the folder one alone has the file. What cannot be written is taken away: then
+ * the next server opens nothing again, and an agent begins at the address of its panel, as in any page of its own. A page in an empty profile of its own, and one in the person's own Chrome, is never in it.
  */
-import { chmodSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, renameSync, rmSync, truncateSync } from "node:fs";
 import { join } from "node:path";
 import { controlUrl, type ControlAgent } from "../../../../packages/protocol/browser-control.ts";
 import { BROWSER_PANEL_ID } from "../../../../packages/protocol/browser-panel.ts";
 import { isJsonObject } from "../../platform/http.ts";
+import { holdForLife, OwnerGuardBusy } from "../../platform/owner-guard.ts";
 import { damagedCopy, readStateDocument, writeStateDocument } from "../../platform/state-document.ts";
 
 export const BROWSER_PAGES_FILE = "browser-pages.json";
@@ -29,6 +31,9 @@ export interface KeptPage {
   readonly conversation: string | null;
   /** a person had it, and no agent may see it or do anything there */
   readonly taken: boolean;
+  /** else until when it is theirs, as they only used it */
+  readonly until?: number | undefined;
+  /** a person opened it, and no agent has driven it since */
   readonly opened: boolean;
   /** the panels name it */
   readonly listed: boolean;
@@ -40,13 +45,15 @@ const text = (value: unknown): value is string => typeof value === "string" && v
 
 function keptPage(value: unknown): KeptPage | null {
   if (!isJsonObject(value)) return null;
-  const { id, agent, lifetime, kind, conversation, taken, opened, listed, chosen } = value, url = controlUrl(value["url"]);
+  const { id, agent, lifetime, kind, conversation, taken, until, opened, listed, chosen } = value, url = controlUrl(value["url"]);
   if (!text(id) || !BROWSER_PANEL_ID.test(id) || url === null || !isJsonObject(agent)) return null;
   const { tab_id, pane_id, terminal_id } = agent;
   if (!text(tab_id) || !text(pane_id) || !text(terminal_id) || (lifetime !== undefined && !text(lifetime)) || (kind !== undefined && !text(kind)) || (conversation !== null && !text(conversation))) return null;
-  if (typeof taken !== "boolean" || typeof opened !== "boolean" || typeof listed !== "boolean" || typeof chosen !== "number" || !Number.isSafeInteger(chosen) || chosen < 0) return null;
-  return { id, url, agent: { tab_id, pane_id, terminal_id }, ...lifetime !== undefined && { lifetime }, ...kind !== undefined && { kind }, conversation, taken, opened, listed, chosen };
+  if ((until !== undefined && (typeof until !== "number" || !Number.isFinite(until))) || typeof taken !== "boolean" || typeof opened !== "boolean" || typeof listed !== "boolean" || typeof chosen !== "number" || !Number.isSafeInteger(chosen) || chosen < 0) return null;
+  return { id, url, agent: { tab_id, pane_id, terminal_id }, ...lifetime !== undefined && { lifetime }, ...kind !== undefined && { kind }, conversation, taken, ...until !== undefined && { until }, opened, listed, chosen };
 }
+/** All but what may be written a moment later. */
+const whose = (pages: readonly KeptPage[]): string => JSON.stringify(pages.map((page) => ({ ...page, url: "", until: page.until !== undefined })));
 
 export class KeptPages {
   private readonly path: string;
@@ -58,11 +65,17 @@ export class KeptPages {
   /** what the file holds, as far as this server knows, with the addresses and without */
   private written = "[]";
   private whose = "[]";
+  private release: (() => void) | undefined;
   private late: ReturnType<typeof setTimeout> | undefined;
 
   constructor(stateDir: string, private readonly writes = writeStateDocument) { this.path = join(stateDir, BROWSER_PAGES_FILE); }
 
   load(): KeptPage[] {
+    try { this.release = holdForLife(`${this.path}.lock`, "exclusive"); } catch (error) {
+      this.readOnly = true;
+      console.error(`No web page is opened again after a restart: ${error instanceof OwnerGuardBusy ? "another Ovis on the same state folder keeps them" : error instanceof Error ? error.message : String(error)}`);
+      return [];
+    }
     let read: ReturnType<typeof readStateDocument>;
     try { read = readStateDocument(this.path); } catch (error) {
       this.readOnly = true;
@@ -90,7 +103,7 @@ export class KeptPages {
 
   private knows(pages: readonly KeptPage[]): void {
     this.written = JSON.stringify(pages);
-    this.whose = JSON.stringify(pages.map((page) => ({ ...page, url: "" })));
+    this.whose = whose(pages);
   }
 
   /** Writes down that these are all: at once, or where they have only gone elsewhere, a moment later with what `all` has by then. */
@@ -98,11 +111,11 @@ export class KeptPages {
     if (this.readOnly) return;
     const pages = all();
     if (JSON.stringify(pages) === this.written) return;
-    if (!now && JSON.stringify(pages.map((page) => ({ ...page, url: "" }))) === this.whose) {
+    if (!now && whose(pages) === this.whose) {
       this.late ??= setTimeout(() => { this.late = undefined; this.save(all, true); }, MOVES_MS).unref();
       return;
     }
-    this.stop();
+    this.waits();
     try {
       if (this.damaged) this.putsAside();
       this.writes(this.path, JSON.stringify({ v: FILE_VERSION, pages }), false);
@@ -112,7 +125,7 @@ export class KeptPages {
       if (!this.failed) console.warn(`Could not save ${this.path}: ${error instanceof Error ? error.message : String(error)}`);
       this.failed = true;
       // what it says may be old: an agent could go on in a page that a person has taken since
-      if (!this.damaged) try { rmSync(this.path, { force: true }); this.knows([]); } catch { /* the next change tries again */ }
+      if (!this.damaged) try { this.takesAway(); this.knows([]); } catch { /* the next change tries again */ }
     }
   }
 
@@ -125,8 +138,19 @@ export class KeptPages {
     this.damaged = false;
   }
 
-  stop(): void {
+  private takesAway(): void {
+    // in a folder that nothing can be taken out of it can be emptied
+    try { rmSync(this.path, { force: true }); } catch { truncateSync(this.path); }
+  }
+
+  private waits(): void {
     clearTimeout(this.late);
     this.late = undefined;
+  }
+
+  stop(): void {
+    this.waits();
+    try { this.release?.(); } catch (error) { console.warn(error instanceof Error ? error.message : String(error)); }
+    this.release = undefined;
   }
 }

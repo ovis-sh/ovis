@@ -27,6 +27,7 @@ it("shows and drives the page beside a pane that went to another workspace, whic
   let seen: () => ReadonlyMap<string, unknown> = () => new Map();
   const pages: Pages = {
     shows: (panes) => { seen = panes; },
+    tabs: (pane) => pane === "w2:p5" ? [{ id: "bp_1", url: "https://example.com/", title: "Shop", on: true }, { id: "bp_2", url: "https://example.org/", title: "News" }] : [],
     of: (pane) => { asked.push(pane); return pane === "w2:p5" ? { id: "bp_1", held: false, picture: null, page: { url: "https://example.com/", title: "Shop", loading: false, back: false, forward: false, taken: false, driven: false } } : null; },
     does: async (pane, deed) => { done.push([pane, deed.type]); return undefined; },
     gives: async (pane, file) => { done.push([pane, file]); return true; },
@@ -39,7 +40,7 @@ it("shows and drives the page beside a pane that went to another workspace, whic
   try {
     const wired = next.socket(new URL("http://ovis/v1/panes/w1%3Ap1/browser?viewer=a&width=700&height=500&sharpness=1"), true)!;
     wired.bind({ send: (word) => { if (typeof word === "string") words.push(word); }, close: () => {} });
-    expect(words.map((word) => JSON.parse(word) as unknown)).toMatchObject([{ type: "page", page: { title: "Shop" } }]);
+    expect(words.map((word) => JSON.parse(word) as unknown)).toMatchObject([{ type: "page", page: { title: "Shop" }, tabs: [{ title: "Shop" }, { title: "News" }] }]);
     for (const word of [{ type: "reload" }, { type: "files", file: "its field", files: [] }]) wired.message(JSON.stringify(word));
     for (let turn = 0; turn < 50 && done.length < 2; turn++) await Promise.resolve();
     expect([[...new Set(asked)], done]).toEqual([["w2:p5"], [["w2:p5", "reload"], ["w2:p5", "its field"]]]);
