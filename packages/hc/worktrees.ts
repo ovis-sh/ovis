@@ -269,9 +269,15 @@ export async function repositoryOf(folder: string, reads: RepositoryReads = {}):
   const byLine = !listed.ok && /\bunknown switch\b/u.test(listed.stderr);
   if (byLine) listed = await run(folder, ["worktree", "list", "--porcelain"]);
   if (!listed.ok) throw new WorktreeError("worktree_list_failed", listed.stderr || "git worktree list failed");
-  const checkouts = parseCheckouts(listed.stdout, byLine ? "\n" : "\0").map((checkout) => ({ ...checkout, path: real(checkout.path) }));
-  const root = checkouts[0]?.path ?? real(top);
-  const repository: Repository = { repo_key: real(common), repo_name: basename(root), repo_root: root, checkout: real(top), git_dir: real(own), checkouts };
+  const checkout = real(top), repo_key = real(common), git_dir = real(own);
+  const listedCheckouts = parseCheckouts(listed.stdout, byLine ? "\n" : "\0").map((one) => ({ ...one, path: real(one.path) }));
+  // A repository whose Git directory is kept apart (`git init --separate-git-dir`) is told by
+  // `git worktree list` with that directory where its own checkout is. On the main checkout
+  // (`git_dir === repo_key`) the folder with the files is the top git answered for (`top`).
+  const checkouts = git_dir === repo_key && listedCheckouts[0]?.path === repo_key
+    ? [{ ...listedCheckouts[0], path: checkout }, ...listedCheckouts.slice(1)] : listedCheckouts;
+  const root = checkouts[0]?.path ?? checkout;
+  const repository: Repository = { repo_key, repo_name: basename(root), repo_root: root, checkout, git_dir, checkouts };
   if (cacheable) {
     const stamp = repoStamp(repository);
     if (stamp !== null) {

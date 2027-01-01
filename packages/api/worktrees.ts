@@ -36,7 +36,12 @@ async function repositoryOf(folder: string): Promise<Repository> {
     // where a folder was moved and a link left in its place, git still tells the old one
     return path ? [{ path: await real(path), branch: of("branch")?.replace(/^refs\/heads\//, "") ?? null, ...of("detached") !== undefined && { detached: true as const }, ...of("prunable") !== undefined && { gone: true as const } }] : [];
   }))).flat();
-  return { id: own.repo.id, root: all[0]!.path, all };
+  // A repository whose Git directory is kept apart (`git init --separate-git-dir`) is told by
+  // `git worktree list` with that directory where its own checkout is. The checkout this folder is
+  // in, where it is the main one, holds the folder with the files as its top (`own.top`).
+  const separate = !own.repo.linked && all[0]?.path === own.repo.id;
+  const worktrees = separate && all[0] ? [{ ...all[0], path: await real(own.top) }, ...all.slice(1)] : all;
+  return { id: own.repo.id, root: worktrees[0]?.path ?? own.top, all: worktrees };
 }
 
 const real = async (path: string): Promise<string> => realpath(path).catch(() => path);
