@@ -30,6 +30,21 @@ it("sends each touch key once, to the intended agent, and never past a question 
   expect(asking.typed).toEqual([]);
 });
 
+it("a failed touch key has a receipt and retrying it never presses it twice (#9006)", async () => {
+  await fc.assert(fc.asyncProperty(fc.constantFrom(...CHAT_KEYS), fc.boolean(), async (key, duringPress) => {
+    let presses = 0;
+    const { talk } = pane("claude", () => "", () => {
+      if (!duringPress) throw new Error("no screen");
+      return {};
+    }, undefined, { key: 0, look: 0, waits: () => { presses++; throw new Error("lost acknowledgement"); } });
+    const body = { key, agent: "claude", request: crypto.randomUUID() };
+    const answer = await talk.key("p", body);
+    expect(answer.result).toBe(duringPress ? "unclear" : "refused");
+    expect(await talk.key("p", body)).toEqual(answer);
+    expect(presses).toBe(duringPress ? 1 : 0);
+  }));
+});
+
 const recording = (path: string): string => readFileSync(join(import.meta.dir, "../agents", path), "utf8");
 
 /** What each stops at, as tried with the program: Escape once, but for these two, which look so at work and as they ask something. */

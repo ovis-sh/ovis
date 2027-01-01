@@ -159,6 +159,31 @@ export const SETTINGS_WAYS: Ways = {
     await until(() => pc.typed.includes("retry gets Keep these words"));
   } },
 
+  "restored settings clear a failed hold once the quick reply is kept (#9006)": { ...DESKTOP, async walk({ page, pc, open }) {
+    tells(pc, { autoSendQueued: false, showQuickReplies: true, quickReplies: ["Check once more"] });
+    pc.chats.set("retry", talk({ type: "user", text: "Check" }, { type: "tool", name: "Bash", summary: "run tests", ok: null }));
+    await page.addInitScript(`{
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (typeof key === "string" && key.startsWith("held:")) {
+          IDBObjectStore.prototype.put = put;
+          throw new DOMException("No room", "QuotaExceededError");
+        }
+        return put.call(this, value, key);
+      };
+    }`);
+    await open("/pane/retry/chat");
+    const reply = page.locator(".composer").getByRole("button", { name: "Check once more" });
+    const error = page.getByText("Not held: this device could not keep it.");
+    await reply.click();
+    await see(error);
+    await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 1_001; });
+    await reply.click();
+    await see(page.locator(".mine").filter({ hasText: "Check once more" }).getByText("Held. It goes out when you press Send."));
+    await gone(error);
+    deepEqual(pc.typed, []);
+  } },
+
   "restored settings change the grouping of steps and the destination of links in the chat": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "done" });
