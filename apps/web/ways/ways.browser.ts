@@ -1179,6 +1179,53 @@ export const BROWSER_WAYS: Ways = {
     await gone(page.getByRole("link", { name: "Show it" }));
   } },
 
+  "a web page under a file beside a chat: the line between them is drawn up, and the page gets that height, also once it is loaded or opened again; a double click makes both even": { ...PC, async walk({ page, pc, open }) {
+    pc.files.set("/home/me/shop/plan.md", `# A plan\n\n${"One more line.\n\n".repeat(80)}`);
+    await open("/pane/pay/file/plan.md");
+    await see(page.getByRole("heading", { name: "A plan" }));
+    const line = page.getByRole("separator", { name: /^Height of these two boxes/ }), file = page.locator("[data-box]", { has: page.getByRole("heading", { name: "A plan" }) }), web = page.locator("[data-box]", { has: picture(page) });
+    // one alone has all of it, and there is nothing to draw
+    equal(await line.count(), 0);
+    const browser = await atWork(page, pc), heights = async (): Promise<[number, number]> => [(await file.boundingBox())!.height, (await web.boundingBox())!.height];
+    browser.put({ taken: true });
+    const before = await fills(page, browser), even = await heights(), is = (...want: [number, number]): Promise<void> => until(async () => (await heights()).every((height, i) => Math.abs(height - want[i]!) < 2));
+    ok(Math.abs(even[0] - even[1]) < 2, even.join(" and "));
+    const draws = async (by: number): Promise<void> => {
+      const [x, y] = await middle(line);
+      await page.mouse.move(x, y);
+      const pressed = browser.did.length;
+      await page.mouse.down();
+      await page.mouse.move(x, y + by, { steps: 8 });
+      // the mouse is the line's all the way, also over the page
+      equal(browser.did.length, pressed);
+      await page.mouse.up();
+    };
+    await draws(-150);
+    await is(even[0] - 150, even[1] + 150);
+    // the line goes by whole pixels, and a half of one may have been there before
+    const { height } = await fills(page, browser);
+    ok(Math.abs(height - before.height - 150) <= 1, `${before.height} to ${height}`);
+    // neither goes away, however far it is drawn
+    await draws(-2_000);
+    await is(192, even[0] + even[1] - 192);
+    await draws(2_000);
+    await is(even[0] + even[1] - 192, 192);
+    await page.mouse.dblclick(...await middle(line));
+    await is(...even);
+    // the keys move it as well
+    await line.focus();
+    for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowUp");
+    await is(even[0] - 80, even[1] + 80);
+    await page.reload();
+    await see(picture(page));
+    await is(even[0] - 80, even[1] + 80);
+    await web.getByRole("button", { name: "Close", exact: true }).click();
+    await until(async () => await line.count() === 0 && Math.abs((await file.boundingBox())!.height - even[0] - even[1]) < 2);
+    await button(page, "More").first().click();
+    await page.getByRole("menuitem", { name: "Web page" }).click();
+    await until(async () => await line.count() === 1 && Math.abs((await file.boundingBox())!.height - even[0] + 80) < 2);
+  } },
+
   "a web page beside a chat: one that a person has stays with what they send there, as another agent begins to use one": { ...PC, async walk({ page, pc, open }) {
     const browser = await atWork(page, pc), did = news(browser), boxes = page.locator("[data-box]"), uploads = page.getByText("Uploading… 0 %"), { promise, resolve } = Promise.withResolvers<boolean>();
     const other = pc.browser("export"), url = "https://docs.example.com/";
