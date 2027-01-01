@@ -478,9 +478,9 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await page.mouse.click(...await on(page, 300, 400));
     await assert.rejects(driver.read(), { code: "browser_control_paused" });
     await page.getByRole("textbox", { name: "Terminal input" }).focus();
-    await page.keyboard.type("맞아");
     await page.keyboard.press("ArrowLeft");
-    await Bun.sleep(1_000);
+    await page.keyboard.type("맞아");
+    await until("what they write is there", async () => (await sdk.terminals.get(pane).read({ source: "visible" })).text.includes("맞아"));
     await assert.rejects(driver.read(), { code: "browser_control_paused" });
     await page.keyboard.press("Enter");
     await until("its agent has it", () => driver.read().then(({ text }) => /Kim is signed in/.test(text), () => false));

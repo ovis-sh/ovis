@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Entity, Question, Status } from "../wire/v1.ts";
 import { createNext, type Host } from "./index.ts";
+import { until } from "./live.fixture.ts";
 import type { Runtime } from "./runtime.ts";
 import type { Terminal } from "./terminal.ts";
 import { enters } from "./terminals.ts";
@@ -73,7 +74,7 @@ it("hears it in the terminal as a person presses Enter there, and by no other ke
     return async (...keys: string[]): Promise<string[]> => {
       const before = typed.length;
       for (const key of keys) wired.message(new TextEncoder().encode(key));
-      for (let turn = 0; turn < 200 && types && typed.length < before + keys.length; turn++) await Bun.sleep(5);
+      if (types) await until(() => typed.length === before + keys.length);
       return said.splice(0);
     };
   };
