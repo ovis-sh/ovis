@@ -70,8 +70,11 @@ export type Told =
   | { type: "wakes"; at: number }
   /** It goes on by itself again and again, or once at some time, until it is told `off`. */
   | { type: "schedule"; id: string; at: number | null; off?: true }
-  /** A person's words wait in its own queue, or are `out` of it again; null: something else, or it does not say what. */
-  | { type: "queued"; at: number | null; text: string | null; out?: true }
+  /**
+   * A person's words wait in its own queue, or are `out` of it again; null: something else, or it does not say what. `taken`: the
+   * words it took out, as it reads them, where the record already told that something came out without saying what: they count no second time.
+   */
+  | { type: "queued"; at: number | null; text: string | null; out?: true; taken?: true }
   /** What it runs from here on. */
   | { type: "runs"; runs: Runs; /** A selection for the next request, even if a reply to an earlier one follows it. */ choice?: true };
 
