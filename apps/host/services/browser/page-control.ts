@@ -19,6 +19,8 @@ export interface Control extends InPane {
   keyHash: Buffer | null;
   /** the address a person opened the page at, or took it at where no agent had it; null for one that is an agent's */
   opened: string | null;
+  /** an agent has driven it since a person last had it to hand over: for the next server it is that one's conversation's alone */
+  driven: boolean;
   /** the last address of a web page that it had */
   address: string | null;
   /** whether the panels name it: not a page that a person opened, before they gave it back */
@@ -67,6 +69,8 @@ export interface Control extends InPane {
 /** What an agent's action was let in by: it sends and tells nothing more once one of the two has changed. */
 export type Admitted = Pick<Control, "turn" | "keyHash">;
 
+/** Whether both are of one herdr, as far as anybody knows: another one may give a terminal ID again. */
+export const sameHerdr = (one: string | undefined, other: string | undefined): boolean => one === undefined || other === undefined || one === other;
 export const hash = (key: string): Buffer => createHash("sha256").update(key).digest();
 /**
  * Whether the agent that is in a pane by now goes on in the page as it is. Any does in one that is a person's. In one that an

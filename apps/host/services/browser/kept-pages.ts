@@ -4,7 +4,7 @@
  * nor the key of an agent. Where several servers share the folder one alone has the file. What cannot be written is taken away: then
  * the next server opens nothing again, and an agent begins at the address of its panel, as in any page of its own. A page in an empty profile of its own, and one in the person's own Chrome, is never in it.
  */
-import { chmodSync, renameSync, rmSync, truncateSync } from "node:fs";
+import { chmodSync, copyFileSync, renameSync, rmSync, truncateSync } from "node:fs";
 import { join } from "node:path";
 import { controlUrl, type ControlAgent } from "../../../../packages/protocol/browser-control.ts";
 import { BROWSER_PANEL_ID } from "../../../../packages/protocol/browser-panel.ts";
@@ -31,7 +31,7 @@ export interface KeptPage {
   readonly conversation: string | null;
   /** a person had it, and no agent may see it or do anything there */
   readonly taken: boolean;
-  /** else until when it is theirs, as they only used it */
+  /** else until when it is theirs at the latest, as they only used it */
   readonly until?: number | undefined;
   /** a person opened it, and no agent has driven it since */
   readonly opened: boolean;
@@ -53,7 +53,7 @@ function keptPage(value: unknown): KeptPage | null {
   return { id, url, agent: { tab_id, pane_id, terminal_id }, ...lifetime !== undefined && { lifetime }, ...kind !== undefined && { kind }, conversation, taken, ...until !== undefined && { until }, opened, listed, chosen };
 }
 /** All but what may be written a moment later. */
-const whose = (pages: readonly KeptPage[]): string => JSON.stringify(pages.map((page) => ({ ...page, url: "", until: page.until !== undefined })));
+const whose = (pages: readonly KeptPage[]): string => JSON.stringify(pages.map((page) => ({ ...page, url: "" })));
 
 export class KeptPages {
   private readonly path: string;
@@ -97,7 +97,7 @@ export class KeptPages {
       else pages.set(page.id, page);
     }
     if (this.damaged) console.error(`${this.path} is not a list of web pages; the next change keeps it as ${damagedCopy(this.path)}`);
-    else this.knows([...pages.values()]);
+    this.knows([...pages.values()]);
     return [...pages.values()];
   }
 
@@ -125,7 +125,12 @@ export class KeptPages {
       if (!this.failed) console.warn(`Could not save ${this.path}: ${error instanceof Error ? error.message : String(error)}`);
       this.failed = true;
       // what it says may be old: an agent could go on in a page that a person has taken since
-      if (!this.damaged) try { this.takesAway(); this.knows([]); } catch { /* the next change tries again */ }
+      if (this.damaged) try { copyFileSync(this.path, damagedCopy(this.path)); } catch { /* whose a page is matters more than what nobody could read */ }
+      try {
+        this.takesAway();
+        this.damaged = false;
+        this.knows([]);
+      } catch { /* the next change tries again */ }
     }
   }
 

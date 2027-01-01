@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import { PERSON_HOLD_MS } from "../../../../packages/protocol/browser-control.ts";
@@ -22,7 +22,7 @@ const file = (dir: string): string => join(dir, BROWSER_PAGES_FILE);
 const kept = (dir: string): KeptPage[] => existsSync(file(dir)) ? (JSON.parse(readFileSync(file(dir), "utf8")) as { pages: KeptPage[] }).pages : [];
 
 /** A server on the state folder `dir`: the second one there is that after a restart. */
-function server(dir: string, { panes = PANES as HerdrPane[] | null, lifetime = "life-1", opens, reads, now }: { now?: () => number; panes?: HerdrPane[] | null; lifetime?: string; opens?: () => Promise<void>; /** the roster as it is read now, while none is kept */ reads?: SessionSnapshot } = {}) {
+function server(dir: string, { panes = PANES as HerdrPane[] | null, lifetime = "life-1", opens, reads, now, reading, fresh }: { now?: () => number; /** before each look at the roster as it is now, and what that is where the kept one is behind */ reading?: () => Promise<void>; fresh?: SessionSnapshot; panes?: HerdrPane[] | null; lifetime?: string; opens?: () => Promise<void>; /** the roster as it is read now, while none is kept */ reads?: SessionSnapshot } = {}) {
   let machines = [pc(panes, lifetime)], keys = 0;
   const opened: { url: string; fresh: boolean; closed: boolean; events: PageEvents }[] = [], told: unknown[] = [];
   const openPage: OpenPage = async (events, options) => {
@@ -34,7 +34,7 @@ function server(dir: string, { panes = PANES as HerdrPane[] | null, lifetime = "
     return fakePage("", () => undefined, { url: () => one.url, go: goes, navigate: (url) => goes({ url }), close: () => { one.closed = true; }, note: () => note, tells: (given) => { note = { id: "1", ...given }; }, reads: () => { note = undefined; } });
   };
   const panels = new BrowserPanels({ stateDir: dir, machines: () => machines });
-  const controls = new BrowserControls({ stateDir: dir, panels, machines: () => machines, openPage, now, conversation, localSnapshot: async () => machines[0]!.snapshot ?? reads ?? roster([]), newKey: () => `key-${++keys}-secret`, comesMs: 0 });
+  const controls = new BrowserControls({ stateDir: dir, panels, machines: () => machines, openPage, now, conversation, localSnapshot: async () => { await reading?.(); return fresh ?? machines[0]!.snapshot ?? reads ?? roster([]); }, newKey: () => `key-${++keys}-secret`, comesMs: 0 });
   const pages = nextPages(controls);
   return {
     panels, controls, pages, opened, told,
@@ -192,7 +192,7 @@ describe("a page that a person had", () => {
     await after.looks(PANE);
     expect(await code(after.controls.start(id, PANE))).toBe("browser_control_paused");
     after.stop();
-    const later = server(dir, { now: () => Date.now() + PERSON_HOLD_MS });
+    const later = server(dir, { now: () => Date.now() + 2 * PERSON_HOLD_MS });
     await later.controls.start(id, PANE);
     expect(later.opened).toHaveLength(1);
     later.stop();
@@ -211,6 +211,46 @@ describe("a page that a person had", () => {
     await told();
     expect(after.opened).toHaveLength(1);
     warned.mockRestore();
+    after.stop();
+  }));
+
+  it("refuses an agent that asked before they gave it back, however long it waits to hear of the panes", () => withTempDir("ovis-kept-", async (dir) => {
+    const gate = Promise.withResolvers<void>();
+    let waits = false;
+    const one = server(dir, { reading: async () => { if (waits) await gate.promise; } }), id = await one.opens();
+    await WAYS["a person took"]!.does(one, id);
+    waits = true;
+    const starts = code(one.controls.start(id, PANE));
+    await turns();
+    one.controls.handBack(id);
+    gate.resolve();
+    expect(await starts).toBe("browser_control_paused");
+    one.stop();
+  }));
+
+  it("is written down as theirs for longer as soon as they use it for longer", () => withTempDir("ovis-kept-", async (dir) => {
+    let now = 1_000_000;
+    const one = server(dir, { now: () => now }), id = await one.opens();
+    await one.controls.start(id, PANE);
+    for (const later of [0, 9_000, 9_000]) {
+      now += later;
+      await one.controls.input(id, { kind: "text", text: "a" });
+      // also where this server ends without a word
+      expect(kept(dir)[0]!.until).toBeGreaterThanOrEqual(now + PERSON_HOLD_MS);
+    }
+    one.stop();
+  }));
+
+  it("keeps its place though its panel goes with the tab that held it", () => withTempDir("ovis-kept-", async (dir) => {
+    const before = server(dir), { id } = await before.panels.open({ machineId: "local", paneId: OTHER, url: SITE });
+    await before.controls.start(id, PANE);
+    before.controls.take(id);
+    before.stop();
+    const after = server(dir);
+    for (let at = 1; at < MAX_PANELS_PER_PC; at++) await after.opens(`https://example.com/${at}`);
+    await after.roster(PANES.slice(0, 1));
+    expect(after.panels.list()).toHaveLength(MAX_PANELS_PER_PC - 1);
+    expect(await code(after.opens("https://example.com/more"))).toBe("browser_panels_full");
     after.stop();
   }));
 
@@ -240,15 +280,83 @@ describe("a page that a person had", () => {
   }));
 });
 
+describe("as a page is on its way", () => {
+  /** One that a person took, whose browser is waited for by somebody who looks, and does not start. */
+  const fails = (does: (after: Server, id: string) => Promise<void> | void, then: (after: Server, id: string, works: () => void) => Promise<void>) => withTempDir("ovis-kept-", async (dir) => {
+    const before = server(dir), id = await before.opens();
+    await WAYS["a person took"]!.does(before, id);
+    before.stop();
+    const warned = spyOn(console, "warn").mockImplementation(() => undefined), gate = Promise.withResolvers<void>();
+    gate.promise.catch(() => undefined);
+    let works = false;
+    const after = server(dir, { opens: async () => { if (!works) await gate.promise; } });
+    await after.looks(PANE);
+    await does(after, id);
+    gate.reject(new NotStarted("Chrome", "no"));
+    await turns();
+    await then(after, id, () => { works = true; });
+    warned.mockRestore();
+    after.stop();
+  });
+  it("an agent that waits for it hears of no moment in which nobody has it, where its browser does not start", () => {
+    const heard: unknown[] = [];
+    let over = false;
+    return fails(async (after, id) => {
+      let { seq } = await after.controls.state(id, undefined, undefined, true);
+      void (async () => { while (!over) { const state = await after.controls.state(id, seq, AbortSignal.timeout(300), true); heard.push(state.control?.holder); ({ seq } = state); } })().catch(() => undefined);
+    }, async (_, id) => { await Bun.sleep(50); over = true; expect([id !== "", heard.filter((holder) => holder !== "person")]).toEqual([true, []]); });
+  });
+  it("what they do meanwhile holds though its browser does not start: another address, and that they give it back", () => fails(async (after, id) => {
+    await after.controls.openBeside(PANE, LATER);
+    after.controls.handBack(id);
+  }, async (after, id, works) => {
+    works();
+    await after.controls.start(id, PANE);
+    expect([after.opened.at(-1)!.url, after.pages.of(PANE)?.page.driven]).toEqual([LATER, true]);
+  }));
+  it("its browser may end before it is there: it sleeps on, and once alone", () => withTempDir("ovis-kept-", async (dir) => {
+    const before = server(dir), id = await before.opens();
+    await WAYS["a person took"]!.does(before, id);
+    before.stop();
+    const warned = spyOn(console, "warn").mockImplementation(() => undefined);
+    let ends = true;
+    const after: Server = server(dir, { opens: async () => { await Promise.resolve(); if (!ends) return; after.opened[0]!.events.onExit(); throw new NotStarted("Chrome", "no"); } });
+    await after.looks(PANE);
+    warned.mockRestore();
+    expect(kept(dir)).toMatchObject([{ id, taken: true }]);
+    expect(kept(dir)).toHaveLength(1);
+    ends = false;
+    await after.looks();
+    await after.looks(PANE);
+    expect(after.pages.of(PANE)?.page.taken).toBe(true);
+    after.stop();
+  }));
+  it("who looks first after an agent had no browser has it tried again", () => withTempDir("ovis-kept-", async (dir) => {
+    const before = server(dir), id = await before.opens();
+    await before.controls.start(id, PANE);
+    before.stop();
+    const warned = spyOn(console, "warn").mockImplementation(() => undefined);
+    let works = false;
+    const after = server(dir, { opens: async () => { if (!works) throw new NotStarted("Chrome", "no"); } });
+    expect(await code(after.controls.start(id, PANE))).toBe("browser_control_unavailable");
+    works = true;
+    await after.looks(PANE);
+    expect(after.pages.of(PANE)?.page.url).toBe(SITE);
+    warned.mockRestore();
+    after.stop();
+  }));
+});
+
 describe("a page that an agent had", () => {
-  it("is that conversation's alone, though a person had opened it and handed it over", () => withTempDir("ovis-kept-", async (dir) => {
+  for (const ends of [false, true]) it(`is that conversation's alone, though a person had opened it and handed it over${ends ? ", and that agent is done with it" : ""}`, () => withTempDir("ovis-kept-", async (dir) => {
     const before = server(dir);
     await before.controls.openBeside(PANE, SITE);
     const { id } = before.pages.of(PANE)!;
     before.controls.handBack(id);
     await turns();
-    await before.controls.start(id, PANE);
+    const { key } = await before.controls.start(id, PANE);
     await before.goes(LATER);
+    if (ends) before.controls.endByAgent(id, key);
     before.stop();
     const after = server(dir);
     await after.controls.start(id, OTHER);
@@ -289,6 +397,34 @@ describe("a page that an agent had", () => {
       after.controls.close(id);
       after.stop();
     }
+  }));
+
+  it("is opened once though one of two starts hears of the panes only after the other has it", () => withTempDir("ovis-kept-", async (dir) => {
+    const before = server(dir), id = await before.opens();
+    await before.controls.start(id, PANE);
+    await before.goes(LATER);
+    before.stop();
+    const gate = Promise.withResolvers<void>();
+    let read = 0;
+    const after = server(dir, { reading: async () => { if (++read === 1) await gate.promise; } });
+    const late = after.controls.start(id, PANE);
+    await after.controls.start(id, PANE);
+    gate.resolve();
+    const { key } = await late;
+    await after.controls.act(id, key, { kind: "read" });
+    expect(after.opened.map(({ url, closed }) => [url, closed])).toEqual([[LATER, false]]);
+    after.stop();
+  }));
+
+  it("is not opened for one that asks as herdr has begun anew, which the kept roster does not show yet", () => withTempDir("ovis-kept-", async (dir) => {
+    const before = server(dir), id = await before.opens();
+    await before.controls.start(id, PANE);
+    await before.goes(LATER);
+    before.stop();
+    const after = server(dir, { fresh: roster(PANES, "life-2") });
+    await after.controls.start(id, PANE);
+    expect(after.opened.map(({ url }) => url)).toEqual([SITE]);
+    after.stop();
   }));
 
   it("is where it was still once its browser starts again, though the agent asked while none did", () => withTempDir("ovis-kept-", async (dir) => {
@@ -392,11 +528,27 @@ describe("what does not come back", () => {
     const before = server(dir), id = await before.opens();
     await WAYS["a person took"]!.does(before, id);
     await before.roster(PANES, "life-2");
-    expect(before.pages.of(PANE)?.page.taken).toBe(true);
-    await before.goes(LATER);
+    // it stands by itself from then on, and not beside the pane that has the ID
+    expect([before.pages.of(PANE), before.pages.left().map((page) => page.id), before.pages.of(id)?.page.taken]).toEqual([null, [id], true]);
+    await before.controls.beside(id)!.page!.navigate(LATER);
     before.stop();
     expect(kept(dir)).toMatchObject([{ id, lifetime: "life-1" }]);
     await nothing(dir, { lifetime: "life-2" });
+  }));
+  it("the last page that could be read of a damaged file, once a person closed it", () => withTempDir("ovis-kept-", async (dir) => {
+    const said = spyOn(console, "error").mockImplementation(() => undefined), before = server(dir), id = await before.opens();
+    await WAYS["a person took"]!.does(before, id);
+    before.stop();
+    writeFileSync(file(dir), JSON.stringify({ v: 1, pages: [null, ...kept(dir)] }));
+    const after = server(dir), waits = after.controls.state(id, 0, undefined, true).then(({ control }) => control, (error: { code?: string }) => error.code);
+    await turns();
+    after.panels.close(id);
+    after.controls.close(id);
+    // who waits for it hears of that at once
+    expect(await waits).toBe(null);
+    after.stop();
+    await nothing(dir);
+    said.mockRestore();
   }));
   it("more pages than a PC has places for", () => withTempDir("ovis-kept-", async (dir) => {
     const page = { url: SITE, agent: { tab_id: "w1:t1", pane_id: PANE, terminal_id: "term-a" }, conversation: null, taken: true, opened: true, listed: false, chosen: 0 };
@@ -436,6 +588,21 @@ describe("browser-pages.json", () => {
     expect(text).not.toContain(key);
     expect(text).not.toContain(new Bun.CryptoHasher("sha256").update(key).digest("hex"));
     one.stop();
+  }));
+  // root may write there all the same
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("is emptied where nothing can be written or taken out of its folder, also where it is damaged", () => withTempDir("ovis-kept-", async (dir) => {
+    const warned = spyOn(console, "warn").mockImplementation(() => undefined), said = spyOn(console, "error").mockImplementation(() => undefined);
+    const page = { id: "bp_0123456789", url: SITE, agent: { tab_id: "w1:t1", pane_id: PANE, terminal_id: "term-a" }, conversation: "talk-1", taken: false, opened: false, listed: true, chosen: 0 } satisfies KeptPage;
+    for (const rows of [[page], [null, page]]) {
+      writeFileSync(file(dir), JSON.stringify({ v: 1, pages: rows }));
+      const pages = new KeptPages(dir);
+      pages.load();
+      chmodSync(dir, 0o500);
+      try { pages.save(() => [{ ...page, taken: true }]); } finally { chmodSync(dir, 0o700); }
+      expect(readFileSync(file(dir), "utf8")).toBe("");
+      pages.stop();
+    }
+    for (const spy of [warned, said]) spy.mockRestore();
   }));
   it("is one server's alone, where several share the folder", () => withTempDir("ovis-kept-", async (dir) => {
     const one = server(dir), id = await one.opens();
