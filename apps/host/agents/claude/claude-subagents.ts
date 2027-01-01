@@ -71,9 +71,10 @@ export function lineNotifications(line: string): TaskNotification[] {
   return entry === null ? [] : blocksIn(entry).flatMap((block) => taskNotification(block) ?? []);
 }
 
+type Launch = { at: number; title: string; call: string | null; seq: number };
 interface Commands {
   calls: Map<string, string>;
-  launches: Map<string, { at: number; title: string; call: string | null; seq: number }>;
+  launches: Map<string, Launch>;
   seq: number;
   ends: Map<string, CommandTold[]>;
   /** the `/loop` wakeup set and not fired yet, by its `ScheduleWakeup` call: a session has one at a time */
@@ -800,6 +801,20 @@ export function backgroundCommand(parentPath: string, id: string): boolean {
 
 const time = (value: string | null): number => value === null ? 0 : Date.parse(value) || 0;
 
+/**
+ * The order agent files are read in: a file whose last read ran out of budget first, then the newest. Each file's own
+ * entry is looked up once, not on each of a sort's comparisons.
+ */
+function hungryFirst(dir: string): (a: { id: string; mtimeMs: number }, b: { id: string; mtimeMs: number }) => number {
+  const hungry = new Map<string, number>();
+  const of = (id: string): number => {
+    let found = hungry.get(id);
+    if (found === undefined) hungry.set(id, found = Number(works.get(join(dir, `agent-${id}.jsonl`))?.hungry ?? false));
+    return found;
+  };
+  return (a, b) => of(b.id) - of(a.id) || b.mtimeMs - a.mtimeMs;
+}
+
 const previous = new Map<string, Map<string, OmoTask>>();
 
 export type ClaudeSubagentStateResult = {
@@ -943,14 +958,15 @@ function claudeSubagentStateCore(parentPath: string, live: boolean, now: number,
       const stat = plain(inFolder(`agent-${id}.jsonl`));
       if (stat !== null && now - stat.mtimeMs > RECENT_MS) stale.add(id);
       return stat !== null && now - stat.mtimeMs <= RECENT_MS ? [{ id, mtimeMs: stat.mtimeMs, stat }] : [];
-    }).sort((a, b) => Number(works.get(join(dir, `agent-${b.id}.jsonl`))?.hungry ?? false) - Number(works.get(join(dir, `agent-${a.id}.jsonl`))?.hungry ?? false) || b.mtimeMs - a.mtimeMs).slice(0, MAX_AGENTS);
+    }).sort(hungryFirst(dir)).slice(0, MAX_AGENTS);
     remember(staleAgents, dir, { at: skip !== null ? known!.at : now, ids: stale, gen: ++staleScanSeq }, 256);
   }
   const parent = scanParent(parentPath);
   if (parent === null && files.length === 0) return { tasks: [], historyNeeded: false, historyPending: false, settled: true, behind: false, watch: [], running: 0, turnRunning: 0, promptAt: null, resting: false };
   let behind = false;
-  const running: OmoTask[] = [];
-  const ended: OmoTask[] = [];
+  // each with its time, read from its text once: a busy session has thousands that ended today, sorted on each poll
+  const running: { task: OmoTask; at: number }[] = [];
+  const ended: { task: OmoTask; at: number }[] = [];
   const promptAt = parent?.promptAt ?? null;
   let turnRunning = 0;
   const all = new Map<string, OmoTask>();
@@ -1031,13 +1047,14 @@ function claudeSubagentStateCore(parentPath: string, live: boolean, now: number,
     }
     return first;
   };
-  const unresolved = () => sources.some((source) => [...source.launches].some(([id, launch]) => endOf(id, launch, source) === undefined && !(launch.at <= (halts.get(source) ?? -Infinity))));
+  // the launches no end was found for yet, looked up once: told ends added below only ever end more of them
+  const open: { id: string; launch: Launch; source: Commands }[] = [];
+  for (const source of sources) for (const [id, launch] of source.launches) if (endOf(id, launch, source) === undefined) open.push({ id, launch, source });
+  const unresolved = () => open.some(({ id, launch, source }) => endOf(id, launch, source) === undefined && !(launch.at <= (halts.get(source) ?? -Infinity)));
   const historyNeeded = parent !== null && parent.windowed && unresolved();
   // Reused command IDs need only the endings from their earliest outstanding launch.
   const wanted = new Map<string, number>();
-  for (const source of sources) for (const [id, launch] of source.launches) {
-    if (endOf(id, launch, source) === undefined) wanted.set(id, Math.min(launch.at, wanted.get(id) ?? Infinity));
-  }
+  for (const { id, launch } of open) wanted.set(id, Math.min(launch.at, wanted.get(id) ?? Infinity));
   const evidence = historyNeeded ? history === undefined ? commandHistory(parentPath, parent!.historyLimit, true, wanted) : history : null;
   const current = evidence !== null && parent !== null && evidence.version.size === parent.version.size && evidence.version.mtimeMs === parent.version.mtimeMs;
   const told = evidence === null || parent === null || !sameHistory(evidence.version, parent.version) ? null
@@ -1056,21 +1073,20 @@ function claudeSubagentStateCore(parentPath: string, live: boolean, now: number,
     }
   }
   remember(previous, parentPath, all, 256);
-  running.sort((a, b) => time(a.started_at) - time(b.started_at));
-  const last = (task: OmoTask): number => time(task.ended_at) || time(task.started_at);
-  ended.sort((a, b) => last(b) - last(a));
+  running.sort((a, b) => a.at - b.at);
+  ended.sort((a, b) => b.at - a.at);
   const resting = parent !== null && !parent.behind && parent.whole && parent.restAt !== null;
-  return { tasks: [...running, ...ended.slice(0, RECENT_LIMIT)], historyNeeded, historyPending, settled, behind: behind && budget.left < READ_BUDGET, watch: files.map(({ id }) => id), running: running.length, turnRunning, promptAt, resting };
+  return { tasks: [...running.map(({ task }) => task), ...ended.slice(0, RECENT_LIMIT).map(({ task }) => task)], historyNeeded, historyPending, settled, behind: behind && budget.left < READ_BUDGET, watch: files.map(({ id }) => id), running: running.length, turnRunning, promptAt, resting };
 
   function keep(task: OmoTask, dispatched = time(task.started_at)): void {
     all.set(task.id, task);
     if (task.status === "running") {
-      running.push(task);
+      running.push({ task, at: time(task.started_at) });
       if (promptAt === null || dispatched >= promptAt) turnRunning += 1;
     }
     else {
       const at = time(task.ended_at) || time(task.started_at);
-      if (at !== 0 && now - at <= RECENT_MS) ended.push(task);
+      if (at !== 0 && now - at <= RECENT_MS) ended.push({ task, at });
     }
   }
 }
