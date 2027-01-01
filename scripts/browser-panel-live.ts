@@ -451,6 +451,9 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await page.keyboard.type("Kim");
     await page.keyboard.press("Tab");
     await page.keyboard.type("hunter2");
+    // its agent is told nothing of that
+    await assert.rejects(driver.read(), { code: "browser_control_paused" });
+    const from = performance.now();
     await page.keyboard.press("Enter");
     // it leads back to the shop, which is told, and is gone by itself
     await page.getByRole("heading", { name: "Shop" }).waitFor();
@@ -460,9 +463,11 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await until("a picture of the page", () => sharp(page));
     await saveEvidence(page, evidence, "live-signed-in.png");
     // nothing is pressed, and nobody is told: the page shows that they are signed in, and its agent goes on once they have left it alone
-    await assert.rejects(driver.read(), { code: "browser_control_paused" });
-    const from = performance.now(), { seq } = await sdk.browser.controlState(id), { control } = await sdk.browser.controlState(id, { after: seq }), took = Math.round(performance.now() - from);
-    assert.equal(control?.holder, "agent");
+    let now = await sdk.browser.controlState(id);
+    while (now.control?.holder === "person" && performance.now() - from < 30_000) now = await sdk.browser.controlState(id, { after: now.seq });
+    const took = Math.round(performance.now() - from);
+    assert.equal(now.control?.holder, "agent");
+    assert.ok(took > 9_000, `after ${took} ms`);
     await page.getByText("“Example 계정으로 로그인해 주세요”").waitFor({ state: "detached" });
     const { text, window } = await driver.read();
     assert.match(text, /Kim is signed in/);
@@ -485,7 +490,7 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await page.keyboard.press("Enter");
     await until("its agent has it", () => driver.read().then(({ text }) => /Kim is signed in/.test(text), () => false));
     await page.getByText("“어느 계정인지 확인해 주세요”").waitFor({ state: "detached" });
-    return `${took} ms after they had signed in`;
+    return `${took} ms after the press that signed them in`;
   });
   await check("a window that the person closes leads back to the page, which hears of it as in any browser", async () => {
     sites.forget();
