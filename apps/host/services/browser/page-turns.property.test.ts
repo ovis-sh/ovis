@@ -24,7 +24,7 @@ beforeEach(() => { jest.useFakeTimers(); });
 afterEach(() => { jest.useRealTimers(); });
 const settle = async (): Promise<void> => { for (let turn = 0; turn < 60; turn++) await Promise.resolve(); };
 
-it("gives a page to whoever does something there, without a word from anybody: a person at once and always, and its agent as soon as they have left it alone, never before, and never what it did not know of (#9007)", async () => {
+it("gives a page to whoever does something there, without a word from anybody: a person at once and always, and its agent as soon as they have left it alone, never before, and never what it did not know of (#9008)", async () => {
   await fc.assert(fc.asyncProperty(steps, async (all: readonly Step[]) => withTempDir("ovis-turns-", async (dir) => {
     let clock = 1_000;
     const machines = [pc([{ ...pane("w1:p1", "w1:t1", "term-a"), agent: "claude", agent_status: "working" }])], panels = new BrowserPanels({ stateDir: dir, machines: () => machines });
