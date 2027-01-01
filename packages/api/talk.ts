@@ -252,12 +252,18 @@ export class Talk {
   key(pane: string, given: ChatKey, access?: AbortSignal): Promise<Receipt> {
     const run = given.run ?? this.run();
     return this.#once(pane, given.request, async () => {
-      if (this.#isAnother(run) || await this.chats.hasLeft(pane, given.conversation)) return { result: "refused", why: "conversation" };
-      const look = await this.questions.look(pane);
-      if (!look?.agent || look.agent.id !== given.agent) return { result: "refused", why: "no_agent" };
-      if (look.question || look.early) return { result: "refused", why: "question" };
-      if (access?.aborted || !await this.#begin(pane, { key: given.key }, access, run)) return { result: "refused", why: "failed" };
-      return { result: "delivered" };
+      let pressing = false;
+      try {
+        if (this.#isAnother(run) || await this.chats.hasLeft(pane, given.conversation)) return { result: "refused", why: "conversation" };
+        const look = await this.questions.look(pane);
+        if (!look?.agent || look.agent.id !== given.agent) return { result: "refused", why: "no_agent" };
+        if (look.question || look.early) return { result: "refused", why: "question" };
+        access?.throwIfAborted();
+        pressing = true;
+        return await this.#begin(pane, { key: given.key }, access, run) ? { result: "delivered" } : { result: "refused", why: "failed" };
+      } catch {
+        return pressing ? { result: "unclear" } : { result: "refused", why: "failed" };
+      }
     });
   }
 

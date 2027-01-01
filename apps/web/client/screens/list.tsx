@@ -136,10 +136,10 @@ export function List({ pcs: all, stand, outbox, drafts, read, chosen, front, cov
       {/* where others are under it, its sign is the button that folds them */}
       {/* of a worktree: the agent a press on it opens, as today's list has it */}
       {place === "under" ? twig?.folds ? <span className="w-3.5 flex-none" /> : opens.pane.agent && !twig ? <Mark agent={opens.pane.agent} size={14} tint="text-text" /> : <GitBranch size={14} className={sign} /> : <span className={SIGN}>{place === "top" && (workspace.repo?.linked ? <GitBranch size={15} className={sign} /> : <Tag id={workspace.id} />)}</span>}
-      <span className="min-w-0">
+      {settings.twoRows ? <span className="min-w-0">
         <span className="title block truncate leading-5">{nameOf(workspace)}</span>
-        {settings.twoRows && <small className="block truncate pb-0.5 text-xs text-dim">{opens.pane.topic || opens.pane.title}</small>}
-      </span>
+        <small className="block truncate pb-0.5 text-xs text-dim">{opens.pane.topic || opens.pane.title}</small>
+      </span> : <span className="title min-w-0 truncate leading-5">{nameOf(workspace)}</span>}
       {more > 0 && <small className={`flex-none tabular-nums ${SMALL} ${lit || onMenu ? "text-dim" : "text-faint"}`}>+{more}</small>}
       <Behind lit={lit || onMenu}>{workspace.detached ? t.detached : branchNote(workspace)}</Behind>
       {pinnedOn(pc).includes(workspace.id) && <Pin size={12} className="flex-none text-faint" role="img" aria-label={t.pinned} />}

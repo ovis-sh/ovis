@@ -512,7 +512,11 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     if (beside(text, 0)) return;
     if (willHold) {
       // A quick reply is separate from whatever is being written in the field.
-      void holdsIn()(text, [], NO_PICTURES).then((ok) => { if (!ok) setRefused(t.notHeld); else usedAt(address, "composer_held_followup"); }, () => setRefused(t.notHeld));
+      void holdsIn()(text, [], NO_PICTURES).then((ok) => {
+        if (!ok) return setRefused(t.notHeld);
+        setRefused((error) => error === t.notHeld ? null : error);
+        usedAt(address, "composer_held_followup");
+      }, () => setRefused(t.notHeld));
     } else say(text, []);
   };
 
