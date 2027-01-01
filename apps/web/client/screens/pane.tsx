@@ -5,7 +5,7 @@ import { isCollie, type Pane } from "../../../../packages/wire/v1-first.ts";
 import { AlertButton, useAlerts } from "../alert-switch.tsx";
 import { linkToFile, nameOf } from "../box/first.ts";
 import type { Beside } from "../box/agent.tsx";
-import type { Came } from "../box/arrives.ts";
+import type { Known } from "../box/arrives.ts";
 import { agentAt, BROWSER, isPage, type Open, type Place, placeOf, SHOWN, useOpen } from "../box/open.ts";
 import { useChanges } from "../box/use-changes.ts";
 import { Awaited } from "../awaited.tsx";
@@ -168,15 +168,16 @@ export function PaneScreen(props: ScreenProps) {
     if (narrow || !place || place.pc !== pc?.address || !workspace?.panes.includes(place.pane) || (large && !loaded) || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     // what opens it comes with what draws it: its room is there at once. Where that does not come, the address of what was pressed last says so to whoever has not gone elsewhere
-    const { href } = location;
+    const { href } = location, isStill = (): boolean => latest.current === link && location.href === href;
     latest.current = link;
     if (!loaded && sees(place)) ask(place.pane);
-    void useBoxes.get().then(({ openBy }) => { openBy(link, pc, home, place, busy.current, large, loaded !== null); if (!sees(place)) go(linkTo(pc, place.pane)); }, () => { if (latest.current === link && location.href === href) go(link.href); }).finally(() => ask(undefined));
+    void useBoxes.get().then(({ openBy }) => { openBy(link, pc, home, place, busy.current, large, loaded !== null); if (!sees(place) && isStill()) go(linkTo(pc, place.pane)); }, () => { if (isStill()) go(link.href); }).finally(() => ask(undefined));
   }
 
-  /** As it was when they came to it, or last out of sight: its agent may do something there before what tells that is here. */
-  const met = useRef<Came>(undefined), key = `${narrow || itsPlace}|${pc && countOf(pc)}`;
-  if (document.hidden || !met.current?.pane || met.current.key !== key) met.current = { key, pane: pc?.connection === "live" && pane };
+  /** Each PC as it was last out of sight or without room for a page, or first told of since: its agents may do something there before what tells that is here. */
+  const known = useRef<Known>(undefined);
+  if (document.hidden || narrow || !known.current) known.current = { pcs: new Map(), panes: new Map() };
+  for (const one of pcs) { const run = `${one.address}|${countOf(one)}`; if (one.connection === "live" && !known.current.pcs.has(run)) known.current.pcs.set(run, one); }
 
   const menu = usePaneMenu(false);
   const asksMenu = useEarlyMenu(menu !== null, usePaneMenu.get, () => `${address}|${pc && countOf(pc)}`, "tab", "pane");
@@ -279,7 +280,7 @@ export function PaneScreen(props: ScreenProps) {
       {collie && does && does.of === `${address}|${pane.id}` && talks && pc && <talks.Doing key={does.of} does={does.what} pc={pc} pane={pane} onClose={() => setDoes(null)} />}
       {menu && pc && pane && workspace && <menu.PaneMenu key={`menu ${home} ${countOf(pc)}`} {...{ pc, workspace, layout, offered }} shown={pane} />}
       {steps && !covered && pc && pane && workspace && <steps.Steps {...{ pcs, pc, workspace, pane, layout, place }} />}
-      {loaded && hasBoxes && pane && <loaded.Leads front={`${address}|${pane.id}`} own={own.map((id) => `${address}|${id}`)} all={out} seen={[...beside.keys()]} {...{ pcs, place, home, covered, busy, sight, sees }} came={met} />}
+      {loaded && hasBoxes && pane && <loaded.Leads front={`${address}|${pane.id}`} own={own.map((id) => `${address}|${id}`)} all={out} seen={[...beside.keys()]} {...{ pcs, place, home, covered, busy, sight, sees, known }} />}
       <Restarted pcs={pcs} />
       {unsent && unsentOf?.startsWith(`${address}|`) && <unsent.Unsent key={unsentOf} {...{ pcs, drafts }} here={pc && unsentPane && { pc, pane: unsentPane }} onClose={() => askFor(null)} />}
       {narrow && !isLone && strip}

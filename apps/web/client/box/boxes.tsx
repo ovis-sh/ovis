@@ -60,10 +60,10 @@ export function openBy(link: HTMLElement, pc: PcView, home: string, place: Place
   if (folder && !busy.has(folder.id)) close(home, folder.id); else opens(link, pc, home, place, busy, large);
 }
 /** What goes on by itself beside the pane of the address, `front`: who goes where from what is shown there, the key that opens again what was closed last, and that the page an agent uses comes beside its pane. A phone on its side is wide, and has no room for that all the same. */
-export function Leads({ home, covered, came, busy, sight, sees, ...given }: Parameters<typeof Lead>[0] & Pick<Parameters<typeof Arrives>[0], "covered" | "came" | "sight"> & { home: string; busy: RefObject<Set<number>>; sees: (box: Place) => boolean }) {
+export function Leads({ home, covered, known, busy, sight, sees, ...given }: Parameters<typeof Lead>[0] & Pick<Parameters<typeof Arrives>[0], "covered" | "known" | "sight"> & { home: string; busy: RefObject<Set<number>>; sees: (box: Place) => boolean }) {
   const { pcs, front } = given, pc = pcAt(pcs, front), pane = pc && paneOf(pc, front.slice(pc.address.length + 1));
   useKey("reopen", !covered && pc && canReopen(home, sees) ? () => reopen(home, (id) => paneOf(pc, id) !== undefined, [...busy.current], sees) : undefined);
-  return <><Lead {...given} />{pc && pane && home && !PHONE && <Arrives {...{ pcs, pc, sight, covered, came }} front={pane.id} />}</>;
+  return <><Lead {...given} />{pc && pane && home && !PHONE && <Arrives {...{ pcs, pc, sight, covered, known }} />}</>;
 }
 /** Takes a file from its page to a box beside its pane; what was closed last opens there too. */
 export function ToSide({ pc, pane, workspace, at, covered }: Pick<BoxProps, "pc" | "pane"> & Pick<Place, "at"> & { workspace: string; covered: boolean }) {

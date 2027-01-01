@@ -635,8 +635,26 @@ export const OWN_CHROME_WAYS: Ways = {
     works(pc);
     await see(page.locator(".opened"));
     equal(await page.locator("[data-box]").count(), 0);
+    // and so does that of another tab, once somebody is there
+    const browser = pc.browser("export"), docs = page.getByRole("region", { name: "Docs" });
+    browser.put({ url: "https://docs.example.com/", title: "Docs", driven: true });
+    pc.change("export", { page: { url: "https://docs.example.com/", at: Date.now(), driven: "export" } });
+    pc.change("pay", { title: "결제 다시" });
+    await see(page.getByRole("heading", { name: "결제 다시" }));
     await comes();
     await see(page.getByText("Claude Code is using it"));
+    equal(await docs.count(), 0);
+    await page.locator('[data-tab="export-tab"] a').first().click();
+    await see(docs);
+    // closed it stays away
+    await page.locator("[data-box]", { has: docs }).getByRole("button", { name: "Close", exact: true }).click();
+    await gone(docs);
+    await page.locator('[data-tab="pay-tab"] a').first().click();
+    await see(page.getByText("Claude Code is using it"));
+    await page.locator('[data-tab="export-tab"] a').first().click();
+    await see(page.locator('[data-pane="export"]'));
+    await Bun.sleep(300);
+    equal(await docs.count(), 0);
   } },
 
   ...Object.fromEntries((["out of sight", "with another run of the PC"] as const).map((how) => [`a page that came ${how} before what draws it is here opens nothing once that is`, { ...PC, async walk({ page, pc, open }) {
