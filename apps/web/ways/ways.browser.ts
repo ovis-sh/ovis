@@ -1179,7 +1179,7 @@ export const BROWSER_WAYS: Ways = {
     await gone(page.getByRole("link", { name: "Show it" }));
   } },
 
-  "a web page beside a chat: once Ovis was started again it comes back into the box that stayed, whoever had it, and says so until somebody has read that": { ...PC, async walk({ page, pc, open }) {
+  "a web page beside a chat: once Ovis was started again it comes back into the box that stayed, whoever had it, and says so until somebody has read that (#9007)": { ...PC, async walk({ page, pc, open }) {
     const boxes = page.locator("[data-box]"), said = page.getByText("Reopened after Ovis restarted. What was typed here is gone");
     for (const taken of [false, true]) {
       const browser = await atWork(page, pc);

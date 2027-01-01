@@ -43,9 +43,8 @@
  * once they have let it in. All of that is the same there, but that its agent has no DevTools Protocol of its own. A page does
  * not go from one browser to another: an agent that starts anew in the other one gets a page of its own there.
  *
- * The next server opens a page again at its last address, once somebody looks at the box beside its pane (`shows`) or its agent starts
- * anew: until then it `sleeps` (kept-pages.ts). One that a person had is theirs all that time, and no agent may have it. One that an
- * agent drove is nobody's, and only the same conversation goes on in it. None comes back that was in an empty profile or in the person's own Chrome.
+ * The next server opens a page again at its last address, once somebody looks (sleeping-pages.ts). One that a person had is theirs all
+ * that time. One that an agent drove is nobody's, and only the same conversation goes on in it.
  *
  * A page closes with its agent's pane, with the panel and with this server. One that a person holds outlives the first two,
  * until they give it back or close it. One that nobody uses for hours is closed too (`used`). Its panel stays, at whose
@@ -73,16 +72,15 @@ import { type ControlledPage, NotStarted, type OpenPage, type PageView } from ".
 import { agentIn, type InPane, inPane, sameAgent, terminalOf } from "./in-pane.ts";
 import { ActionFailed, type GoingAct, PageActs, siteOf } from "./page-acts.ts";
 import { type Asked, isPast, type PageBeside } from "./page-beside.ts";
-import { type KeptPage, KeptPages } from "./kept-pages.ts";
+import type { KeptPage } from "./kept-pages.ts";
 import { DialogOpen } from "./page-dialogs.ts";
 import { clicked, isNamed, pressed, scrolled, typed } from "./page-input.ts";
+import { SleepingPages } from "./sleeping-pages.ts";
 
 /** Each page is looked at so often, and closed once so many looks in a row have found nobody who uses it: three hours, without those in which this PC slept. One in the person's own Chrome that its agent is done with has ten minutes. */
 const LOOK_MS = 60_000, MOST_UNUSED = 180, MOST_LEFT = 10;
 /** Whoever asked for a page looks on for so long, until they ask again. */
 const LOOKS_ON_MS = 10_000;
-/** As a PC stops Ovis it may stop the browser first: a page whose browser has ended stays written down for so long. */
-const GOES_TOO_MS = 10_000;
 
 /** Why so many pages are over is remembered: one more, and the oldest is not. */
 const MOST_ENDED = 50;
@@ -217,18 +215,8 @@ export class BrowserControls implements PanelPages {
   private readonly newKey: () => string;
   private readonly cdp: AgentCdpServer | null;
   private readonly unsubscribe: () => void;
-  private readonly file: KeptPages | undefined;
-  /** the pages of the server before this one that nobody has looked at since, by their panels */
-  private readonly sleeps = new Map<string, KeptPage>();
-  /** those that are being opened again */
-  private readonly wakes = new Map<string, Promise<void>>();
-  /** those that could not be, until somebody looks anew */
-  private readonly tried = new Set<string>();
-  /** those whose browser has just ended (GOES_TOO_MS) */
-  private readonly lost = new Map<string, KeptPage>();
-  /** of the herdr whose roster was read last */
-  private lifetime: string | undefined;
-  private looksAt: () => ReadonlyMap<string, (error: unknown) => void> = () => new Map();
+  /** the pages of the server before this one */
+  private readonly sleeps: SleepingPages;
   /** runs while there is a control */
   private looks: ReturnType<typeof setInterval> | undefined;
 
@@ -237,17 +225,13 @@ export class BrowserControls implements PanelPages {
     this.newKey = options.newKey ?? (() => randomBytes(32).toString("base64url"));
     this.cdp = options.cdp === true ? new AgentCdpServer((panelId, key, socket) => this.connectCdp(panelId, key, socket)) : null;
     options.panels.pages = this;
-    this.file = options.stateDir === undefined ? undefined : new KeptPages(options.stateDir);
-    for (const page of this.file?.load() ?? []) {
-      this.sleeps.set(page.id, page);
-      this.choices = Math.max(this.choices, page.chosen);
-      if (!page.listed) options.panels.keeps(page.id);
-    }
+    this.sleeps = new SleepingPages(options.stateDir, options.panels, () => options.machines(), this.controls, (page) => this.reopens(page));
+    this.choices = this.sleeps.chosen;
     // the panels let a panel go on their own too (a tab no roster ever showed, once their wait is over): its control
     // goes with it. Only the panel is checked here; a pane is checked against a roster as it comes (observe)
     this.unsubscribe = options.panels.subscribe(() => {
       for (const control of [...this.controls.values()]) if (!taken(control) && this.panelLeft(control)) this.end(control, this.endReason(control));
-      this.forgets();
+      this.sleeps.forgets();
     });
   }
 
@@ -268,7 +252,7 @@ export class BrowserControls implements PanelPages {
 
   private changed(panelId: string): void {
     this.tells(panelId);
-    this.writes();
+    this.sleeps.writes();
   }
 
   /** As `changed`, where no more than its picture is another one. */
@@ -279,84 +263,16 @@ export class BrowserControls implements PanelPages {
     for (const listener of [...this.listeners]) listener();
   }
 
-  /** What the next server is to know of the pages. */
-  private readonly all = (): KeptPage[] => {
-    const open = [...this.controls.values()].flatMap((control) => this.written(control) ?? []);
-    return [...[...this.sleeps.values(), ...this.lost.values()].filter(({ id }) => !this.controls.has(id)), ...open];
-  };
+  /** Beside which panes somebody looks at the page, or for it, each with who is told that one could not be opened again. */
+  shows(panes: () => ReadonlyMap<string, (error: unknown) => void>): void { this.sleeps.shows(panes); }
 
-  private written(control: Control): KeptPage | undefined {
-    const { panelId: id, agent: { tab_id, pane_id, terminal_id }, kind, conversation, opened, listed, chosen, fresh, own, page } = control;
-    const url = control.address = controlUrl(page?.tabs()[0]?.url()) ?? control.address ?? opened;
-    if (fresh || own !== undefined || !terminal_id || url === null) return undefined;
-    return { id, url, agent: { tab_id, pane_id, terminal_id }, ...this.lifetime !== undefined && { lifetime: this.lifetime }, ...kind !== undefined && { kind }, conversation, taken: taken(control), opened: opened !== null, listed, chosen };
-  }
-
-  /** What becomes of the pages as this server stops says nothing of them. */
-  private writes(now = false): void {
-    if (this.stopped) return;
-    this.lifetime = this.local()?.snapshot?.herdr_lifetime ?? this.lifetime;
-    this.file?.save(this.all, now);
-  }
-
-  /** The pane beside which a page of the server before this one was, as the roster has it by now. */
-  private paneWas({ agent, lifetime }: KeptPage): HerdrPane | undefined {
-    const now = this.local()?.snapshot;
-    return lifetime !== undefined && now?.herdr_lifetime !== undefined && lifetime !== now.herdr_lifetime ? undefined : now?.panes.find((pane) => sameAgent(agent, agentIn(pane)));
-  }
-
-  /** The pages that sleep are gone with their terminal, and with their panel unless a person had them. */
-  private forgets(): void {
-    const local = this.local(), known = local?.state === "connected" && local.snapshot !== null, before = this.sleeps.size;
-    for (const page of [...this.sleeps.values()]) {
-      const { id, listed, taken } = page;
-      if ((!known || this.paneWas(page)) && (taken || !this.panelLeft({ listed, panelId: id }))) continue;
-      this.sleeps.delete(id);
-      if (!listed) this.options.panels.release(id);
-    }
-    if (this.sleeps.size !== before) this.writes();
-  }
-
-  /** Beside which panes somebody looks at the page, or for it: those that sleep there are opened again, and each is told where one could not be. */
-  shows(panes: () => ReadonlyMap<string, (error: unknown) => void>): void {
-    this.looksAt = panes;
-    this.wakesSeen();
-  }
-
-  private wakesSeen(): void {
-    if (this.sleeps.size === 0 || this.stopped) return;
-    const seen = this.looksAt();
-    for (const page of [...this.sleeps.values()]) {
-      // it may have another ID by now
-      const pane = this.paneWas(page), fails = pane && seen.get(pane.pane_id);
-      if (!fails) this.tried.delete(page.id);
-      else if (!this.tried.has(page.id)) void this.wake(page).catch(fails);
-    }
-  }
-
-  /** Opens it again where it was: whose it was, it is from the beginning. Who comes meanwhile finds it there, or waits for the same. */
-  private wake(page: KeptPage): Promise<void> {
-    const { id, url, agent, kind, conversation, opened, listed, chosen } = page;
-    const control = this.keep(id, { agent, kind, conversation, named: null, rosterSeen: true }, { address: url, opened: opened ? url : null, listed, chosen, ...page.taken && { holder: "person", personUntil: Infinity } });
-    const woken = (async () => {
-      let its: ControlledPage;
-      try { its = await this.open(control); } catch (error) {
-        // one that did not start may the next time; one that somebody closed meanwhile is closed
-        if (!this.stopped && !this.controls.has(id) && error instanceof BrowserPanelRefused && error.code === "browser_control_unavailable") {
-          this.sleeps.set(id, page);
-          this.tried.add(id);
-          if (!listed) this.options.panels.keeps(id);
-          this.forgets();
-          this.writes();
-        }
-        throw error;
-      }
-      its.tells({ kind: "reopened" });
-      // where it does not come the page says so itself. They may have said where else it is to go
-      await its.go({ url: control.opened ?? url }).catch(() => undefined);
-    })().finally(() => { this.wakes.delete(id); });
-    this.wakes.set(id, woken);
-    return woken;
+  /** Opens a page of the server before this one where it was. Whose it was, it is from the beginning. */
+  private async reopens({ id, url, agent, kind, conversation, opened, listed, chosen, taken }: KeptPage): Promise<void> {
+    const control = this.keep(id, { agent, kind, conversation, named: null, rosterSeen: true }, { address: url, opened: opened ? url : null, listed, chosen, ...taken && { holder: "person", personUntil: Infinity } });
+    const page = await this.open(control);
+    page.tells({ kind: "reopened" });
+    // they may have said where else it is to go
+    await page.go({ url: control.opened ?? url }).catch(() => undefined);
   }
 
   /** Which pages somebody looks at by now, by their controls: of one that is far away pictures come for them alone. */
@@ -389,7 +305,7 @@ export class BrowserControls implements PanelPages {
     return { ...inPane(pane, kept !== undefined), conversation: roster && now ? await this.options.conversation?.(roster, paneId) ?? null : null };
   }
 
-  private panelLeft({ listed, panelId }: Pick<Control, "listed" | "panelId">): boolean {
+  private panelLeft({ listed, panelId }: Control): boolean {
     if (listed) try { this.options.panels.get(panelId); } catch { return true; }
     return false;
   }
@@ -454,7 +370,7 @@ export class BrowserControls implements PanelPages {
   /** One that a person opened, or took, is theirs: it is never unused. */
   unusedFor(panelId: string): number {
     const held = this.controls.get(panelId);
-    return !held ? this.sleeps.get(panelId)?.taken ? 0 : Infinity : held.keyHash === null && held.opened === null && !this.used(held) ? held.unused * LOOK_MS : 0;
+    return !held ? this.sleeps.taken(panelId) ? 0 : Infinity : held.keyHash === null && held.opened === null && !this.used(held) ? held.unused * LOOK_MS : 0;
   }
 
   /** The control that is there, if that agent may have the page of it. */
@@ -476,10 +392,8 @@ export class BrowserControls implements PanelPages {
   async start(panelId: string, paneId: string, { fresh = false, own = false, tab }: { fresh?: boolean; own?: boolean | OwnBrowserId; tab?: string | undefined } = {}, gone?: AbortSignal): Promise<ControlStarted> {
     if (this.options.panels.get(panelId).machine_id !== LOCAL_MACHINE) throw new BrowserPanelRefused("browser_control_unavailable");
     const opener = await this.options.panels.agentPaneFor(panelId, paneId);
-    const pane = await this.pane(opener ?? paneId, true), sleeps = this.sleeps.get(panelId);
-    // the same conversation goes on where it was; it is told below why there is no browser
-    if (sleeps && !sleeps.taken && !fresh && own === false && tab === undefined && !this.stopped && goesOn({ conversation: sleeps.conversation, opened: sleeps.opened ? sleeps.url : null, keyHash: null, fresh: false }, pane)) void this.wake(sleeps);
-    await this.wakes.get(panelId)?.catch(() => undefined);
+    const pane = await this.pane(opener ?? paneId, true);
+    await this.sleeps.starts(panelId, ({ conversation, opened, url }) => !fresh && own === false && tab === undefined && goesOn({ conversation, opened: opened ? url : null, keyHash: null, fresh }, pane));
     const before = this.free(panelId, pane);
     const asks = own !== false || (!fresh && before?.own !== undefined && goesOn(before, pane)), chromes = this.options.own;
     this.options.panels.asksOwn(panelId, pane.agent, asks);
@@ -552,7 +466,7 @@ export class BrowserControls implements PanelPages {
       panelId, ...pane, fresh: false, own: undefined, keyHash: null, opened: null, address: null, listed: true, startedAt: this.now(), nth: ++this.kept, chosen: 0, page: null, window: null, seen: CONTROL_VIEWPORT, holder: "agent", personUntil: 0, heldAt: this.changes + 1,
       lastAction: null, unused: 0, called: false, lane: Promise.resolve(), sent: Promise.resolve(), turn: 0, inflight: null, acts: new PageActs(this.now, () => this.changed(panelId), () => ++this.acted), going: null, lastAct: null, ended: false, endedReason: null, release: undefined, cdp: new Map(), ...given,
     };
-    for (const before of [this.sleeps, this.lost, this.tried]) before.delete(panelId);
+    this.sleeps.over(panelId);
     this.endedReasons.delete(panelId);
     this.endedThere.delete(terminalOf(pane.agent));
     this.controls.set(panelId, control);
@@ -592,7 +506,7 @@ export class BrowserControls implements PanelPages {
         onChange: () => { if (this.controls.get(panelId) === control) this.changed(panelId); },
         onWindow: (window) => { for (const tool of control.cdp.values()) tool.came(window); },
         // the page or its browser crashed or was killed: there is no page left to drive
-        onExit: (barred) => { if (own === undefined) { this.loses(control); this.end(control, BROWSER_CONTROL_END_REASONS.browserClosed); } else this.end(control, ...this.options.own!.whyEnded(own, barred)); },
+        onExit: (barred) => { if (own === undefined) { this.sleeps.loses(control); this.end(control, BROWSER_CONTROL_END_REASONS.browserClosed); } else this.end(control, ...this.options.own!.whyEnded(own, barred)); },
       }, { fresh, of: control.of });
     } catch (error) {
       if (this.controls.get(panelId) === control) this.end(control);
@@ -608,13 +522,6 @@ export class BrowserControls implements PanelPages {
     void page.view(control.window);
     this.changed(panelId);
     return page;
-  }
-
-  private loses(control: Control): void {
-    const page = this.controls.get(control.panelId) === control ? this.written(control) : undefined;
-    if (!page) return;
-    this.lost.set(page.id, page);
-    setTimeout(() => { if (this.lost.get(page.id) === page) { this.lost.delete(page.id); this.writes(); } }, GOES_TOO_MS).unref();
   }
 
   private async started(control: Control, key: string): Promise<ControlStarted> {
@@ -793,7 +700,7 @@ export class BrowserControls implements PanelPages {
   /** Whether a person holds the panel's page now: an agent neither closes the panel nor starts anew under them. */
   heldByPerson(panelId: string): boolean {
     const control = this.controls.get(panelId);
-    if (control === undefined) return this.sleeps.get(panelId)?.taken === true;
+    if (control === undefined) return this.sleeps.taken(panelId);
     this.lapse(control);
     return control.holder === "person";
   }
@@ -1160,19 +1067,17 @@ export class BrowserControls implements PanelPages {
     return { seq: seq(), control: shown, frame: hides ? null : frame };
   }
 
-  /** Opens the pages again that somebody waits for since before the roster showed their panes. Ends each control whose panel or agent pane is gone, but for a page a person has. For one that was handed over before the roster showed its agent they are called now. */
+  /** Ends each control whose panel or agent pane is gone, but for a page a person has. For one that was handed over before the roster showed its agent they are called now. */
   observe(): void {
     for (const control of [...this.controls.values()]) {
       if (!taken(control) && this.agentLeft(control)) this.end(control, this.endReason(control));
       else if (asked(control) && !control.called && this.askedBy(this.paneId(control))) this.asks(control, true);
     }
-    this.forgets();
-    this.wakesSeen();
+    this.sleeps.observe();
   }
 
   stop(): void {
-    this.writes(true);
-    this.file?.stop();
+    this.sleeps.stop();
     this.stopped = true;
     this.unsubscribe();
     for (const control of [...this.controls.values()]) this.end(control);
