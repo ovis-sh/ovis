@@ -67,8 +67,8 @@ import { AgentCdp, type CdpSocket } from "./agent-cdp.ts";
 import { AgentCdpServer, type CdpConnection } from "./agent-cdp-server.ts";
 import { does as agentDoes, TAKES_MS, windowOf } from "./agent-does.ts";
 import { BrowserPanelRefused, type BrowserPanels, type PanelPages } from "./browser-panels.ts";
-import { aside, CALL_WAIT_MS, inTime } from "./chrome-cdp.ts";
-import { type ControlledPage, NotStarted, type OpenPage, type PageView } from "./controlled-page.ts";
+import { aside } from "./chrome-cdp.ts";
+import { type ControlledPage, IsFile, NotStarted, type OpenPage, type PageView } from "./controlled-page.ts";
 import { agentIn, type InPane, inPane, sameAgent, terminalOf } from "./in-pane.ts";
 import { ActionFailed, type GoingAct, PageActs, siteOf } from "./page-acts.ts";
 import { type Asked, isPast, type PageBeside } from "./page-beside.ts";
@@ -195,12 +195,14 @@ export class BrowserControls implements PanelPages {
   /** Opens a page of the server before this one where it was. Whose it was, it is from the beginning. */
   private async reopens({ id, url, agent, lifetime, kind, conversation, opened, listed, chosen, taken, until = 0 }: KeptPage): Promise<void> {
     const held = taken ? Infinity : until > this.now() ? until : 0;
-    const control = this.keep(id, { agent, kind, conversation, lifetime, named: null, rosterSeen: true }, { address: url, opened: opened ? url : null, driven: !opened, listed, chosen, ...held > 0 && { holder: "person", personUntil: held } });
+    const control = this.keep(id, { agent, kind, conversation, lifetime, named: null, rosterSeen: true }, { reopened: true, address: url, opened: opened ? url : null, driven: !opened, listed, chosen, ...held > 0 && { holder: "person", personUntil: held } });
     if (held > 0) this.lapses(control);
     const page = await this.open(control);
     page.tells({ kind: "reopened" });
     // they may have said meanwhile where else it is to go
-    await inTime(page.go({ url: control.address ?? url }), CALL_WAIT_MS).catch(() => undefined);
+    const stop = control.inflight = new AbortController();
+    await page.navigate(control.address ?? url, stop.signal).catch((error: unknown) => { if (error instanceof IsFile) control.address = null; });
+    if (control.inflight === stop) control.inflight = null;
   }
 
   /** Which pages somebody looks at by now, by their controls: of one that is far away pictures come for them alone. */
@@ -322,10 +324,10 @@ export class BrowserControls implements PanelPages {
     // who asks while a person has it is refused, and not kept waiting for when they give it back
     if (this.heldByPerson(panelId)) throw new BrowserPanelRefused("browser_control_paused");
     // of several that ask for one of the server before this one at a time each goes on in it, and the last has it
-    const slept = this.sleeps.has(panelId), opener = await this.options.panels.agentPaneFor(panelId, paneId);
+    const slept = this.sleeps.page(panelId), opener = await this.options.panels.agentPaneFor(panelId, paneId);
     const pane = await this.pane(opener ?? paneId, true);
     this.free(panelId, pane);
-    await this.sleeps.starts(panelId, pane, ({ conversation, opened, url }) => !fresh && own === false && tab === undefined && goesOn({ conversation, opened: opened ? url : null, keyHash: null, fresh }, pane), gone);
+    await this.sleeps.starts(panelId, slept, pane, ({ conversation, opened, url }) => !fresh && own === false && tab === undefined && goesOn({ conversation, opened: opened ? url : null, keyHash: null, fresh }, pane), gone);
     const before = this.free(panelId, pane);
     const asks = own !== false || (!fresh && before?.own !== undefined && goesOn(before, pane)), chromes = this.options.own;
     this.options.panels.asksOwn(panelId, pane.agent, asks);
@@ -337,7 +339,7 @@ export class BrowserControls implements PanelPages {
     const held = this.free(panelId, pane);
     const key = this.newKey();
     if (held !== undefined) {
-      if (!this.agentLeft(held) && !fresh && tab === undefined && held.page !== null && held.own === chrome && (chrome !== undefined || sameHerdr(held.lifetime, pane.lifetime)) && goesOn(slept ? { ...held, keyHash: null } : held, pane)) {
+      if (!this.agentLeft(held) && !fresh && tab === undefined && held.page !== null && held.own === chrome && (chrome !== undefined || sameHerdr(held.lifetime, pane.lifetime)) && goesOn(slept && held.reopened ? { ...held, keyHash: null } : held, pane)) {
         this.unkey(held, false);
         if (pane.conversation === null || pane.conversation !== held.conversation || !sameAgent(pane.agent, held.agent)) held.acts.empties();
         Object.assign(held, { ...pane, keyHash: hash(key), driven: true, startedAt: this.now(), seen: CONTROL_VIEWPORT, unused: 0 } satisfies Partial<Control>);
@@ -366,6 +368,7 @@ export class BrowserControls implements PanelPages {
         act.ends("done");
       } catch (error) {
         kept = chrome !== undefined && isKept(error);
+        if (error instanceof IsFile) control.address = null;
         // the page says why itself (a dev server not up yet): the control stands
         act.ends("failed", "unloaded");
       }
@@ -528,6 +531,7 @@ export class BrowserControls implements PanelPages {
   /** What that agent does next is to be seen: of its pages none that a person only looked at stays before it. One that they have does. */
   private unchosen(agent: Control["agent"]): void {
     for (const control of this.controls.values()) if (!taken(control) && sameAgent(control.agent, agent)) control.chosen = 0;
+    this.sleeps.unchosen(agent);
   }
 
   /** The pages beside the pane as they stand side by side. `free`: no agent has it, so that a person may close it or turn to another window of it. */
@@ -676,6 +680,8 @@ export class BrowserControls implements PanelPages {
     control.going?.ends("stopped");
     control.inflight?.abort();
     if (control.personUntil !== Infinity) control.personUntil = until;
+    // whose it is has to be known, also of one that has come to no page
+    if (taken(control) && control.listed && !this.panelLeft(control)) control.address ??= this.options.panels.get(control.panelId).url;
     this.lapses(control);
     this.changed(control.panelId);
   }

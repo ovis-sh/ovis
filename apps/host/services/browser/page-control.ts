@@ -21,7 +21,9 @@ export interface Control extends InPane {
   opened: string | null;
   /** an agent has driven it since a person last had it to hand over: for the next server it is that one's conversation's alone */
   driven: boolean;
-  /** the last address of a web page that it had */
+  /** it was opened again, of the server before this one */
+  readonly reopened?: true | undefined;
+  /** the last address of a web page that it had, or is to have at first; null for that of a file, which would be saved once more */
   address: string | null;
   /** whether the panels name it: not a page that a person opened, before they gave it back */
   listed: boolean;

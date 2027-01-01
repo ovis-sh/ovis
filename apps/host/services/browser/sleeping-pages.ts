@@ -3,7 +3,7 @@
  * starts anew. browser-control.ts opens them then, and asks here whose one is until that. What it has open itself is written down for
  * the next server by way of this.
  */
-import { type BrowserControl, controlUrl, PERSON_HOLD_MS } from "../../../../packages/protocol/browser-control.ts";
+import { type BrowserControl, type ControlAgent, controlUrl, PERSON_HOLD_MS } from "../../../../packages/protocol/browser-control.ts";
 import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { BrowserPanelRefused, type BrowserPanels } from "./browser-panels.ts";
@@ -45,7 +45,7 @@ export class SleepingPages {
   has(id: string): boolean { return this.all.has(id) || this.wakes.has(id); }
 
   /** As it is while it is not among the open ones. */
-  private page(id: string): KeptPage | undefined { return this.all.get(id) ?? this.wakes.get(id)?.page; }
+  page(id: string): KeptPage | undefined { return this.all.get(id) ?? this.wakes.get(id)?.page; }
 
   /** Whether a person has it: then no agent may have it. */
   taken(id: string): boolean {
@@ -67,6 +67,11 @@ export class SleepingPages {
     const waking = this.wakes.get(id);
     if (waking) waking.over = true;
     for (const before of [this.all, this.lost, this.tried, this.wakes]) before.delete(id);
+  }
+
+  /** What that agent does next is to be seen before those that a person only looked at. */
+  unchosen(agent: ControlAgent): void {
+    for (const page of this.all.values()) if (!page.taken && page.chosen > 0 && sameAgent(page.agent, agent)) this.all.set(page.id, { ...page, chosen: 0 });
   }
 
   /** Somebody closed it. */
@@ -91,17 +96,20 @@ export class SleepingPages {
    * Opens that one for the agent in `pane` if that `goesOn` in it, or waits where it is on its way. Who does not waits for nothing. It fails
    * where there is no browser, and the page sleeps on, and where another page has come in its place meanwhile. Once whoever asks is `gone` nothing is waited for.
    */
-  async starts(id: string, pane: InPane, goesOn: (page: KeptPage) => boolean, gone?: AbortSignal): Promise<void> {
+  async starts(id: string, /** as it was when they asked */ slept: KeptPage | undefined, pane: InPane, goesOn: (page: KeptPage) => boolean, gone?: AbortSignal): Promise<void> {
     const waits = async (waking: Waking): Promise<void> => {
       const { promise: leaves, resolve } = Promise.withResolvers<void>();
       gone?.addEventListener("abort", () => { resolve(); }, { once: true });
       await Promise.race([waking.done, leaves]);
       if (waking.over) throw new BrowserPanelRefused("browser_control_ended");
     };
+    const isIts = (page: KeptPage): boolean => sameHerdr(page.lifetime, pane.lifetime) && goesOn(page);
     let roster: SessionSnapshot | null | undefined;
     while (!this.stopped && !gone?.aborted) {
       const wakes = this.wakes.get(id), page = this.page(id);
-      if (!page || this.taken(id) || !sameHerdr(page.lifetime, pane.lifetime) || !goesOn(page)) return;
+      // another start was faster, and what that has is not the one that this one asked for
+      if (!page && slept && isIts(slept) && this.open.get(id)?.reopened === undefined && this.open.has(id)) throw new BrowserPanelRefused("browser_control_ended");
+      if (!page || this.taken(id) || !isIts(page)) return;
       // where that one has no browser it is tried for this one
       if (wakes) await waits(wakes).catch((error: unknown) => { if (wakes.over) throw error; });
       else if (!roster) {
@@ -174,7 +182,7 @@ export class SleepingPages {
     this.all.set(page.id, page);
     // an agent may wait for the end of that
     const left = (page.until ?? 0) - this.now();
-    if (!page.taken && left > 0) setTimeout(() => { if (!this.stopped && this.all.get(page.id) === page) this.tells(page.id); }, left + 50).unref();
+    if (!page.taken && left > 0) setTimeout(() => { if (!this.stopped && this.all.has(page.id)) this.tells(page.id); }, left + 50).unref();
   }
 
   /** They are gone with their terminal, and with their panel unless a person had them. */
