@@ -1226,6 +1226,40 @@ export const BROWSER_WAYS: Ways = {
     await until(async () => await line.count() === 1 && Math.abs((await file.boundingBox())!.height - even[0] + 80) < 2);
   } },
 
+  "a web page under two files beside a chat: a line that is drawn moves the two beside it alone, also where the window leaves one of them no more than the least": { size: { width: 1440, height: 1000 }, device: PC.device, async walk({ page, pc, open }) {
+    const line = page.getByRole("separator", { name: /^Height of these two boxes/ }), goes = (to: string): Promise<void> => page.evaluate((to) => { history.pushState(null, "", to); dispatchEvent(new PopStateEvent("popstate")); }, to);
+    for (const name of ["a", "b"]) pc.files.set(`/home/me/shop/${name}.md`, `# Plan ${name}`);
+    browses(pc);
+    await open("/pane/pay/file/a.md");
+    await see(page.getByRole("heading", { name: "Plan a" }));
+    await page.locator("[data-box]").getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "Show on its own below" }).click();
+    await goes("/pane/pay/file/b.md");
+    await see(page.getByRole("heading", { name: "Plan b" }));
+    await goes(PLACE);
+    await until(async () => await line.count() === 2);
+    const heights = async (): Promise<number[]> => (await Promise.all((await page.locator("[data-box]:not([hidden])").all()).map(async (one) => (await one.boundingBox())!))).sort((one, other) => one.y - other.y).map(({ height }) => height);
+    const draws = async (at: number, by: number): Promise<void> => {
+      const tops = (await Promise.all((await line.all()).map(middle))).sort((one, other) => one[1] - other[1]), [x, y] = tops[at]!;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x, y + by, { steps: 4 });
+      await page.mouse.up();
+    };
+    const is = (...want: number[]): Promise<void> => until(async () => (await heights()).every((height, i) => Math.abs(height - want[i]!) < 2)), even = (await heights())[0]!;
+    await is(even, even, even);
+    await draws(0, -100);
+    await is(even - 100, even + 100, even);
+    await draws(1, -30);
+    await is(even - 100, even + 70, even + 30);
+    // a lower window leaves the first one the least there may be, which is more than its part
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await until(async () => Math.abs((await heights())[0]! - 192) < 1);
+    const [first, second, third] = await heights() as [number, number, number];
+    await draws(0, 30);
+    await is(first + 30, second - 30, third);
+  } },
+
   "a web page beside a chat: one that a person has stays with what they send there, as another agent begins to use one": { ...PC, async walk({ page, pc, open }) {
     const browser = await atWork(page, pc), did = news(browser), boxes = page.locator("[data-box]"), uploads = page.getByText("Uploading… 0 %"), { promise, resolve } = Promise.withResolvers<boolean>();
     const other = pc.browser("export"), url = "https://docs.example.com/";

@@ -25,7 +25,7 @@ import { type BoxProps, type Ends, Frame, type Neighbour, Note, OpenFiles, Rail,
 import { Arrives } from "./arrives.ts";
 import { withBack, withNext } from "./back.ts";
 import { change } from "./change.ts";
-import { LEAST_PX, orderOf, partsOf, withShare } from "./heights.ts";
+import { LEAST_PX, orderOf, partsOf, withHeights } from "./heights.ts";
 import { boxesOf, boxWidth, BROWSER, type Open, type Place, SHOWN, thingAt } from "./open.ts";
 import { canReopen, close, reopen } from "./closed.ts";
 import { found, frontOf, openBy as opens, isFile, tabsIn, toSide, visibleFolder, withFront } from "./with-open.ts";
@@ -120,6 +120,11 @@ export function Boxes({ pc, pane: beside, workspace, boxes, busy, size, resize }
     });
     return () => { row.current!.stop(); row.current = null; };
   }, [workspace]);
+  /** The line between these two: the upper one is to be so high, and the lower one has the rest of their `room`. */
+  const draws = (upper: Open, lower: Open, size: number, room: number): void => {
+    const heights = new Map(parts.map(({ box }) => [box.id, box === upper ? size : box === lower ? room - size : boxOf(column.current!, box)!.getBoundingClientRect().height]));
+    change(workspace, (all) => withHeights(all, heights));
+  };
   useLayoutEffect(() => row.current?.follow(), [tabs.map(({ id }) => id).join(), front?.id, way]);
   return <OpenFiles.Provider value={open}>
     <Edge uses="box_resize" way="across" label={t.widthOfBoxes} size={size} least={(room) => room / 4} most={(room) => room * 3 / 4} resize={resize}
@@ -128,7 +133,7 @@ export function Boxes({ pc, pane: beside, workspace, boxes, busy, size, resize }
     <div ref={column} style={{ width: boxWidth(size) }} className="pointer-events-auto relative flex flex-none flex-col overflow-x-hidden overflow-y-auto bg-chrome peer-active:pointer-events-none">
       {/* they stand before all boxes, which an edge in use lets nothing get to; `order` brings each to its place */}
       {parts.slice(1).map(({ box, part }, at) => { const above = parts[at]!, both = above.part + part; return <Edge key={tabs.includes(box) ? "tabs" : box.id} uses="box_resize_height" way="down" label={t.heightOfBoxes} size={Math.round(above.part / both * 100)} /* in parts of a hundred, unlike the least */ least={() => LEAST_PX} most={(room) => room - LEAST_PX}
-        between={() => [boxOf(column.current!, above.box), boxOf(column.current!, box)]} resize={(size, room) => change(workspace, (all) => withShare(all, above.box.id, size === null ? 0.5 : size / room))} style={{ order: orderOf(boxes, box) }}
+        between={() => [boxOf(column.current!, above.box), boxOf(column.current!, box)]} resize={(size, room) => draws(above.box, box, size ?? room / 2, room)} style={{ order: orderOf(boxes, box) }}
         className="peer relative z-10 h-0 flex-none cursor-row-resize outline-none before:absolute before:inset-x-0 before:-top-1 before:h-2 after:absolute after:-top-0.5 after:left-1/2 after:h-1 after:w-9 after:-translate-x-1/2 after:rounded-full hover:after:bg-accent focus-visible:after:bg-accent active:after:bg-accent touch:before:inset-x-[calc(50%-3rem)] touch:before:-top-6 touch:before:h-7 touch:after:bg-line-strong" />; })}
       {boxes.map((box) => <OneBox key={`${workspace} ${box.id}`} pc={pc} pane={paneOf(pc, box.pane) ?? (isHeld(pc, box.pane) ? goneOf(box.pane) : beside)} workspace={workspace} box={box} busy={busy}
         tabs={tabs.includes(box) ? tabs : null} on={box === front || !tabs.includes(box)} way={box !== front && Math.abs(tabs.indexOf(box) - tabs.indexOf(front!)) === 1 && tabs.includes(box) ? way : null} order={orderOf(boxes, box)} part={(parts.find((one) => one.box === box)?.part ?? 0) / parts.length} />)}

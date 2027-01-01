@@ -4,12 +4,20 @@ import type { Open } from "./open.ts";
 
 // what the settings read of a browser while they load
 Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })), window: globalThis.window ?? globalThis, document: globalThis.document ?? Object.assign(new EventTarget(), { activeElement: null, querySelector: () => null }) });
-const { partsOf, withShare } = await import("./heights.ts"), { withFront, withOpen } = await import("./with-open.ts");
+const { partsOf, withHeights } = await import("./heights.ts"), { withFront, withOpen } = await import("./with-open.ts");
 
 const FILE = { pane: "p", at: "file/a" }, WEB = { pane: "p", at: "web/-" };
 const sum = (of: readonly number[]): number => of.reduce((sum, one) => sum + one, 0);
 /** What stands in sight from the top down, and how high. */
 const seen = (all: readonly Open[]): (readonly [string, number])[] => partsOf(all).map(({ box, part }) => [box.at, Number(part.toFixed(6))]);
+
+/** The line under the one `at` that place is drawn, as boxes.tsx does it: the two have `share` of their room and the rest, and all others what they had. */
+function drawn(all: readonly Open[], at: number, share: number): readonly Open[] {
+  const parts = partsOf(all), upper = parts[at], lower = parts[at + 1];
+  if (!upper || !lower) return all;
+  const both = upper.part + lower.part;
+  return withHeights(all, new Map(parts.map((one) => [one.box.id, 300 * (one === upper ? both * share : one === lower ? both * (1 - share) : one.part)])));
+}
 
 type Step = { open: string } | { close: number } | { pin: number } | { front: number } | { draw: number; share: number };
 const nth = fc.nat({ max: 9 }), step: fc.Arbitrary<Step> = fc.oneof(
@@ -20,7 +28,7 @@ const nth = fc.nat({ max: 9 }), step: fc.Arbitrary<Step> = fc.oneof(
 function after(all: readonly Open[], step: Step): readonly Open[] {
   if ("open" in step) return withOpen(all, { pane: "p", at: step.open });
   const one = <T>(of: readonly T[], at: number): T | undefined => of[at % (of.length || 1)];
-  if ("draw" in step) { const above = one(partsOf(all), step.draw); return above ? withShare(all, above.box.id, step.share) : all; }
+  if ("draw" in step) return drawn(all, step.draw % (partsOf(all).length || 1), step.share);
   const box = one(all, "close" in step ? step.close : "pin" in step ? step.pin : step.front);
   if (!box) return all;
   return "close" in step ? all.filter((one) => one !== box) : "front" in step ? withFront(all, box.id) : all.map((one) => one === box ? { ...one, pinned: !one.pinned, tall: undefined } : one);
@@ -48,10 +56,20 @@ test("whatever was opened, closed, pinned and drawn: the boxes in sight have all
 test("one that is closed and opened again is as high as it was, and so is the place of the tabs whichever file is in sight", () => {
   const two = withOpen(withOpen([], FILE), WEB);
   expect(seen(two)).toEqual([["file/a", 1], ["web/-", 1]]);
-  const drawn = withShare(two, two[0]!.id, 0.25);
-  expect(seen(drawn)).toEqual([["file/a", 0.5], ["web/-", 1.5]]);
-  const alone = drawn.filter(({ at }) => at !== WEB.at);
+  const low = drawn(two, 0, 0.25);
+  expect(seen(low)).toEqual([["file/a", 0.5], ["web/-", 1.5]]);
+  const alone = low.filter(({ at }) => at !== WEB.at);
   expect(seen(alone)).toEqual([["file/a", 1]]);
   expect(seen(withOpen(alone, WEB))).toEqual([["file/a", 0.5], ["web/-", 1.5]]);
-  expect(seen(withOpen(drawn, { pane: "p", at: "file/b" }))).toEqual([["file/b", 0.5], ["web/-", 1.5]]);
+  expect(seen(withOpen(low, { pane: "p", at: "file/b" }))).toEqual([["file/b", 0.5], ["web/-", 1.5]]);
+});
+
+test("one that is not on the screen keeps its height, and those that are have what was seen there", () => {
+  fc.assert(fc.property(fc.array(fc.tuple(fc.integer({ min: 192, max: 2_000 }), fc.boolean()), { minLength: 1, maxLength: 6 }), (given) => {
+    // each stands on its own; what is hidden was given a height before
+    const all = given.map(([, shown], i): Open => ({ pane: "p", at: `file/${i}`, id: i, pinned: true, was: [], ...!shown && { tall: 1.25 } }));
+    const heights = new Map(given.flatMap(([height, shown], i) => shown ? [[i, height] as const] : [])), now = withHeights(all, heights), room = sum([...heights.values()]);
+    expect(now.filter(({ id }) => !heights.has(id))).toEqual(all.filter(({ id }) => !heights.has(id)));
+    for (const { box, part } of partsOf(now.filter(({ id }) => heights.has(id)))) expect(part / heights.size * room).toBeCloseTo(heights.get(box.id)!, 6);
+  }));
 });

@@ -26,11 +26,15 @@ export function partsOf(all: readonly Open[]): { box: Open; part: number }[] {
   return given.map(({ box, tall }) => ({ box, part: tall * by }));
 }
 
-/** The boxes once the line under the box `above` was drawn: that one has this `share` of what it has with the next one, and all others stay as high as they are. */
-export function withShare(all: readonly Open[], above: number, share: number): readonly Open[] {
-  const parts = partsOf(all), at = parts.findIndex(({ box }) => box.id === above), upper = parts[at], lower = parts[at + 1];
-  if (!upper || !lower) return all;
-  const both = upper.part + lower.part, tabs = tabsIn(all), front = frontOf(all);
-  const talls = new Map(parts.map(({ box, part }) => [box, box === upper.box ? both * share : box === lower.box ? both * (1 - share) : part]));
-  return all.map((box) => ({ ...box, tall: talls.get(tabs.includes(box) ? front! : box) }));
+/**
+ * The boxes once those on the screen have these `heights`, in pixels, by their ids. It takes those of all of them and not of
+ * the two that were drawn alone: one that the style kept higher than its part has that height from then on, or the next
+ * line that is drawn would move it. One that is not shown, as a file is not where a device may only watch, keeps its own.
+ */
+export function withHeights(all: readonly Open[], heights: ReadonlyMap<number, number>): readonly Open[] {
+  const tabs = tabsIn(all), front = tabs.find(({ id }) => heights.has(id)), sum = [...heights.values()].reduce((sum, height) => sum + height, 0);
+  return all.map((box) => {
+    const height = heights.get((front && tabs.includes(box) ? front : box).id);
+    return height === undefined ? box : { ...box, tall: height * heights.size / sum };
+  });
 }
