@@ -222,8 +222,8 @@ from here: a text changed in Play Console is changed here too, or the next run p
 
 The screenshots show the screens of 0.6, taken in an Android 16 emulator on 2026-12-31 from a build of main
 at `37c7532d`, the Korean ones on 2027-01-01 with the pages of `v0.6.0`; no real PC or session is in them. 1 is a
-chat of the bundled demo, with a finished answer, the file it changed and the agent's question; 2 the demo's list of workspaces and agents; 3 the
-first screen, Connect a PC. The bar with Demo and Exit is the demo's own.
+chat of the bundled demo, with a finished answer, the file it changed and the agent's question; 2 the demo's list
+of workspaces and agents; 3 the first screen, Connect a PC. The bar with Demo and Exit is the demo's own.
 
 **Store settings:** category Tools; contact email: yours (Play shows it publicly); website
 `https://ovis.sh`; privacy policy `https://ovis.sh/privacy/`.
