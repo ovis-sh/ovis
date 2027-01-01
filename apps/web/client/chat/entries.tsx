@@ -21,7 +21,7 @@ import { didOf, HELPS, isNoted, kindOf, LISTS, ownName, pathsOf, serverOf, workO
 import { FileName } from "./file-name.tsx";
 import { BoxAddress } from "./linked.tsx";
 import { Labels, Markdown, Own, PictureAddress, Words } from "./markdown.tsx";
-import { Billowing } from "./billowing.tsx";
+import { WorkingMark } from "./billowing.tsx";
 import { Folded, NoteRow, Tries } from "./notes.tsx";
 import { Answer, keepLast, useOpened } from "./left-open.ts";
 import { sharedEnds } from "./paths.ts";
@@ -60,7 +60,7 @@ function RowIn({ row, live = null, agent = "", reader, act, within = false, onFo
   const { entry } = row;
   switch (entry.type) {
     case "user": return <Mine entry={entry} reader={reader} />;
-    case "text": return <>{entry.text !== "" && <div className="says"><Markdown text={entry.text} /></div>}<Pictures of={entry} reader={reader} /></>;
+    case "text": return <>{entry.text !== "" && <div className="says reply-prose"><Markdown text={entry.text} /></div>}<Pictures of={entry} reader={reader} /></>;
     case "note": return row.tries ? <Tries of={row.tries} /> : <NoteRow note={entry} />;
     // where they do not fit beside it, the files stand below what is said of all of them
     case "files": return <div className={`${LINE} flex-wrap gap-y-0 text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b>{entry.changed.length > 1 && <Sum of={entry.lines} />}<Files names={entry.changed} of={entry} open /></div>;
@@ -193,13 +193,13 @@ function Given({ words, tool, shared = "" }: { words: string; tool: Tool; shared
 export const Elapsed = ({ since }: { since: number }) => <span className="flex-none tabular-nums">· {spent(useNow(1000) - since)}</span>;
 
 /** In the place of its sign while a tool runs, which may be for minutes: a turn in eight steps. */
-const Turning = () => <i className="flex-none animate-[spin_1.6s_steps(8)_infinite] text-working" aria-hidden><LoaderCircle size={13} /></i>;
+const Turning = () => <i className="work-turning flex-none animate-[spin_1.6s_steps(8)_infinite] text-working" aria-hidden><LoaderCircle size={13} /></i>;
 
 /** The one line that says that the agent works, and at what: at its `tool`, or at what it `says`. */
 export function Working({ since, says, tool, counts }: { since: number | undefined; says: string | undefined; tool?: Tool | undefined; counts?: string }) {
   const step = tool && !says && told(tool, true);
   return <>
-    <Billowing /><b className="shines flex-none font-medium text-text">{says ?? t.workingNow}</b>
+    <WorkingMark /><b className="working-label shines flex-none font-medium text-text">{says ?? t.workingNow}</b>
     {step && <span className="flex min-w-0 items-center gap-1.5 text-xs text-text">· {tool.ok === null ? <Turning /> : <step.icon size={13} className={`flex-none ${step.tint}`} />}<Given words={step.words} tool={tool} /></span>}
     {since !== undefined && <Elapsed since={since} />}
     {counts && <span className="truncate max-wide:hidden">· {counts}</span>}
@@ -271,7 +271,7 @@ function WorkRow({ work, live, reader, within }: { work: Work; live: Live; reade
   // beside a note alone stands what it thought before, and that is opened by a card of steps
   const home = useContext(CollieHome), isThought = tools.length < work.entries.length && tools.every((tool) => isNoted(tool, home ?? ""));
   const carded = useCarded(tools, !live && tools.length > 0, failed > 0 ? [t.failedOnes(failed)] : isThought ? [t.thought] : [], open, () => setOpen(!open), reader);
-  return within ? <div className="work">{steps("", false)}{carded?.notes}</div> : (
+  return within ? <div className="work">{live && <div className={LINE}>{line}</div>}{steps("", false)}{carded?.notes}</div> : (
     <div className="work">
       {carded ? carded.done : (isBare && !lone.detail ? <div className={LINE}>{line}{apart}</div>
         : <button type="button" {...use("chat_unfold_work")} className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}><ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} />{line}{apart}</button>)}

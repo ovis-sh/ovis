@@ -7,9 +7,28 @@ import { AGENTS } from "../agents/index.ts";
 import { opencode } from "../agents/opencode/agent.ts";
 import { DRAWINGS, drawn } from "../agents/pastes.fixture.ts";
 import { fc } from "../protocol/property.test-helpers.ts";
+import { CHAT_KEYS, ChatKey } from "../wire/v1.ts";
 import type { Status } from "../wire/v1.ts";
 import { Chats } from "./chats.ts";
 import { inNoTime, pane } from "./talk.fixture.ts";
+
+it("sends each touch key once, to the intended agent, and never past a question or lost access", async () => {
+  const { talk, typed } = pane("claude", () => "");
+  const body = { agent: "claude", request: crypto.randomUUID(), key: "esc" as const };
+  for (const key of CHAT_KEYS) {
+    const press = { ...body, key, request: crypto.randomUUID() };
+    expect(ChatKey.safeParse(press).success).toBe(true);
+    expect((await talk.key("p", press)).result).toBe("delivered");
+    await talk.key("p", press);
+  }
+  expect(ChatKey.safeParse({ ...body, key: "ctrl+c" }).success).toBe(false);
+  expect((await talk.key("p", { ...body, agent: "codex" })).result).toBe("refused");
+  expect((await talk.key("p", { ...body, request: crypto.randomUUID() }, AbortSignal.abort())).result).toBe("refused");
+  expect(typed).toEqual(CHAT_KEYS.map((key) => ({ key })));
+  const asking = pane("opencode", () => TWICE["opencode"]!.asks, () => ({ status: "blocked" }));
+  expect((await asking.talk.key("p", { ...body, agent: "opencode", key: "enter" })).result).toBe("refused");
+  expect(asking.typed).toEqual([]);
+});
 
 const recording = (path: string): string => readFileSync(join(import.meta.dir, "../agents", path), "utf8");
 
