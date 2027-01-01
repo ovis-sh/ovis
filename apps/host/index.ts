@@ -800,7 +800,7 @@ export function createServer(
       },
       page: (pane) => browserControls?.drivenBy(pane) ?? browserPanels?.openedByAgent(pane),
       ...browserControls ? { chromes, pages: nextPages(browserControls), handed: (pane) => browserControls.askedBy(pane) } : {},
-      typed(pane) { core.personTyped(pane); chromes?.typed(pane); },
+      typed(pane) { core.personTyped(pane); chromes?.typed(pane); browserControls?.spoke(pane); },
       seen: (pane) => { core.workers.seen(pane); },
       asks,
       adds: (agent, folder) => agentDriver(agent).startWords?.(folder, join(stateDir, "start-words"), relayCommand()) ?? [],
