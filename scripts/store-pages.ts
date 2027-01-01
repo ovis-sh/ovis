@@ -61,7 +61,7 @@ export function pictures(folder: string): Picture[] {
 const told = (file: string): string => readFileSync(join(STORE, file), "utf8");
 
 /** Both stores have the same Korean text. */
-const korean = (): string => within("The Korean description", quoted(told("android.md"), "**Full description, Korean:**"), 4000);
+const korean = (): string => within("The Korean description", quoted(told("ko.md"), "**Full description**"), 4000);
 
 export function iosPage(): { descriptions: Record<string, string>; notes: string; pictures: Picture[] } {
   return {
@@ -76,10 +76,10 @@ export interface Listing { words: { title: string; shortDescription: string; ful
 export function androidPages(): Record<string, Listing> {
   const file = told("android.md");
   const title = within("The app name", coded(file, "**App name**"), 30);
-  const short = (label: string): string => within("The short description", quoted(file, label), 80);
+  const short = (from: string): string => within("The short description", quoted(from, "**Short description**"), 80);
   return {
-    [LANGUAGE]: { words: { title, shortDescription: short("**Short description**"), fullDescription: within("The full description", quoted(file, "**Full description:**"), 4000) }, pictures: pictures(join(STORE, "android/screenshots")) },
-    "ko-KR": { words: { title, shortDescription: short("**Short description, Korean:**"), fullDescription: korean() }, pictures: pictures(join(STORE, "android/screenshots/ko-KR")) },
+    [LANGUAGE]: { words: { title, shortDescription: short(file), fullDescription: within("The full description", quoted(file, "**Full description:**"), 4000) }, pictures: pictures(join(STORE, "android/screenshots")) },
+    "ko-KR": { words: { title, shortDescription: short(told("ko.md")), fullDescription: korean() }, pictures: pictures(join(STORE, "android/screenshots/ko-KR")) },
   };
 }
 

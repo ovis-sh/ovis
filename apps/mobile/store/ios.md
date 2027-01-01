@@ -143,9 +143,9 @@ testers need a short beta review.
 
 ## 4. Store listing (App Store Connect > the app > App Store > the iOS version's page)
 
-**Name** (30 at most): `Ovis: Coding Agent Remote`, in Korean `Ovis: 코딩 에이전트 리모컨`
+**Name** (30 at most): `Ovis: Coding Agent Remote`
 
-**Subtitle** (30 at most): `Watch and answer from anywhere`, in Korean `PC의 에이전트를 휴대폰에서`
+**Subtitle** (30 at most): `Watch and answer from anywhere`
 
 **Promotional text** (170 at most):
 
@@ -171,8 +171,8 @@ testers need a short beta review.
 >
 > Ovis is open source: https://github.com/ovis-sh/ovis
 
-In Korean it is the full description of Google Play ([android.md](android.md#3-store-listing)). **Store pages** (section 3)
-writes both from here: a text changed in App Store Connect is changed here too, or the next run puts this one back.
+**Store pages** (section 3) writes it from here: a text changed in App Store Connect is changed here too, or the next
+run puts this one back. The Korean page is in [ko.md](ko.md).
 
 **Keywords** (100 at most): `herdr,terminal,multiplexer,coding agent,ai agent,remote,developer,shell,cli,tailscale`
 
