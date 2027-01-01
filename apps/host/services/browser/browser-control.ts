@@ -225,7 +225,7 @@ export class BrowserControls implements PanelPages {
     this.newKey = options.newKey ?? (() => randomBytes(32).toString("base64url"));
     this.cdp = options.cdp === true ? new AgentCdpServer((panelId, key, socket) => this.connectCdp(panelId, key, socket)) : null;
     options.panels.pages = this;
-    this.sleeps = new SleepingPages(options.stateDir, options.panels, () => options.machines(), this.controls, (page) => this.reopens(page));
+    this.sleeps = new SleepingPages(options.stateDir, options.panels, () => options.machines(), this.controls, (page) => this.reopens(page), options.localSnapshot);
     this.choices = this.sleeps.chosen;
     // the panels let a panel go on their own too (a tab no roster ever showed, once their wait is over): its control
     // goes with it. Only the panel is checked here; a pane is checked against a roster as it comes (observe)

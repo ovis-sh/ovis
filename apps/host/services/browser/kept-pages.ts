@@ -3,7 +3,7 @@
  * is, so that the next server can open it again once somebody looks (`BrowserControls.shows`). Nothing of what stood in one is there,
  * nor the key of an agent. A page in an empty profile of its own, and one in the person's own Chrome, is never in it.
  */
-import { rmSync } from "node:fs";
+import { chmodSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { controlUrl, type ControlAgent } from "../../../../packages/protocol/browser-control.ts";
 import { BROWSER_PANEL_ID } from "../../../../packages/protocol/browser-panel.ts";
@@ -53,12 +53,14 @@ export class KeptPages {
   /** a newer Ovis's file, or one that cannot be read: it is never written */
   private readOnly = false;
   private damaged = false;
+  /** the last one could not be written, which is said once */
+  private failed = false;
   /** what the file holds, as far as this server knows, with the addresses and without */
   private written = "[]";
   private whose = "[]";
   private late: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(stateDir: string) { this.path = join(stateDir, BROWSER_PAGES_FILE); }
+  constructor(stateDir: string, private readonly writes = writeStateDocument) { this.path = join(stateDir, BROWSER_PAGES_FILE); }
 
   load(): KeptPage[] {
     let read: ReturnType<typeof readStateDocument>;
@@ -102,14 +104,25 @@ export class KeptPages {
     }
     this.stop();
     try {
-      writeStateDocument(this.path, JSON.stringify({ v: FILE_VERSION, pages }), this.damaged);
-      this.damaged = false;
+      if (this.damaged) this.putsAside();
+      this.writes(this.path, JSON.stringify({ v: FILE_VERSION, pages }), false);
+      this.failed = false;
       this.knows(pages);
     } catch (error) {
-      console.warn(`Could not save ${this.path}: ${error instanceof Error ? error.message : String(error)}`);
+      if (!this.failed) console.warn(`Could not save ${this.path}: ${error instanceof Error ? error.message : String(error)}`);
+      this.failed = true;
       // what it says may be old: an agent could go on in a page that a person has taken since
       if (!this.damaged) try { rmSync(this.path, { force: true }); this.knows([]); } catch { /* the next change tries again */ }
     }
+  }
+
+  /** Before anything new is written, which may fail: what it says of whose a page is would be read again then. */
+  private putsAside(): void {
+    try {
+      chmodSync(this.path, 0o600);
+      renameSync(this.path, damagedCopy(this.path));
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    this.damaged = false;
   }
 
   stop(): void {

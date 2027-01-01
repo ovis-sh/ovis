@@ -5,7 +5,7 @@
  */
 import { controlUrl, type ControlAgent } from "../../../../packages/protocol/browser-control.ts";
 import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machines.ts";
-import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
+import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { BrowserPanelRefused, type BrowserPanels } from "./browser-panels.ts";
 import type { ControlledPage } from "./controlled-page.ts";
 import { agentIn, sameAgent } from "./in-pane.ts";
@@ -49,7 +49,8 @@ export class SleepingPages {
   readonly chosen: number;
 
   constructor(stateDir: string | undefined, private readonly panels: BrowserPanels, private readonly machines: () => readonly Machine[],
-    private readonly open: ReadonlyMap<string, Open>, /** opens it, whose it was: who asks for it meanwhile finds it among the `open` ones at once */ private readonly opens: (page: KeptPage) => Promise<void>) {
+    private readonly open: ReadonlyMap<string, Open>, /** opens it, whose it was: who asks for it meanwhile finds it among the `open` ones at once */ private readonly opens: (page: KeptPage) => Promise<void>,
+    /** this PC's roster read now, while none is kept */ private readonly reads?: (() => Promise<SessionSnapshot>) | undefined) {
     this.file = stateDir === undefined ? undefined : new KeptPages(stateDir);
     for (const page of this.file?.load() ?? []) {
       this.all.set(page.id, page);
@@ -75,11 +76,14 @@ export class SleepingPages {
     this.wakesSeen();
   }
 
-  /** Opens that one for its agent if it `goesOn` in it, and waits where it is on its way for anybody. Whoever asks hears later why there is none. */
+  /** Waits for that one where it is on its way, and opens it for its agent if it `goesOn` in it. It fails where there is no browser, and the page sleeps on. */
   async starts(id: string, goesOn: (page: KeptPage) => boolean): Promise<void> {
-    const page = this.all.get(id);
-    if (page && !page.taken && !this.stopped && goesOn(page)) void this.wake(page);
     await this.wakes.get(id)?.catch(() => undefined);
+    if (!this.all.has(id)) return;
+    const roster = this.local()?.snapshot ?? await this.reads?.().catch(() => undefined), page = this.all.get(id);
+    // somebody may have looked meanwhile
+    if (!page) await this.wakes.get(id)?.catch(() => undefined);
+    else if (!page.taken && !this.stopped && goesOn(page) && this.paneWas(page, roster)) await this.wake(page);
   }
 
   /** The browser of that one has ended, and this server may be about to. */
@@ -113,8 +117,7 @@ export class SleepingPages {
   private local(): Machine | undefined { return this.machines().find(({ id }) => id === LOCAL_MACHINE); }
 
   /** The pane beside which it was, as the roster has it by now: it may have another ID. */
-  private paneWas({ agent, lifetime }: KeptPage): HerdrPane | undefined {
-    const now = this.local()?.snapshot;
+  private paneWas({ agent, lifetime }: KeptPage, now = this.local()?.snapshot): HerdrPane | undefined {
     return lifetime !== undefined && now?.herdr_lifetime !== undefined && lifetime !== now.herdr_lifetime ? undefined : now?.panes.find((pane) => sameAgent(agent, agentIn(pane)));
   }
 
