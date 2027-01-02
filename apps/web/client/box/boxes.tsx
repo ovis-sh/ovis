@@ -11,7 +11,7 @@ import { stands } from "../moves.ts";
 import { slides } from "../slides.ts";
 import { CARD } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { goneOf, isHeld, linkTo, paneOf, pcAt, placeAt } from "../pcs.ts";
+import { goneOf, isHeld, linkTo, paneOf, pcAt } from "../pcs.ts";
 import { PHONE } from "../screens/pane.tsx";
 import { use, useWhose } from "../used.ts";
 import { HOME } from "../way.ts";
@@ -26,7 +26,7 @@ import { Arrives } from "./arrives.ts";
 import { withBack, withNext } from "./back.ts";
 import { change } from "./change.ts";
 import { LEAST_PX, orderOf, partsOf, withHeights } from "./heights.ts";
-import { boxesOf, boxWidth, BROWSER, type Open, type Place, SHOWN, thingAt } from "./open.ts";
+import { boxesOf, boxWidth, BROWSER, isPage, type Open, type Place, SHOWN, thingAt } from "./open.ts";
 import { canReopen, close, reopen } from "./closed.ts";
 import { found, frontOf, openBy as opens, isFile, tabsIn, toSide, visibleFolder, withFront } from "./with-open.ts";
 import { Tabs } from "./rail.tsx";
@@ -60,11 +60,11 @@ export function openBy(link: HTMLElement, pc: PcView, home: string, place: Place
   const pane = paneOf(pc, place.pane), folder = pane && stands && !large && link.dataset["toggleFolder"] !== undefined ? visibleFolder(boxesOf(home), { pane: pane.id, at: fixed(pane, place.at) }) : undefined;
   if (folder && !busy.has(folder.id)) close(home, folder.id); else opens(link, pc, home, place, busy, large);
 }
-/** What goes on by itself beside the pane of the address, `front`: who goes where from what is shown there, the key that opens again what was closed last, and that the page its agent uses comes. A phone on its side is wide, and has no room for that all the same. */
-export function Leads({ home, covered, met, busy, ...given }: Parameters<typeof Lead>[0] & Pick<Parameters<typeof Arrives>[0], "home" | "covered" | "met"> & { busy: RefObject<Set<number>> }) {
-  const { pcs, front, place } = given, pc = pcAt(pcs, front), pane = pc && paneOf(pc, front.slice(pc.address.length + 1));
-  useKey("reopen", !covered && pc && canReopen(home) ? () => reopen(home, (id) => paneOf(pc, id) !== undefined, [...busy.current]) : undefined);
-  return <><Lead {...given} />{pc && pane && home && !PHONE && !placeAt(pcs, place) && <Arrives {...{ pc, pane, home, covered, met }} />}</>;
+/** What goes on by itself beside the pane of the address, `front`: who goes where from what is shown there, the key that opens again what was closed last, and that the page an agent uses comes beside its pane. A phone on its side is wide, and has no room for that all the same. */
+export function Leads({ home, covered, known, busy, sight, sees, ...given }: Parameters<typeof Lead>[0] & Pick<Parameters<typeof Arrives>[0], "covered" | "known" | "sight"> & { home: string; busy: RefObject<Set<number>>; sees: (box: Place) => boolean }) {
+  const { pcs, front } = given, pc = pcAt(pcs, front), pane = pc && paneOf(pc, front.slice(pc.address.length + 1));
+  useKey("reopen", !covered && pc && canReopen(home, sees) ? () => reopen(home, (id) => paneOf(pc, id) !== undefined, [...busy.current], sees) : undefined);
+  return <><Lead {...given} />{pc && pane && home && !PHONE && <Arrives {...{ pcs, pc, sight, covered, known }} />}</>;
 }
 /** Takes a file from its page to a box beside its pane; what was closed last opens there too. */
 export function ToSide({ pc, pane, workspace, at, covered }: Pick<BoxProps, "pc" | "pane"> & Pick<Place, "at"> & { workspace: string; covered: boolean }) {
@@ -91,9 +91,9 @@ const boxOf = (column: HTMLElement, box: Open | undefined): HTMLElement | null =
 /** The line between two of those was drawn aside. */
 export const share = (between: readonly [string, string], share: number): void => change(SHOWN, (all) => shared(all, between, share));
 
-/** The boxes beside a pane, one under the other with an edge between each two, and the edge between them and it. `size`: how wide that one is to be. */
-export function Boxes({ pc, pane: beside, workspace, boxes, busy, size, resize }: { pc: PcView; pane: Pane; workspace: string; boxes: readonly Open[]; busy: RefObject<Set<number>>; size: number | null; resize: (size: number | null) => void }) {
-  const tabs = tabsIn(boxes), front = frontOf(boxes), parts = partsOf(boxes);
+/** The boxes beside a pane, one under the other with an edge between each two, and the edge between them and it. What nobody `sees` by now, as the page of another tab, goes on out of sight. `size`: how wide that one is to be. */
+export function Boxes({ pc, pane: beside, workspace, boxes, sees, busy, size, resize }: { pc: PcView; pane: Pane; workspace: string; boxes: readonly Open[]; sees: (box: Place) => boolean; busy: RefObject<Set<number>>; size: number | null; resize: (size: number | null) => void }) {
+  const tabs = tabsIn(boxes), front = frontOf(boxes), parts = partsOf(boxes.filter((box) => tabs.includes(box) || sees(box)));
   const open = useMemo(() => {
     const all = new Map<string, boolean>();
     for (const box of boxes) {
@@ -135,8 +135,8 @@ export function Boxes({ pc, pane: beside, workspace, boxes, busy, size, resize }
       {parts.slice(1).map(({ box, part }, at) => { const above = parts[at]!, both = above.part + part; return <Edge key={tabs.includes(box) ? "tabs" : box.id} uses="box_resize_height" way="down" label={t.heightOfBoxes} size={Math.round(above.part / both * 100)} /* in parts of a hundred, unlike the least */ least={() => LEAST_PX} most={(room) => room - LEAST_PX}
         between={() => [boxOf(column.current!, above.box), boxOf(column.current!, box)]} resize={(size, room) => draws(above.box, box, size ?? room / 2, room)} style={{ order: orderOf(boxes, box) }}
         className="peer relative z-10 h-0 flex-none cursor-row-resize outline-none before:absolute before:inset-x-0 before:-top-1 before:h-2 after:absolute after:-top-0.5 after:left-1/2 after:h-1 after:w-9 after:-translate-x-1/2 after:rounded-full hover:after:bg-accent focus-visible:after:bg-accent active:after:bg-accent touch:before:inset-x-[calc(50%-3rem)] touch:before:-top-6 touch:before:h-7 touch:after:bg-line-strong" />; })}
-      {boxes.map((box) => <OneBox key={`${workspace} ${box.id}`} pc={pc} pane={paneOf(pc, box.pane) ?? (isHeld(pc, box.pane) ? goneOf(box.pane) : beside)} workspace={workspace} box={box} busy={busy}
-        tabs={tabs.includes(box) ? tabs : null} on={box === front || !tabs.includes(box)} way={box !== front && Math.abs(tabs.indexOf(box) - tabs.indexOf(front!)) === 1 && tabs.includes(box) ? way : null} order={orderOf(boxes, box)} part={(parts.find((one) => one.box === box)?.part ?? 0) / parts.length} />)}
+      {boxes.map((box) => <OneBox key={`${workspace} ${box.id}`} pc={pc} pane={paneOf(pc, box.pane) ?? (isHeld(pc, box.pane) ? goneOf(box.pane) : beside)} workspace={workspace} box={box} sees={sees} busy={busy}
+        tabs={tabs.includes(box) ? tabs : null} on={tabs.includes(box) ? box === front : sees(box)} way={box !== front && Math.abs(tabs.indexOf(box) - tabs.indexOf(front!)) === 1 && tabs.includes(box) ? way : null} order={orderOf(boxes, box)} part={parts.find((one) => one.box === box)?.part} />)}
     </div>
   </OpenFiles.Provider>;
 }
@@ -144,8 +144,8 @@ export function Boxes({ pc, pane: beside, workspace, boxes, busy, size, resize }
 /** What a browser draws as a picture, by its ending: a tab that nobody has looked at yet was not read. */
 const PICTURE = /\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i;
 
-/** `tabs`: those it shares its place with, null where it has one alone; `on`: it is in sight; `way`: where it comes into sight from the side, beside the one that is; `part`: of the height of them all. */
-function OneBox({ pc, pane, workspace, box, busy, tabs, on, way, order, part }: { pc: PcView; pane: Pane; workspace: string; box: Open; busy: RefObject<Set<number>>; tabs: readonly Open[] | null; on: boolean; way: CSSProperties | null; order: number; part: number }) {
+/** `tabs`: those it shares its place with, null where it has one alone; `on`: it is in sight; `way`: where it comes into sight from the side, beside the one that is; `part`: of the height, where it is in sight. */
+function OneBox({ pc, pane, workspace, box, sees, busy, tabs, on, way, order, part }: { pc: PcView; pane: Pane; workspace: string; box: Open; sees: (box: Place) => boolean; busy: RefObject<Set<number>>; tabs: readonly Open[] | null; on: boolean; way: CSSProperties | null; order: number; part: number | undefined }) {
   // what nobody has looked at since the page came is not read
   const met = useRef(false);
   if (on || way) met.current = true;
@@ -155,7 +155,7 @@ function OneBox({ pc, pane, workspace, box, busy, tabs, on, way, order, part }: 
   const file = isFile(box), keep = (): void => change(workspace, (all) => all.map((box) => box.id === id ? { ...box, pinned: !pinned, tall: undefined } : box));
   const pins = <button type="button" {...use("box_pin")} className={`${TOOL} aria-pressed:text-accent`} aria-label={pin} title={pin} aria-pressed={!!pinned} onClick={keep}><Pin size={16} className={pinned ? "fill-current" : ""} /></button>;
   // a file has its cross on its tab, and a pin only where it stands on its own
-  const after = file ? pinned && pins : <>{!at.startsWith("web/") && pins}
+  const after = file ? pinned && pins : <>{!isPage(box) && pins}
     <button type="button" className={TOOL} aria-label={t.close} title={t.close} onClick={() => { leaves.current?.(); close(workspace, id); }}><X size={18} /></button>
   </>;
   const rail: Ends["rail"] = file ? (shown) => <Tabs workspace={workspace} tabs={tabs ?? [box]} box={box} {...shown && { shown }} /> : undefined;
@@ -168,9 +168,9 @@ function OneBox({ pc, pane, workspace, box, busy, tabs, on, way, order, part }: 
       const thing = thingAt(one.at), path = thing.startsWith("file/") ? placed(decodeURIComponent(thing.slice("file/".length))).path : "", of = one === box ? pane : paneOf(pc, one.pane);
       return of && (one === box || PICTURE.test(path)) ? [{ id: one.id, pane: of, path }] : [];
     }) } : undefined,
-    after, rail, more, large: at.startsWith("file/") ? () => go(`${HOME}${pc.address}/${fixed(pane, at)}`) : undefined, reopen: canReopen(workspace) ? () => reopen(workspace, (id) => paneOf(pc, id) !== undefined, [...busy.current]) : undefined,
+    after, rail, more, large: at.startsWith("file/") ? () => go(`${HOME}${pc.address}/${fixed(pane, at)}`) : undefined, reopen: canReopen(workspace, sees) ? () => reopen(workspace, (id) => paneOf(pc, id) !== undefined, [...busy.current], sees) : undefined,
   };
-  return <div ref={stands} data-box={id} hidden={!on && !way} inert={way !== null} data-way={way ? "" : undefined} style={{ order, /* its padding would count for more in a lower one if they grew from nothing */ flexBasis: `${part * 100}%`, ...way && { ...way, position: "absolute", left: 0, right: 0 } }} className="flex min-h-48 flex-1 flex-col rounded-md p-0.75 peer-active:pointer-events-none [&[hidden]]:hidden data-way:[&>section>header]:invisible">
+  return <div ref={stands} data-box={id} hidden={!on && !way} inert={way !== null} data-way={way ? "" : undefined} style={{ order, /* from nothing: a card on its way has more padding, which would count in any other basis (moving.ts) */ flexGrow: part, ...way && { ...way, position: "absolute", left: 0, right: 0 } }} className="flex min-h-48 flex-1 basis-0 flex-col rounded-md p-0.75 peer-active:pointer-events-none [&[hidden]]:hidden data-way:[&>section>header]:invisible">
     <Held of={nameOf({ at, pc, pane })} instead={(again, error) => rail ? <section className="box flex h-full min-h-0 flex-1 flex-col"><Rail tabs={rail()} after={after} /><div data-card className={CARD}><Broken again={again} error={error} /></div></section> : <section className={`box h-full min-h-0 flex-1 ${CARD}`}><div className="flex justify-end p-0.75">{after}</div><Broken again={again} error={error} /></section>}><Box pc={pc} pane={pane} at={at} ends={ends} /></Held>
   </div>;
 }

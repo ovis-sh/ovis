@@ -1,6 +1,6 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { BrowserInput, Pane, Pc } from "../../../packages/wire/v1.ts";
+import type { BrowserInput, Pane, Pc, Workspace } from "../../../packages/wire/v1.ts";
 import type { ScriptedBrowser } from "./browser.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
@@ -16,6 +16,8 @@ const field = (page: Page): Locator => page.getByRole("textbox", { name: /^The p
 const picture = (page: Page): Locator => page.locator("canvas[role=img]");
 const button = (page: Page, name: string): Locator => page.getByRole("button", { name, exact: true });
 const address = (page: Page): Locator => page.getByRole("textbox", { name: "Address", exact: true });
+/** The boxes in sight beside the tab. */
+const boxes = (page: Page): Locator => page.locator("[data-box]:not([hidden])").filter({ visible: true });
 /** What is typed goes to the page. */
 const typesThere = async (page: Page): Promise<void> => { await until(async () => await field(page).evaluate((field) => field === field.ownerDocument.activeElement)); };
 
@@ -146,6 +148,20 @@ function lineOf(did: ScriptedBrowser["did"]): string {
     line = word.key === "Backspace" ? Array.from(line).slice(0, -1).join("") : line + (word.key === "Enter" ? "⏎" : /^.$/u.test(word.key) ? word.key : "");
   }
   return line + open;
+}
+
+/** The lines between the boxes beside a pane, and how high those are that are in sight, from the top down. */
+const lines = (page: Page): Locator => page.getByRole("separator", { name: /^Height of these two boxes/ });
+const heights = async (page: Page): Promise<number[]> => (await Promise.all((await page.locator("[data-box]:not([hidden])").all()).map(async (one) => (await one.boundingBox())!))).sort((one, other) => one.y - other.y).map(({ height }) => height);
+/** They come to stand so high. */
+const stand = (page: Page) => (...want: number[]): Promise<void> => until(async () => { const now = await heights(page); return now.length === want.length && now.every((height, i) => Math.abs(height - want[i]!) < 2); });
+/** Draws one of the lines with the mouse, the first being the one on top. */
+async function draws(page: Page, at: number, by: number): Promise<void> {
+  const [x, y] = (await Promise.all((await lines(page).all()).map(middle))).sort((one, other) => one[1] - other[1])[at]!;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + by, { steps: 4 });
+  await page.mouse.up();
 }
 
 export const BROWSER_WAYS: Ways = {
@@ -1227,7 +1243,7 @@ export const BROWSER_WAYS: Ways = {
   } },
 
   "a web page under two files beside a chat: a line that is drawn moves the two beside it alone, also where the window leaves one of them no more than the least": { size: { width: 1440, height: 1000 }, device: PC.device, async walk({ page, pc, open }) {
-    const line = page.getByRole("separator", { name: /^Height of these two boxes/ }), goes = (to: string): Promise<void> => page.evaluate((to) => { history.pushState(null, "", to); dispatchEvent(new PopStateEvent("popstate")); }, to);
+    const line = lines(page), goes = (to: string): Promise<void> => page.evaluate((to) => { history.pushState(null, "", to); dispatchEvent(new PopStateEvent("popstate")); }, to);
     for (const name of ["a", "b"]) pc.files.set(`/home/me/shop/${name}.md`, `# Plan ${name}`);
     browses(pc);
     await open("/pane/pay/file/a.md");
@@ -1238,30 +1254,87 @@ export const BROWSER_WAYS: Ways = {
     await see(page.getByRole("heading", { name: "Plan b" }));
     await goes(PLACE);
     await until(async () => await line.count() === 2);
-    const heights = async (): Promise<number[]> => (await Promise.all((await page.locator("[data-box]:not([hidden])").all()).map(async (one) => (await one.boundingBox())!))).sort((one, other) => one.y - other.y).map(({ height }) => height);
-    const draws = async (at: number, by: number): Promise<void> => {
-      const tops = (await Promise.all((await line.all()).map(middle))).sort((one, other) => one[1] - other[1]), [x, y] = tops[at]!;
-      await page.mouse.move(x, y);
-      await page.mouse.down();
-      await page.mouse.move(x, y + by, { steps: 4 });
-      await page.mouse.up();
-    };
-    const is = (...want: number[]): Promise<void> => until(async () => (await heights()).every((height, i) => Math.abs(height - want[i]!) < 2)), even = (await heights())[0]!;
+    const is = stand(page), even = (await heights(page))[0]!;
     await is(even, even, even);
-    await draws(0, -100);
+    await draws(page, 0, -100);
     await is(even - 100, even + 100, even);
-    await draws(1, -30);
+    await draws(page, 1, -30);
     await is(even - 100, even + 70, even + 30);
     // a lower window leaves the first one the least there may be, which is more than its part
     await page.setViewportSize({ width: 1440, height: 800 });
-    await until(async () => Math.abs((await heights())[0]! - 192) < 1);
-    const [first, second, third] = await heights() as [number, number, number];
-    await draws(0, 30);
+    await until(async () => Math.abs((await heights(page))[0]! - 192) < 1);
+    const [first, second, third] = await heights(page) as [number, number, number];
+    await draws(page, 0, 30);
     await is(first + 30, second - 30, third);
   } },
 
-  "a web page beside a chat: one that a person has stays with what they send there, as another agent begins to use one": { ...PC, async walk({ page, pc, open }) {
-    const browser = await atWork(page, pc), did = news(browser), boxes = page.locator("[data-box]"), uploads = page.getByText("Uploading… 0 %"), { promise, resolve } = Promise.withResolvers<boolean>();
+  "a web page under a file beside a chat: each tab has its heights as they were left, whatever is drawn in another one": { ...PC, async walk({ page, pc, open }) {
+    const goes = async (pane: string): Promise<void> => { await page.locator(`[data-tab="${pane}-tab"] a`).first().click(); await see(page.locator(`[data-pane="${pane}"]`)); };
+    /** The page comes from below, and the file stays where it is meanwhile, in every frame. */
+    const web = async (): Promise<void> => {
+      await page.evaluate(`{ const file = document.querySelector("[data-box]:not([hidden])"), { y } = file.getBoundingClientRect(); globalThis.leaps = []; globalThis.looks = true; const look = () => { const now = file.getBoundingClientRect().y; if (Math.abs(now - y) > 1) leaps.push(now - y); if (looks) requestAnimationFrame(look); }; look(); }`);
+      await page.locator("header").getByRole("button", { name: "More", exact: true }).first().click();
+      await page.getByRole("menuitem", { name: "Web page" }).click();
+      await until(async () => await lines(page).count() === 1);
+      await until(() => page.evaluate("document.getAnimations().every((one) => !one.effect?.target?.matches('[data-box]'))"));
+      deepEqual(await page.evaluate("(looks = false, leaps)"), []);
+    };
+    pc.files.set("/home/me/shop/plan.md", "# A plan");
+    pc.gone("question:q1");
+    browses(pc);
+    await open("/pane/pay/file/plan.md");
+    await see(page.getByRole("heading", { name: "A plan" }));
+    const is = stand(page), [all] = await heights(page) as [number];
+    await web();
+    await is(all / 2, all / 2);
+    await draws(page, 0, -150);
+    await is(all / 2 - 150, all / 2 + 150);
+    // the file stands beside every tab, and has all of the room where there is no page
+    await goes("export");
+    await is(all);
+    equal(await lines(page).count(), 0);
+    // the next page is as high as the one before it
+    await web();
+    await is(all / 2 - 150, all / 2 + 150);
+    await draws(page, 0, 250);
+    await is(all / 2 + 100, all / 2 - 100);
+    await goes("pay");
+    await is(all / 2 - 150, all / 2 + 150);
+    await goes("export");
+    await is(all / 2 + 100, all / 2 - 100);
+  } },
+
+  "a web page beside a chat: once Ovis was started again it comes back into the box that stayed, whoever had it, and says so until somebody has read that (#9007)": { ...PC, async walk({ page, pc, open }) {
+    const boxes = page.locator("[data-box]"), said = page.getByText("Reopened after Ovis restarted. What was typed here is gone");
+    for (const taken of [false, true]) {
+      const browser = await atWork(page, pc);
+      browser.put({ taken, note: undefined });
+      await open(PLACE);
+      await see(picture(page));
+      equal(await said.count(), 0);
+      // the server is another one: it has the same panes, and no agent drives a page there
+      pc.off = true;
+      pc.cut();
+      await see(page.locator("section.box").getByText("Connection lost. Coming back…"));
+      browser.page = null;
+      browser.draw(null);
+      browser.put({ url: SITE, title: "Apply for the job", taken, note: { id: "1", kind: "reopened" } });
+      pc.change("pay", { page: undefined });
+      pc.off = false;
+      await see(said);
+      equal(await boxes.count(), 1);
+      equal(await page.getByText("No page is open here yet").count(), 0);
+      browser.draw(await shot(page, { width: 600, height: 800 }));
+      await see(picture(page));
+      await see(button(page, taken ? "Hand it to Claude Code" : "Use it"));
+      await said.locator("..").getByRole("button", { name: "Dismiss", exact: true }).click();
+      await gone(said);
+      deepEqual(browser.did.at(-1), { type: "read", note: "1" });
+    }
+  } },
+
+  "a web page beside a chat: one that a person has goes on with what they send there while another tab is open, whose agent has a page of its own": { ...PC, async walk({ page, pc, open }) {
+    const browser = await atWork(page, pc), did = news(browser), uploads = page.getByText("Uploading… 0 %"), docs = page.getByRole("region", { name: "Docs" }), { promise, resolve } = Promise.withResolvers<boolean>();
     const other = pc.browser("export"), url = "https://docs.example.com/";
     browser.put({ taken: true });
     await open(PLACE);
@@ -1272,21 +1345,124 @@ export const BROWSER_WAYS: Ways = {
     await see(uploads);
     await page.locator(".agents").getByRole("link", { name: "내보내기 버튼" }).click();
     await until(() => new URL(page.url()).pathname.startsWith("/pane/export"));
+    await gone(uploads);
+    equal(await boxes(page).count(), 0);
     other.put({ url, title: "Docs", driven: true });
     pc.change("export", { page: { url, at: Date.now(), driven: "export" } });
-    await see(page.getByRole("region", { name: "Docs" }));
-    equal(await boxes.count(), 2);
-    await see(uploads);
+    await see(docs);
+    equal(await boxes(page).count(), 1);
+    // nobody sees the other one, and no picture of it is sent for that long
+    await until(() => browser.hidden && !other.hidden);
     resolve(true);
     await did("files 1 /lent/cv.pdf");
-    // once they have given it back it is an agent's, and makes room for the next
-    browser.put({ taken: false });
-    await gone(page.getByText("You have this page"));
-    await page.getByRole("region", { name: "Docs" }).getByRole("button", { name: "Close", exact: true }).click();
-    await until(async () => await boxes.count() === 1);
-    pc.change("export", { page: { url, at: Date.now(), driven: "export" } });
-    await see(page.getByRole("region", { name: "Docs" }));
-    equal(await boxes.count(), 1);
+    equal(browser.viewers.length, 1);
+    await page.locator(".agents").getByRole("link", { name: "결제 중복 막기" }).click();
+    await see(page.getByText("You have this page"));
+    await gone(docs);
+    equal(await boxes(page).count(), 1);
+    await until(() => !browser.hidden && other.hidden);
+  } },
+
+  "a web page beside a chat: each tab has its own, and it is there as it was left once that is open again": { ...PC, async walk({ page, pc, open }) {
+    let asked = 0;
+    using served = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: ({ url }) => { if (new URL(url).pathname === "/") asked += 1; return new Response(`<title>Shop</title><body style="height:4000px"><input aria-label="Name" style="margin-top:1500px">`, { headers: { "content-type": "text/html" } }); } });
+    const site = `http://localhost:${served.port}/`, frame = page.frameLocator("[data-box]:not([hidden]) iframe"), name = frame.getByRole("textbox", { name: "Name" }), chat = page.locator("[data-pane]");
+    pc.gone("question:q1");
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { "reopen-panel": "ctrl+alt+r" } }))`);
+    browses(pc);
+    const goes = async (pane: string): Promise<void> => { await page.locator(`[data-tab="${pane}-tab"] a`).first().click(); await see(page.locator(`[data-pane="${pane}"]`)); };
+    const wide = async (): Promise<number> => (await chat.first().boundingBox())!.width;
+    await open("/pane/retry");
+    await see(chat);
+    const all = await wide();
+    await open(`/pane/pay/web/${encodeURIComponent(site)}`);
+    // a terminal that comes meanwhile would take what is typed
+    await until(async () => { await name.fill("Sam"); return await name.inputValue() === "Sam"; });
+    await name.evaluate((field) => field.scrollIntoView({ block: "center" }));
+    const at = (): Promise<number> => name.evaluate((field) => Math.round(field.ownerDocument.defaultView!.scrollY)), left = await at();
+    ok(left > 0);
+    // another tab has all of its room, and no page before somebody opens one there
+    await goes("export");
+    await until(async () => await boxes(page).count() === 0 && await wide() === all);
+    const other = pc.browser("export");
+    other.put({ url: SITE, title: "Apply for the job" });
+    await page.getByRole("button", { name: "More", exact: true }).first().click();
+    await page.getByRole("menuitem", { name: "Web page" }).click();
+    await see(page.getByRole("region", { name: "Apply for the job" }));
+    equal(await boxes(page).count(), 1);
+    ok(await wide() < all);
+    await goes("retry");
+    await until(async () => await boxes(page).count() === 0 && await wide() === all);
+    await goes("pay");
+    await see(name);
+    deepEqual([await name.inputValue(), await at(), asked, await boxes(page).count()], ["Sam", left, 1, 1]);
+    // each is there once the window is loaded again as well
+    await page.reload();
+    await see(name);
+    await goes("export");
+    await see(page.getByRole("region", { name: "Apply for the job" }));
+    equal(await boxes(page).count(), 1);
+    // one that is closed is opened again beside its own tab alone
+    await boxes(page).getByRole("button", { name: "Close", exact: true }).click();
+    await until(async () => await boxes(page).count() === 0);
+    await goes("pay");
+    await see(name);
+    await page.keyboard.press("Control+Alt+r");
+    await goes("export");
+    equal(await boxes(page).count(), 0);
+    await page.keyboard.press("Control+Alt+r");
+    await see(page.getByRole("region", { name: "Apply for the job" }));
+  } },
+
+  "a web page beside a chat: one that an agent of another tab begins to use changes nothing in sight, and stands there once that is open, until somebody closes it": { ...PC, async walk({ page, pc, pcs, open }) {
+    const title = "Apply for the job", its = page.getByRole("region", { name: title }), goes = async (name: string, pane: string): Promise<void> => { await page.locator(".agents").getByRole("link", { name }).click(); await see(page.locator(`[data-pane="${pane}"]`)); };
+    const mini = pcs.get("mini")!;
+    browses(pc);
+    browses(mini);
+    await open("/pane/pay/changes");
+    await see(boxes(page));
+    for (const [on, pane, name] of [[pc, "export", "내보내기 버튼"], [pc, "refund", "환불 단추 만들기"], [mini, "flag", "--retry 옵션"]] as const) {
+      on.browser(pane).put({ url: SITE, title, driven: true });
+      on.change(pane, { page: { url: SITE, at: Date.now(), driven: pane } });
+      // what an agent does next is told after that
+      pc.change("pay", { title: `결제 ${pane}` });
+      await see(page.getByRole("heading", { name: `결제 ${pane}` }));
+      deepEqual([await boxes(page).count(), await its.count(), on.browser(pane).viewers.length], [1, 0, 0]);
+      await goes(name, pane);
+      await see(its);
+      // what changed stands beside every tab of its workspace
+      equal(await boxes(page).count(), pane === "export" ? 2 : 1);
+      await boxes(page).filter({ has: its }).getByRole("button", { name: "Close", exact: true }).click();
+      await gone(its);
+      await goes("결제", "pay");
+      await see(boxes(page));
+      await goes(name, pane);
+      equal(await its.count(), 0);
+      await goes("결제", "pay");
+    }
+  } },
+
+  "a web page beside a chat: the pages of a split tab stand there together, and one pane that has all the room has its own alone": { ...PC, async walk({ page, pc, open }) {
+    const tab = { kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null } as const, named = (name: string): Locator => page.getByRole("region", { name });
+    await atWork(page, pc);
+    pc.gone("tab:export-tab");
+    pc.put(tab, { ...pc.entities.get("workspace:checkout") as Workspace, tabs: ["pay-tab", "retry-tab"] });
+    const other = pc.browser("export");
+    other.put({ url: "https://docs.example.com/", title: "Docs" });
+    await open(PLACE);
+    await see(named("Apply for the job"));
+    // the agent of the pane beside it begins to use one
+    pc.change("export", { page: { url: "https://docs.example.com/", at: Date.now(), driven: "export" } });
+    await see(named("Docs"));
+    await see(named("Apply for the job"));
+    equal(await boxes(page).count(), 2);
+    pc.put({ ...tab, alone: "pay" });
+    await gone(named("Docs"));
+    await see(named("Apply for the job"));
+    pc.put(tab);
+    await see(named("Docs"));
+    await page.locator(".agents").getByRole("link", { name: "재시도 테스트" }).click();
+    await until(async () => await boxes(page).count() === 0);
   } },
 
   "a web page beside a chat: what an agent asks in a second page is told as long as the first one that a person has stands there": { ...PC, async walk({ page, pc, open }) {

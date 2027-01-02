@@ -4,7 +4,7 @@ import type { Open } from "./open.ts";
 
 // what the settings read of a browser while they load
 Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })), window: globalThis.window ?? globalThis, document: globalThis.document ?? Object.assign(new EventTarget(), { activeElement: null, querySelector: () => null }) });
-const { partsOf, withHeights } = await import("./heights.ts"), { withFront, withOpen } = await import("./with-open.ts");
+const { PADDING_PX, partsOf, withHeights } = await import("./heights.ts"), { withFront, withOpen } = await import("./with-open.ts");
 
 const FILE = { pane: "p", at: "file/a" }, WEB = { pane: "p", at: "web/-" };
 const sum = (of: readonly number[]): number => of.reduce((sum, one) => sum + one, 0);
@@ -16,7 +16,7 @@ function drawn(all: readonly Open[], at: number, share: number): readonly Open[]
   const parts = partsOf(all), upper = parts[at], lower = parts[at + 1];
   if (!upper || !lower) return all;
   const both = upper.part + lower.part;
-  return withHeights(all, new Map(parts.map((one) => [one.box.id, 300 * (one === upper ? both * share : one === lower ? both * (1 - share) : one.part)])));
+  return withHeights(all, new Map(parts.map((one) => [one.box.id, PADDING_PX + 300 * (one === upper ? both * share : one === lower ? both * (1 - share) : one.part)])));
 }
 
 type Step = { open: string } | { close: number } | { pin: number } | { front: number } | { draw: number; share: number };
@@ -70,6 +70,21 @@ test("one that is not on the screen keeps its height, and those that are have wh
     const all = given.map(([, shown], i): Open => ({ pane: "p", at: `file/${i}`, id: i, pinned: true, was: [], ...!shown && { tall: 1.25 } }));
     const heights = new Map(given.flatMap(([height, shown], i) => shown ? [[i, height] as const] : [])), now = withHeights(all, heights), room = sum([...heights.values()]);
     expect(now.filter(({ id }) => !heights.has(id))).toEqual(all.filter(({ id }) => !heights.has(id)));
-    for (const { box, part } of partsOf(now.filter(({ id }) => heights.has(id)))) expect(part / heights.size * room).toBeCloseTo(heights.get(box.id)!, 6);
+    for (const { box, part } of partsOf(now.filter(({ id }) => heights.has(id)))) expect(PADDING_PX + part / heights.size * (room - PADDING_PX * heights.size)).toBeCloseTo(heights.get(box.id)!, 6);
+  }));
+});
+
+test("a page is as high beside the files as it was left, whatever is drawn beside them in another tab", () => {
+  const share = fc.double({ min: 0.1, max: 0.9, noNaN: true }), other = { pane: "q", at: "web/-" };
+  /** What a tab shows: the files and the page of its own pane. */
+  const inTab = (all: readonly Open[], pane: string): readonly Open[] => all.filter((box) => !box.at.startsWith("web/") || box.pane === pane);
+  const draws = (all: readonly Open[], pane: string, share: number): readonly Open[] => withHeights(all, new Map(partsOf(inTab(all, pane)).map(({ box }) => [box.id, PADDING_PX + 800 * (box.at.startsWith("web/") ? 1 - share : share)])));
+  fc.assert(fc.property(share, fc.array(share, { minLength: 1, maxLength: 4 }), (mine, theirs) => {
+    let all = draws(withOpen(withOpen(withOpen([], FILE), WEB), other), "p", mine);
+    // one that nobody gave a height stands as the last one that somebody drew
+    expect(partsOf(inTab(all, "q")).map(({ part }) => part / 2)[0]).toBeCloseTo(mine, 6);
+    for (const share of theirs) all = draws(all, "q", share);
+    expect(partsOf(inTab(all, "p")).map(({ part }) => part / 2)[0]).toBeCloseTo(mine, 6);
+    expect(partsOf(inTab(all, "q")).map(({ part }) => part / 2)[0]).toBeCloseTo(theirs.at(-1)!, 6);
   }));
 });
