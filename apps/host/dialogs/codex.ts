@@ -428,6 +428,13 @@ function parseCodexApproval(screen: string): ParsedPrompt | null {
  */
 const CODEX_MODEL_ROW_RE = /^\s*([❯›>])?\s*(\d+)\.\s+(\S.*)$/;
 
+// Codex 0.179 puts `↑` above and/or `↓` below the visible rows when a model list overflows its window
+const CODEX_MODEL_SCROLL_RE = /^\s*[↑↓]$/;
+
+function blankCodexScrollArrows(lines: readonly string[], before: number): string[] {
+  return lines.map((line, index) => index < before && CODEX_MODEL_SCROLL_RE.test(line) ? "" : line);
+}
+
 /** lines Codex puts under a list's title, at most: what the list is for, a warning */
 const CODEX_MODEL_NOTE_LINES = 2;
 
@@ -484,9 +491,11 @@ export function codexModelListWaits(screen: string): boolean {
     const footer = shown.slice(start).map(({ text }) => text).join("").replace(/\s+/g, "");
     if (/^enter(?:default|apply)·ssession·escback$/i.test(footer)) return true;
     if (!CODEX_MODEL_GUARD_HINT_RE.test(footer)) continue;
-    const { rows, first, last } = listRows(lines, shown[start]!.index, CODEX_MODEL_ROW_RE, null);
-    const intervening = lines.slice(last + 1, shown[start]!.index).some((line) => cleanLine(line) && !isDivider(cleanLine(line)));
-    if (rows.length > 0 && !intervening && codexModelHeader(lines, first, true) !== null) return true;
+    const footerIndex = shown[start]!.index;
+    const body = blankCodexScrollArrows(lines, footerIndex);
+    const { rows, first, last } = listRows(body, footerIndex, CODEX_MODEL_ROW_RE, null);
+    const intervening = body.slice(last + 1, footerIndex).some((line) => cleanLine(line) && !isDivider(cleanLine(line)));
+    if (rows.length > 0 && !intervening && codexModelHeader(body, first, true) !== null) return true;
   }
   return false;
 }
@@ -654,9 +663,10 @@ function parseCodexModel(screen: string): ParsedPrompt | null {
   const lines = plainLines(screen, true);
   const hintIndex = findLastIndex(lines, (_, index) => codexModelRowKey(wrapped(lines, index)) !== null);
   if (hintIndex < 0) return null;
-  const { rows, first, last, unread } = listRows(lines, hintIndex, CODEX_MODEL_ROW_RE, null);
-  if (unread || rows.length < 2 || rows.filter((row) => row.cursor).length !== 1 || lines.slice(last + 1, hintIndex).some((line) => line.trim() !== "")) return null;
-  const header = codexModelHeader(lines, first);
+  const body = blankCodexScrollArrows(lines, hintIndex);
+  const { rows, first, last, unread } = listRows(body, hintIndex, CODEX_MODEL_ROW_RE, null);
+  if (unread || rows.length < 2 || rows.filter((row) => row.cursor).length !== 1 || body.slice(last + 1, hintIndex).some((line) => line.trim() !== "")) return null;
+  const header = codexModelHeader(body, first);
   const names = listNames(rows);
   if (header === null || names === null) return null;
   const drawn = names.map(({ name, said }) => ({ label: name.replace(/\s*\(current\)$/, ""), description: said }));

@@ -1057,6 +1057,49 @@ describe("Codex's model lists", () => {
     expect(parseInteractivePrompt("codex", beside)!.options[3]).toEqual({ label: "GPT-6-Luna", description: "Fast and affordable model for easier tasks." });
   });
 
+  test("reads a scrolled model list with ↑ above, ↓ below, or both", () => {
+    const base = [
+      "  Select Model and Effort",
+      "",
+      "  1. GPT-6-Sol   Previous.",
+      "› 2. GPT-6-Luna  Fast.",
+    ];
+    const below = [...base, "↓", CODEX_OPENS, ""].join("\n");
+    const above = ["  Select Model and Effort", "", "↑", "  2. GPT-6-Sol   Previous.", "› 3. GPT-6-Luna  Fast.", "", CODEX_OPENS, ""].join("\n");
+    const both = ["  Select Model and Effort", "", "↑", "  2. GPT-6-Sol   Previous.", "› 3. GPT-6-Luna  Fast.", "↓", CODEX_OPENS, ""].join("\n");
+    for (const screen of [below, above, both]) {
+      const prompt = parseInteractivePrompt("codex", screen)!;
+      expect(prompt).not.toBeNull();
+      expect(prompt.question).toBe("Select model for this session");
+      expect(prompt.options).toEqual([
+        { label: "GPT-6-Sol", description: "Previous." },
+        { label: "GPT-6-Luna", description: "Fast." },
+      ]);
+      expect(answerKeys(prompt, { option_index: 0 })).toEqual([{ keys: ["up"] }, { pick: true }]);
+      expect(registry.waits("codex", screen)).toBe(true);
+    }
+    // real Codex 0.179.0 captures with ↓ below and with both ↑ and ↓
+    const capturedBelow = readFileSync(join(import.meta.dir, "../../../packages/agents/codex/recordings/0.179.0-model.ansi"), "utf8");
+    const belowPrompt = parseInteractivePrompt("codex", capturedBelow)!;
+    expect(belowPrompt.question).toBe("Select model for this session (currently GPT-6.3-Astra)");
+    expect(labels(belowPrompt)).toEqual([
+      "GPT-6.3-Astra", "GPT-6.2-Sol", "GPT-6.2-Astra", "GPT-6.1 Terra",
+      "GPT-6.1-Sol", "GPT-6-Astra", "GPT-6-Sol", "GPT-6-Luna",
+    ]);
+    expect(registry.waits("codex", capturedBelow)).toBe(true);
+    const capturedBoth = readFileSync(join(import.meta.dir, "../../../packages/agents/codex/recordings/0.179.0-models-scrolled.ansi"), "utf8");
+    const bothPrompt = parseInteractivePrompt("codex", capturedBoth)!;
+    expect(bothPrompt.question).toBe("Select model for this session");
+    expect(labels(bothPrompt)).toEqual([
+      "GPT-6.2-Sol", "GPT-6.2-Astra", "GPT-6.1 Terra", "GPT-6.1-Sol",
+      "GPT-6-Astra", "GPT-6-Sol", "GPT-6-Luna", "GPT-5.6-Sol",
+    ]);
+    expect(answerKeys(bothPrompt, { option_index: 7 })).toEqual([{ pick: true }]);
+    expect(registry.waits("codex", capturedBoth)).toBe(true);
+    // arrows with extra text are not scroll indicators
+    expect(parseInteractivePrompt("codex", [...base, "↓ more", CODEX_OPENS, ""].join("\n"))).toBeNull();
+  });
+
   test("offers no card for another list of Codex's, or for one that is not waiting", () => {
     // the footer is every Codex list's: only the model lists' titles make it this card
     expect(parseInteractivePrompt("codex", codexList("Select Approval Mode", CODEX_LEVELS, 1, () => CODEX_OPENS))).toBeNull();
