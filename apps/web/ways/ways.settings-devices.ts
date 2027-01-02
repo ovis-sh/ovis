@@ -693,7 +693,7 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
       await page.getByRole("link", { name: label }).tap();
       await see(page.getByRole("heading", { name: label, level: 1 }));
       if (label === "PCs & devices") {
-        await page.locator("summary", { hasText: "More" }).tap();
+        await see(page.locator("details[open] > summary", { hasText: "More" }));
         equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
         await page.getByRole("button", { name: "Connect", exact: true }).tap();
         await see(page.getByRole("dialog", { name: "Connect", exact: true }));

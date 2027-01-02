@@ -90,7 +90,9 @@ export function Accounts({ own: { address, connection }, watchOnly, lists, more,
       const its = shown.filter((one) => one.id === id), keys = its.map(({ key }) => key), on = keys.some((key) => !away.includes(key)), name = serviceNow(its[0]!);
       return <button key={id} type="button" {...use("accounts_hide")} aria-pressed={on} disabled={watchOnly || idle} onClick={() => set("usageHidden", on ? [...new Set([...away, ...keys])] : away.filter((key) => !keys.includes(key)), pc)} className={`inline-flex min-h-8.5 items-center gap-2 rounded-md border px-2.5 text-sm touch:min-h-11 ${on ? "border-line bg-raised font-medium text-strong" : "border-dashed border-line text-dim"}`}><span className={`flex ${on ? "" : "opacity-40 grayscale"}`}><Mark agent={{ id: agentOf(id), name }} size={16} /></span>{name}</button>;
     })}</span></Row>, into)}
-    <Fold title={more}><div className="flex flex-col gap-2"><Part group="accounts" title={cw.accounts}>
+    <Fold title={more}><div className="flex flex-col gap-2">
+      {(failed || unsure) && <div key={failed} ref={failed ? intoSight : undefined} className="px-4 py-3"><AlertBox message={failed ?? cw.keyUnsure} /></div>}
+    <Part group="accounts" title={cw.accounts}>
       {lists && !report && !unlisted && !off && <p className="px-4 py-3 text-xs text-dim" role="status">{cw.loading}</p>}
       {shown.map((one, i) => <Row key={one.key} {...face(one)} wide={!watchOnly && shown.filter(({ id }) => id === one.id).length > 1} note={[serviceNow(one), one.plan, away.includes(one.key) && cw.hidden, isOfHub(one) && cw.ofHub, one.problem === "expired" ? cw.expired : one.problem ? cw.failed : one.recorded?.signed_in !== false && cw.signedIn].filter(Boolean).join(" · ")}>
         {!watchOnly && <>
@@ -103,7 +105,6 @@ export function Accounts({ own: { address, connection }, watchOnly, lists, more,
         </>}
       </Row>)}
       {!watchOnly && report?.removed?.map((one) => <Row key={one.key} {...face(one)} note={`${serviceNow(one)} · ${cw.removed}`}><button type="button" {...use("accounts_restore")} className={BTN_GHOST} aria-label={cw.restoreOf(nameOf(one))} disabled={idle} onClick={() => void list(one, "POST")}>{cw.restore}</button></Row>)}
-      {(failed || unsure) && <div key={failed} ref={failed ? intoSight : undefined} className="px-4 py-3"><AlertBox message={failed ?? cw.keyUnsure} /></div>}
       {(unlisted || unread) && !off && <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs text-blocked" role="alert"><span>{unlisted ? cw.unlisted : cw.hubUnread}</span><button type="button" {...use("trouble_again")} className={`${BTN} aria-disabled:opacity-50`} aria-disabled={busy || undefined} onClick={() => { if (!busy) void run(); }}>{cw.tryAgain}</button></div>}
       {!watchOnly && <Row label={cw.others} help={cw.addHelp} note={!lists && cw.limitsOff}><button type="button" {...use("accounts_add")} className={BTN} disabled={idle} onClick={() => setDoing({ at: "add" })}><Plus size={16} aria-hidden="true" />{cw.add}</button></Row>}
     </Part>

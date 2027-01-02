@@ -9,7 +9,7 @@ const GROUPS: Readonly<Record<string, readonly string[]>> = {
 };
 /** Those the earlier ones call otherwise or keep apart; after a slash the page that begins with it. */
 const CALLED: Readonly<Record<string, string>> = {
-  sidebar: "sidebar-more", "typography-more": "typography", conversation: "conversation-more", "chat-more": "conversation-more", "composer-more": "composer", "quick-replies": "composer", links: "file-viewer", "file-viewer-more": "file-viewer", phone: "devices", remote: "devices", connect: "devices", "connect-others": "devices", pcs: "devices",
+  sidebar: "sidebar-more", "typography-more": "file-viewer", conversation: "conversation-more", "chat-more": "conversation-more", "composer-more": "composer", "quick-replies": "composer", links: "file-viewer", "file-viewer-more": "file-viewer", phone: "devices", remote: "devices", connect: "devices", "connect-others": "devices", pcs: "devices",
   "other-accounts": "accounts", "usage-accounts": "accounts", "usage-connection": "accounts", "plan-limits": "/usage", theme: "/appearance", terminal: "/terminal", alerts: "/alerts", shortcuts: "/shortcuts",
   "agents-installed": "/agents", "agent-models": "/models", "agent-claude": "/models", "agent-codex": "/models", "agent-permissions": "/permissions", runtime: "/runtime", github: "/github", experimental: "/experimental",
   account: "/account", updates: "/about", "herdr-update": "/about", telemetry: "/about",
@@ -21,6 +21,8 @@ function placeOf(section: string): { page: string; group?: string } | null {
   const page = Object.keys(GROUPS).find((one) => GROUPS[one]!.includes(now));
   return page === undefined ? null : { page, group: now };
 }
+/** The group that `?at=` of a link leads to by now: one that was made before the groups were put together names an earlier one. */
+export const groupNow = (at: string): string => placeOf(at)?.group ?? at;
 const OWN = "shell-pc-";
 
 /** Whether `search` is that of a link of the earlier client. */

@@ -53,7 +53,7 @@ import { AGENT_CATALOG, catalogPlatform } from "../../packages/protocol/agent-ca
 import { AgentInstaller } from "./panes/agent-catalog-install.ts";
 import { herdrSocketPath, ping } from "./herdr/client.ts";
 import { coreComesUp, coreConnection, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, runtime, type RuntimeAgents, setRuntime, startCoreConfig, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
-import { keepTypedAgents } from "./herdr-core/typed-agents.ts";
+import { typedAgentsKeeper } from "./herdr-core/typed-agents.ts";
 import { platformProcesses, ResumeReports } from "./agents/resume-report.ts";
 import { opencodeDatabasePath, opencodeRootSessions, opencodeSessionsTitled, opencodeTabsOn } from "./agents/opencode/opencode.ts";
 import { processEnvironment } from "./agents/letta/letta-store.ts";
@@ -413,14 +413,8 @@ export function createServer(
     if (typeof on === "boolean") coreRestoreScreen(on).catch((error: unknown) => console.warn(`herdr-core: restore_screen could not be written: ${error instanceof Error ? error.message : String(error)}`));
   });
   // what an agent typed in a terminal may do, where somebody let all of them go on unasked there too
-  let typed = "";
-  const keepTyped = ({ settings }: Pick<ReturnType<typeof preferences.get>, "settings">): void => {
-    const { skipPermissionsInTerminals, claudeLaunchMode, codexLaunchMode, agentPermissions } = settings, saved = { skipPermissionsInTerminals, claudeLaunchMode, codexLaunchMode, agentPermissions }, now = JSON.stringify(saved);
-    if (now === typed) return;
-    typed = now;
-    try { keepTypedAgents(join(stateDir, "shell"), saved); } catch (error) { typed = ""; console.warn(`The terminals were not told what agents may do: ${error instanceof Error ? error.message : String(error)}`); }
-  };
-  keepTyped(preferences.get());
+  const keepTyped = typedAgentsKeeper(join(stateDir, "shell"), () => preferences.get().settings);
+  try { keepTyped(); } catch (error) { console.warn(error instanceof Error ? error.message : String(error)); }
   preferences.subscribe(keepTyped);
   // pi asks before its shell commands until a browser turns the shared setting off
   const asks = (kind: string): boolean => kind !== "pi" || preferences.get().settings.piApprovals !== false;

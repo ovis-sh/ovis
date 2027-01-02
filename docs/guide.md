@@ -266,8 +266,7 @@ either way, and a pane that waits for you still alerts you.
 
 Choose a model and reasoning level for each agent in **Settings → Agents**. You can override
 them when creating a workspace, tab or worktree. Pick a model to see its available reasoning
-levels. Choose **Custom** in the settings to enter a model ID, or type it there directly if the agent has no
-list. **Default** leaves the choice to the agent.
+levels. If the agent has no list, type a model ID there. **Default** leaves the choice to the agent.
 
 To change a running session, open the model beside the message box when available. A check
 marks the current choice. Search by name, provider or ID across the agent's list. Use the icons
@@ -424,7 +423,7 @@ beside a field makes Chrome let go of the tab, and the page ends in Ovis.
 
 ## Subscription usage
 
-The strip beside the **Settings** gear shows the plan limits of the AI tools signed in on the PC the app's server runs on: for each account its provider's logo and one limit, what is left of its 5-hour session by default, or its week, or the share used, as chosen in Settings (red from 80% used). As many accounts show as the row has room for, the rest as `+N`. Tap it for every limit (5-hour session, week, month, per model where a plan has them) and when each starts over. On a local desktop pane, the composer also shows the agent's provider's limit in short. It is off until you turn it on in **Settings → Usage → Plan limits**: turning it on sends the sign-ins on the server's PC to each provider's usage endpoint (Antigravity's own CLI asks for its limits instead).
+The strip beside the **Settings** gear shows the plan limits of the AI tools signed in on the PC the app's server runs on: for each account its provider's logo and one limit, what is left of its 5-hour session by default, or its week, or the share used, as chosen in Settings (red from 80% used). As many accounts show as the row has room for, the rest as `+N`. Tap it for every limit (5-hour session, week, month, per model where a plan has them) and when each starts over. On a local desktop pane, the composer also shows the agent's provider's limit in short. It is off until you turn it on in **Settings → Agents → Plan limits**: turning it on sends the sign-ins on the server's PC to each provider's usage endpoint (Antigravity's own CLI asks for its limits instead).
 
 | Provider | Sign-in it reads |
 | --- | --- |
@@ -443,12 +442,12 @@ Only providers with a sign-in, or with another tool's record of one (below), are
 - **Read only.** The server never refreshes a token: Claude, Codex, Cursor and Grok rotate refresh tokens, and a refresh the tool did not make would sign it out. An expired or refused sign-in says so; using the tool once may renew it, and otherwise sign in again (**Sign in again** for Claude and Codex).
 - **Accounts used through another tool.** Ovis never reads another tool's sign-in. Where **Oh My Pi** keeps its own record of Claude's limits in its `agent.db`, Ovis shows that record.
 - **Asked only while someone looks.** Nothing runs in the background, and the server asks a provider at most every five minutes.
-- **Yours to arrange.** **Settings → Agents** lists each coding agent on the PC with its version and its sign-in, and beside each the model, the effort and the permission that New workspace starts it with. **Skip every permission**, below them, lets all of them run commands without asking. On herdr-core this also holds for an agent you type yourself (`codex`, `agy`) in a bash or zsh terminal you open in Ovis after that; one with an alias, one whose permission you name on the command line, and terminals outside Ovis are left as they are, and so are the settings files of the agents. Turn it off and each asks again. An agent that another agent or a script starts through `ovis sdk` uses the saved permission too. **Plan limits**, on the same page, picks the agents and the limit that the strip shows, and **More settings → Accounts** orders the accounts within each provider and hides any.
+- **Yours to arrange.** **Settings → Agents** lists each coding agent on the PC with its version and its sign-in, and beside each the model, the effort and the permission that New workspace starts it with. **Skip every permission**, below them, lets all of them run commands without asking. On herdr-core this also holds for an agent you type yourself (`codex`, `agy`) in a bash or zsh terminal you open in Ovis after that; one with an alias, one started with an option that is not about its model, folder or conversation, and terminals outside Ovis are left as they are, and so are the settings files of the agents. A `.bashrc` that replaces `PROMPT_COMMAND` instead of adding to it keeps this from bash. Turn it off and each asks again. An agent that another agent or a script starts through `ovis sdk` uses the saved permission too. **Plan limits**, on the same page, picks the agents and the limit that the strip shows, and **More settings → Accounts** orders the accounts within each provider and hides any.
 - **Add an account.** **Settings → Agents → More settings → Accounts → Add account** signs in to another Claude Code or Codex account: a dialog shows the sign-in page to open (only on the provider's own address) and takes the code Claude's page shows, which Ovis types into the login and keeps nowhere. **Hub**, under it, connects a CLIProxyAPI hub by its URL and server-saved management key. Other agents sign in from their row in **Settings → Agents** or in their own terminal.
 - **From one PC or all.** **Read usage from**, under **Settings → Agents → More settings → Usage**, takes all connected PCs together or a single one.
 - **Claude's limits from its own status line.** Where Anthropic's usage endpoint is refused (it
   answers 403 from some networks), turn on **Read Claude's limits from its status line** in
-  Settings → Agents → Plan limits; nothing turns it on for you, though a Claude that Ovis starts keeps
+  Settings → Agents → More settings → Usage; nothing turns it on for you, though a Claude that Ovis starts keeps
   its limits this way without it. It points `statusLine` in the `settings.json` of Claude's config
   directory (`CLAUDE_CONFIG_DIR`, else `~/.claude`) at a wrapper in `herdr-statusline/` there, which
   runs your own status line command unchanged and keeps the last limits in

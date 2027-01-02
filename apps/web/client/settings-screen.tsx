@@ -16,6 +16,7 @@ import type { PcView } from "./pc.ts";
 import { ownOf, pcOf } from "./pcs.ts";
 import { BTN, BTN_GHOST, BTN_PRIMARY, CARD, Card, Choice, Fold, folded, FontField, Found, INPUT, KEY_ICONS, Part, Row, Segmented, Sought, Stepper, stepRadio, SwitchRow, Toggle, useSought, Words } from "./settings-parts.tsx";
 import { HerdrRow } from "./settings-herdr.tsx";
+import { groupNow } from "./earlier-link.ts";
 import { landAt } from "./settings-landing.ts";
 import { alertsOf, alertsOff, all, chatSize, chosen, fields, fileSize, heard, saved, set as save, setAlerts, type SettingName, settings, settingsVersion, speaks, subscribeSettings, touch, uiSize } from "./settings.ts";
 import { askAgain, discardFailed, editThemes, retrySave, sharedValue, syncPc, useSaveState } from "./settings-sync.ts";
@@ -491,7 +492,7 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
   useEffect(() => { syncPc(own); }, [own.address, own.watch, own.connection]);
   const groups = GROUPS.filter((id) => id !== "shortcuts" || !phone), within = WITHIN[at["page"] ?? ""];
   const edits = at["page"] === "key-bar", ofAccount = at["page"] === "account", raw = edits ? "terminal" : within ? within[0] : at["page"] === "environments" || at["page"] === "account" ? "devices" : at["page"] as Group | undefined, page = groups.some((id) => id === raw) ? raw! : narrow ? null : "appearance";
-  const [query, setQuery] = useState(""), field = useRef<HTMLInputElement>(null), body = useRef<HTMLDivElement>(null), [linked] = useState(() => new URLSearchParams(location.search).get("at")), goal = useRef<Goal>(linked && page ? { page, at: linked } : null), led = useRef<typeof within>(undefined);
+  const [query, setQuery] = useState(""), field = useRef<HTMLInputElement>(null), body = useRef<HTMLDivElement>(null), [linked] = useState(() => { const at = new URLSearchParams(location.search).get("at"); return at && groupNow(at); }), goal = useRef<Goal>(linked && page ? { page, at: linked } : null), led = useRef<typeof within>(undefined);
   const words = useMemo(() => folded(query).split(/\s+/).filter(Boolean), [query]), searching = words.length > 0 && !(narrow && page);
   const agentsMod = useAgentsPages(searching || (page !== null && AGENT_PAGES.has(page)));
   // a page that is a part of its own tells it by itself
