@@ -1,6 +1,6 @@
 ### Added
-- **Settings → Browser → Agents use the browser** lets no agent drive a page while it is off, in Ovis's browser or in
-  your own. One that has a page stops at once, and the page stays open for you.
+- **Settings → Browser → Agents use the browser** lets no agent open or use a page while it is off, in Ovis's browser or
+  in your own. One that has a page stops at once, and the page stays open for you.
 
 ### Changed
 - **Settings → Browser** has two parts, what agents may use and the browsers, with one line for each of your own: a

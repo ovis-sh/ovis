@@ -637,3 +637,17 @@ it("shows the page beside a pane on a line of its own to a person's window alone
     mine.close();
     watches.close();
   }));
+
+it("opens and hands over no page to an agent while the person lets none use a browser, and still opens one for the person", () => served(async ({ ask, origin, context }) => {
+  const opens = (headers: Record<string, string> = {}) => ask(BROWSER_PANELS_PATH, { ...post({ pane_id: "t1", url: PAGE }), headers: { "content-type": "application/json", ...headers } });
+  const lets = async (agentBrowser: boolean): Promise<void> => { expect((await ask("/api/preferences", { ...post({ settings: { agentBrowser } }), method: "PUT" })).status).toBe(200); };
+  const { status } = await opens();
+  expect(status).toBe(200);
+  const [panel] = context.services.browserPanels!.list();
+  await lets(false);
+  expect(await opens()).toEqual({ status: 403, code: "browser_agents_off" });
+  expect(await ask(`${BROWSER_PANELS_PATH}/${panel!.id}/control`, post({ pane_id: "t1" }))).toEqual({ status: 403, code: "browser_agents_off" });
+  expect((await opens({ origin })).status).toBe(200);
+  await lets(true);
+  expect((await opens()).status).toBe(200);
+}));

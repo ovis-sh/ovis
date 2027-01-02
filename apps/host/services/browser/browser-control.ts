@@ -718,8 +718,8 @@ export class BrowserControls implements PanelPages {
   }
 
   /** The control `key` drives; refused when no control is left, or the key is another's. */
-  /** Throws while the person lets no agent drive a page. */
-  private agentsMay(): void { if (this.options.agentsMay?.() === false) throw new BrowserPanelRefused("browser_agents_off"); }
+  /** Throws while the person lets no agent use a browser: none opens a page then, and none drives one. */
+  agentsMay(): void { if (this.options.agentsMay?.() === false) throw new BrowserPanelRefused("browser_agents_off"); }
 
   /** The person lets none any more: every agent's key is over at once, with what it has under way. The pages stay open for the person. */
   agentsOff(): void {

@@ -3,7 +3,7 @@ import { language, t as all } from "./words.ts";
 
 /** The words of the person's own Chrome: to connect it, what it is used for now, and its end. */
 const en = {
-  title: "Agent access", access: "Agents use the browser", accessNote: "Lets agents use the browser beside the chat.", mine: "My browser", inUse: "In use", what: "Chrome or Aside, on this or another computer. For what needs your sign-ins; an agent asks first.", which: "Browser", connect: "Connect",
+  title: "Agent access", access: "Agents use the browser", accessNote: "The browser beside the chat. Off, no agent opens or uses one at all.", mine: "My browser", inUse: "In use", what: "Chrome or Aside, on this or another computer. For what needs your sign-ins; an agent asks first.", which: "Browser", connect: "Connect",
   use: "Say “in my Chrome” in any chat. It asks you first.", off: "Offline", pending: "Connecting", choose: "Choose", missing: "Your computer is not here?", details: "What the extension can do",
   brief: "Chrome warns that the extension can read and change all sites. Ovis gives agents only the tabs it opens, and asks first — a rule Ovis keeps, not a lock.",
   heading: "Connect my browser", lead: "Pick the computer with your Chrome",
@@ -40,7 +40,7 @@ const en = {
 export type Words = typeof en;
 
 const ko: Words = {
-  title: "에이전트 접근", access: "에이전트 브라우저 사용", accessNote: "에이전트가 채팅 옆의 브라우저를 쓸 수 있게 해요.", mine: "내 브라우저", inUse: "사용 중", what: "내 로그인이 필요한 일에만 에이전트가 빌려 써요. 쓰기 전에 먼저 물어봐요.", which: "브라우저", connect: "연결",
+  title: "에이전트 접근", access: "에이전트 브라우저 사용", accessNote: "채팅 옆에 뜨는 브라우저예요. 끄면 에이전트가 브라우저를 아예 못 써요.", mine: "내 브라우저", inUse: "사용 중", what: "내 로그인이 필요한 일에만 에이전트가 빌려 써요. 쓰기 전에 먼저 물어봐요.", which: "브라우저", connect: "연결",
   use: "채팅에서 ‘내 Chrome에서 해 줘’라고 말해 보세요. 먼저 물어봐요.", off: "오프라인", pending: "연결 중", choose: "고르기", missing: "찾는 컴퓨터가 없나요?", details: "확장 프로그램이 할 수 있는 일",
   brief: "Chrome은 확장 프로그램이 모든 사이트를 읽고 바꿀 수 있다고 경고해요. Ovis는 Ovis가 연 탭만 넘기고 먼저 물어봐요. 다만 잠금장치가 아니라 Ovis가 지키는 규칙이에요.",
   heading: "내 브라우저 연결하기", lead: "Chrome이 있는 컴퓨터를 고르세요",
@@ -76,7 +76,7 @@ const ko: Words = {
 };
 
 const ja: Words = {
-  title: "エージェントのアクセス", access: "エージェントにブラウザーを使わせる", accessNote: "エージェントがチャットの横のブラウザーを使えるようにします。", mine: "自分のブラウザー", inUse: "使用中", what: "自分のサインインが必要な作業だけで使います。エージェントは使う前に確認します。", which: "ブラウザー", connect: "接続",
+  title: "エージェントのアクセス", access: "エージェントにブラウザーを使わせる", accessNote: "チャットの横に開くブラウザーです。オフにすると、エージェントはブラウザーをまったく使えません。", mine: "自分のブラウザー", inUse: "使用中", what: "自分のサインインが必要な作業だけで使います。エージェントは使う前に確認します。", which: "ブラウザー", connect: "接続",
   use: "チャットで「自分の Chrome でやって」と伝えてください。先に確認します。", off: "オフライン", pending: "接続中", choose: "選ぶ", missing: "コンピューターが見つかりませんか？", details: "拡張機能にできること",
   brief: "Chrome は拡張機能がすべてのサイトを読み取り・変更できると警告します。Ovis が渡すのは Ovis が開いたタブだけで、先に許可を求めます。これはロックではなく Ovis が守る決まりです。",
   heading: "自分のブラウザーを接続", lead: "Chrome があるコンピューターを選択",
@@ -112,7 +112,7 @@ const ja: Words = {
 };
 
 const zh: Words = {
-  title: "Agent 访问", access: "允许 Agent 使用浏览器", accessNote: "允许 Agent 使用聊天旁边的浏览器。", mine: "我的浏览器", inUse: "使用中", what: "仅用于需要你登录信息的任务。Agent 使用前会先询问。", which: "浏览器", connect: "连接",
+  title: "Agent 访问", access: "允许 Agent 使用浏览器", accessNote: "聊天旁边的浏览器。关闭后，Agent 完全无法使用浏览器。", mine: "我的浏览器", inUse: "使用中", what: "仅用于需要你登录信息的任务。Agent 使用前会先询问。", which: "浏览器", connect: "连接",
   use: "对 Agent 说“在我的 Chrome 里做”。使用前会先问你。", off: "离线", pending: "正在连接", choose: "选择", missing: "没有找到你的电脑？", details: "扩展程序能做什么",
   brief: "Chrome 会警告扩展程序可以读取和更改所有网站。Ovis 只把 Ovis 打开的标签页交给 Agent，且会先问你——这不是一道锁，而是 Ovis 遵守的规则。",
   heading: "连接我的浏览器", lead: "选择装有 Chrome 的电脑",

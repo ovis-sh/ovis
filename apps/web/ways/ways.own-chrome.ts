@@ -374,7 +374,7 @@ export const OWN_CHROME_WAYS: Ways = {
     chrome(pc, "ready", { paused: false });
     await open(SETTINGS);
     const own = window(page, "Settings"), using = (at: Locator): Locator => at.getByRole("img", { name: "In use", exact: true }), row = (name: string): Locator => own.locator("[data-row]").filter({ hasText: name }), ovis = row("Agents use the browser"), mine = row(CHROME), may = own.getByRole("switch", { name: "Agents use the browser" }), uses = own.getByRole("switch", { name: `Let agents use ${CHROME}` });
-    await see(ovis.getByText("Lets agents use the browser beside the chat.", { exact: true }));
+    await see(ovis.getByText("The browser beside the chat. Off, no agent opens or uses one at all.", { exact: true }));
     await see(own.getByText(/For what needs your sign-ins; an agent asks first\./));
     equal(await using(own).count(), 0);
     works(pc);

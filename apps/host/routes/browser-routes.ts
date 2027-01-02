@@ -152,6 +152,7 @@ async function answer(route: RouteRequest, panels: BrowserPanels, controls: Brow
       || (body["profile"] !== undefined && typeof body["profile"] !== "string") || (body["placement"] !== undefined && body["placement"] !== "pane")) {
       return fail("invalid_body", "Expected { pane_id, url } and, optionally, machine_id, profile and placement", 400);
     }
+    if (agentCaller(route)) controls?.agentsMay();
     const panel = await panels.open({
       machineId: body["machine_id"] ?? LOCAL_MACHINE, paneId: body["pane_id"], url: body["url"], profile: body["profile"], placement: body["placement"],
       // an SDK of before names no pane of its own: the page stands beside it then, unless it asked for another place

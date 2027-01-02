@@ -392,7 +392,7 @@ of Ovis keeps its size. What you typed in the page stays, and the choice holds f
 
 With a PC that runs an older Ovis, a press still takes the page over, and **Give back** hands it to the agent.
 
-**Settings → Browser → Agents use the browser** turns this off for every agent of the PC, in Ovis's browser and in your own.
+**Settings → Browser → Agents use the browser** turns this off for every agent of the PC, in Ovis's browser and in your own. None opens a page then either; you still can.
 An agent that has a page then stops at once, and the page stays open for you. A tool that an agent brings itself, such as
 Claude in Chrome, is not Ovis's to stop.
 
