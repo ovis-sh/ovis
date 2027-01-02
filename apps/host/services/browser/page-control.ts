@@ -1,8 +1,9 @@
 /** An agent's control of a page as this server keeps it (browser-control.ts), and what is known by that. Whose turn it is there page-turns.ts says. */
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { AgentAction, BrowserControl, ControlAction } from "../../../../packages/protocol/browser-control.ts";
+import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
 import type { AgentCdp, CdpSocket } from "./agent-cdp.ts";
-import type { Saw } from "./agent-does.ts";
+import { type Saw, windowOf } from "./agent-does.ts";
 import type { ControlledPage, PageView } from "./controlled-page.ts";
 import type { InPane } from "./in-pane.ts";
 import type { GoingAct, PageActs } from "./page-acts.ts";
@@ -19,6 +20,14 @@ export interface Control extends InPane {
   keyHash: Buffer | null;
   /** the address a person opened the page at, or took it at where no agent had it; null for one that is an agent's */
   opened: string | null;
+  /** an agent has driven it since a person last had it to leave to others: for the next server it is that one's conversation's alone */
+  driven: boolean;
+  /** it was opened again, of the server before this one */
+  readonly reopened?: true | undefined;
+  /** the last address of a web page that it had, or is to have at first */
+  address: string | null;
+  /** that address leads to a file, and the page has come to none: to go there again would save it once more */
+  file?: boolean | undefined;
   /** whether the panels name it: not a page that a person opened, before agents may have it too */
   listed: boolean;
   startedAt: number;
@@ -79,17 +88,32 @@ export interface Control extends InPane {
   readonly cdp: Map<CdpSocket, AgentCdp>;
 }
 
-export const hashOf = (key: string): Buffer => createHash("sha256").update(key).digest();
+/** What an agent's action was let in by: it sends and tells nothing more once one of the two has changed. */
+export type Admitted = Pick<Control, "turn" | "keyHash">;
+
+/** Whether both are of one herdr, as far as anybody knows: another one may give a terminal ID again. */
+export const sameHerdr = (one: string | undefined, other: string | undefined): boolean => one === undefined || other === undefined || one === other;
+export const hash = (key: string): Buffer => createHash("sha256").update(key).digest();
 /**
  * Whether the agent that is in a pane by now goes on in the page as it is. Any does in one that is a person's. In one that an
  * agent left open only that one does, and in the same conversation: another gets nothing of what it wrote there.
  */
-export const goesOn = ({ opened, keyHash, fresh, conversation }: Control, now: InPane): boolean =>
+export const goesOn = ({ opened, keyHash, fresh, conversation }: Pick<Control, "opened" | "keyHash" | "fresh" | "conversation">, now: InPane): boolean =>
   opened !== null || (keyHash === null && !fresh && conversation !== null && conversation === now.conversation);
 /** What was last done to the page, as anybody is told of it: of a secret field only that something was. */
 export const lastOf = ({ lastAction, lastAct }: Control): ControlAction | null =>
   lastAction?.by === "agent" && lastAction.kind !== "hand-over" && lastAct?.secret ? { by: "agent", kind: lastAction.kind, at: lastAct.at } : lastAction;
-export const isKeyOf = ({ keyHash }: Control, key: string): boolean => keyHash !== null && timingSafeEqual(hashOf(key), keyHash);
+/** As anybody is told of it. `hidden`: not where the page is, nor what is there. `other`: an agent that has nothing to do with it is told who has it alone. */
+export function shownOf(control: Control, hidden: boolean, other: boolean): BrowserControl {
+  const { page, holder, personUntil } = control, front = hidden ? undefined : page?.front(), dialog = hidden ? undefined : page?.dialog(), file = hidden ? undefined : page?.file();
+  return {
+    panel_id: control.panelId, machine_id: LOCAL_MACHINE, runs_in: "pc", profile: control.own !== undefined ? "own" : control.fresh ? "fresh" : "agent", agent: control.agent,
+    target_id: (front ?? page)?.targetId ?? "", ...(hidden ? {} : { window: windowOf(page) !== undefined }), ...(dialog && { dialog }), ...(file && { file }), holder,
+    ...(holder === "person" && personUntil !== Infinity ? { person_until: personUntil } : {}),
+    url: front?.url() ?? "", title: front?.title() ?? "", last_action: other && holder === "agent" ? null : lastOf(control), started_at: control.startedAt,
+  };
+}
+export const isKeyOf = ({ keyHash }: Control, key: string): boolean => keyHash !== null && timingSafeEqual(hash(key), keyHash);
 /** Whether a person has the page, and not only for the moment, as by an input of today's panel: it ends for nothing but them, or its browser. */
 export const taken = ({ personUntil, inUse }: Control): boolean => inUse || personUntil === Infinity;
 /** Why its agent handed the page over and when, for as long as the person has it: one they took themselves has no reason. */

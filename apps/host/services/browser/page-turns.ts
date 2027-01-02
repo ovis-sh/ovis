@@ -73,7 +73,7 @@ export class Turns {
     this.around.changed(control);
   }
   /** The panel hears when the page goes back to the agent, though nothing else changes then. */
-  private arms(control: Control): void {
+  arms(control: Control): void {
     clearTimeout(control.release);
     if (control.personUntil === Infinity) return;
     control.release = setTimeout(() => this.lapse(control), Math.max(0, control.personUntil - this.around.now()) + 50);
@@ -89,7 +89,10 @@ export class Turns {
     // with the page a tool of its agent's loses its connection: to look around is not worth that
     if (!has && (!begins || (looks && !rests && control.cdp.size > 0))) return false;
     // nobody's until now, it is theirs to leave to any agent, as one that they opened is
-    if (begins && !looks && control.keyHash === null) control.opened ??= page.url();
+    if (begins && !looks && control.keyHash === null) {
+      control.opened ??= page.url();
+      control.driven = false;
+    }
     control.leftAt = has && looks ? Math.max(control.leftAt, leaves) : leaves;
     if (!has) {
       Object.assign(control, { inUse: true, askedBefore: asksOf(page) } satisfies Partial<Control>);
@@ -108,8 +111,9 @@ export class Turns {
   /** The hold of a page they only used lapses once the person has left it alone long enough, and has answered what it asked them; whoever waits on the panel hears it. Where its pane or its panel went meanwhile it stays theirs: nobody is there to go on. */
   lapse(control: Control): void {
     if (control.holder !== "person" || this.around.now() < control.personUntil || (control.inUse && asksThem(control))) return;
-    if (control.inUse && this.around.isLeft(control)) Object.assign(control, { inUse: false, personUntil: Infinity } satisfies Partial<Control>);
-    else this.gives(control);
+    if (!control.inUse || !this.around.isLeft(control)) return this.gives(control);
+    Object.assign(control, { inUse: false, personUntil: Infinity } satisfies Partial<Control>);
+    this.around.changed(control);
   }
   /** It is the agent's again. */
   gives(control: Control): void {
