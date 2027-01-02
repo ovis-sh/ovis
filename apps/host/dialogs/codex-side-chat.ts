@@ -6,7 +6,7 @@ export const SIDE_TABS = /^ \S.* × .*\+(?: {2}›)?$/;
 /** What the last row says while a side chat has the keys: `Side from main thread · ^/ to switch · ^c to archive`, with how the
  * main one ended behind its first words, or without the alternate screen `Side 1/1 from main · ^/ to cycle · ^c to stop & leave`.
  * The hints of an empty box stand before it where there is room, and alone in its place below some 64 columns. */
-const SIDE_KEY = /(?:\^|ctrl\+)\S/.source;
+const SIDE_KEY = /(?:[\^⌃]|ctrl\+)\S/.source;
 export const SIDE_FOOTER = new RegExp(`^(?:← for agents · )?(?:(?:\\? for shortcuts|esc to interrupt) · )?`
   + `Side (?:from main thread|\\d+/\\d+ from main)(?: · main [a-z ]+)? · ${SIDE_KEY} to (?:switch|cycle) · ${SIDE_KEY} to (?:archive|close|stop & leave)(?:\\s+⚠ .*)?$`);
 export const SIDE_EDITOR = /^[›»] Ask a follow-up question$/;
@@ -20,7 +20,7 @@ export function codexSidebarVisible(screen: string): boolean {
   const tabs = tabsRow(rows);
   if (tabs >= 0 && rows.slice(tabs).every(row => row.includes("│"))) return true;
   return rows.slice(-7).some(row => row.includes("│") &&
-    (row.includes("Side from main thread") || row.includes("Ask a follow-up question") || row.includes("^/ for side")));
+    (row.includes("Side from main thread") || row.includes("Ask a follow-up question") || /[\^⌃]\/ for side/.test(row)));
 }
 
 /** A screen by its columns, each with an input box of its own. `front`: the one that takes the keys, null when that is not certain. */

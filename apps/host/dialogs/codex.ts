@@ -492,8 +492,8 @@ export function codexModelListWaits(screen: string): boolean {
 }
 
 // One key as a footer of Codex's names it (CODEX_LIST_KEY_HINT), the arrows it draws as signs, the paging keys' short
-// names, `?`, or a Ctrl chord in caret form (`^c`); several keys that do one thing are joined by a slash (`←/→`).
-const CODEX_FOOTER_KEY = String.raw`(?:${CODEX_LIST_KEY_HINT}|[←→↑↓⏎↵?]|pgup|pgdn|\^[a-z])`;
+// names, `?`, or a Ctrl chord in caret or macOS control form (`^c`, `⌃c`); several keys that do one thing are joined by a slash (`←/→`).
+const CODEX_FOOTER_KEY = String.raw`(?:${CODEX_LIST_KEY_HINT}|[←→↑↓⏎↵?]|pgup|pgdn|[\^⌃][a-z])`;
 const CODEX_FOOTER_KEYS = String.raw`${CODEX_FOOTER_KEY}(?:/${CODEX_FOOTER_KEY})*`;
 // what stands between a footer's items: ` · `, a run of spaces (the agents view, /resume), or 0.162's ` or `
 const CODEX_FOOTER_GAP = String.raw`(?:\s+·\s+|\s{2,}|\s+or\s+)`;
@@ -544,7 +544,7 @@ function archiveListOpen(rows: string[]): boolean {
   const boxes = foot < 0 ? [] : rows.slice(title + foot + 2).filter((row) => /(?:^|│)[›»!] ?\S/.test(row));
   if (boxes.length > 0 && !boxes.some((row) => row.includes("› Ask a follow-up question"))) return false;
   return foot > 0 && list.slice(0, foot).some((row) => ["› 1. ", "› 2. ", "» 1. ", "» 2. "].some((cursor) => place(row, cursor) === left - 2))
-    && !/← for agents|\? for shortcuts|\? \/ esc close|esc to interrupt|(?:\^|ctrl\+)\/ (?:for|to) /.test(rows.filter((row) => row.trim()).at(-1) ?? "");
+    && !/← for agents|\? for shortcuts|\? \/ esc close|esc to interrupt|(?:[\^⌃]|ctrl\+)\/ (?:for|to) /.test(rows.filter((row) => row.trim()).at(-1) ?? "");
 }
 
 /** rows at the end of the screen a footer is looked for in: two rows of keys (/resume), or one a narrow pane wrapped */

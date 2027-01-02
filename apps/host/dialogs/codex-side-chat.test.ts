@@ -92,6 +92,7 @@ describe("Codex with a Side Chat open", () => {
     // from its program: "main" and "parent" with these
     for (const state of ["needs input", "needs approval", "failed", "closed", "finished"]) {
       expect(SIDE_FOOTER.test(`Side from main thread · main ${state} · ^/ to switch · ^c to archive`)).toBe(true);
+      expect(SIDE_FOOTER.test(`Side from main thread · main ${state} · ⌃/ to switch · ⌃c to archive`)).toBe(true);
     }
   });
 
