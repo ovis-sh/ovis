@@ -3,7 +3,7 @@ import { type HcConnection, HcError, type HelloInfo } from "./connection.ts";
 import type { Terminal } from "./hc-api.generated.ts";
 import { AdapterError } from "./errors.ts";
 import { foreignLayout, leaves, neighbour, OVIS_LAYOUT_DOC, type OvisLayout, type PaneDirection, resizeLeaf, setRatio, type SplitDirection, splitLeaf, swapLeaves, type TabLayout } from "./layout-doc.ts";
-import { buildSnapshot, coreHost, type CoreHost, type FirstTurn, type HcTerminal, keptLayout, LAYOUT_DOC, OTHER_LABEL, OTHER_WORKSPACE_ID, PANE_NAME_LABEL, paneOf, SEEN_LABEL, type SessionOf, SPACE_LABEL, TAB_LABEL, TAB_NAME_LABEL, WORKSPACE_NAME_LABEL } from "./snapshot.ts";
+import { buildSnapshot, coreHost, type CoreHost, type FirstTurn, type HcTerminal, keptLayout, LAYOUT_DOC, OTHER_LABEL, OTHER_WORKSPACE_ID, PANE_NAME_LABEL, paneOf, SEEN_LABEL, type SessionOf, SPACE_LABEL, TAB_LABEL, TAB_NAME_LABEL, WORKSPACE_NAME_LABEL, WORKSPACE_RENAMED_LABEL } from "./snapshot.ts";
 import { labeledWorktree, WORKTREE_LABEL } from "./worktrees.ts";
 import { logoutWarning } from "../protocol/logout-warning.ts";
 
@@ -226,7 +226,7 @@ export function renamePlan(shown: SessionSnapshot, target: RenameTarget): { addr
   if ("workspace" in target) {
     const panes = shown.panes.filter((pane) => pane.workspace_id === target.workspace);
     if (panes.length === 0) throw new AdapterError("workspace_not_found", `workspace ${target.workspace} not found`);
-    return { addresses: panes.map((pane) => pane.pane_id), labels: { [WORKSPACE_NAME_LABEL]: target.name } };
+    return { addresses: panes.map((pane) => pane.pane_id), labels: { [WORKSPACE_NAME_LABEL]: target.name, [WORKSPACE_RENAMED_LABEL]: "1" } };
   }
   if ("tab" in target) {
     const panes = shown.panes.filter((pane) => pane.tab_id === target.tab);
@@ -247,7 +247,7 @@ export function moveLabels(place: NewTab | null, tabName: string): Record<string
   const at = place === null
     ? { [SPACE_LABEL]: "", [TAB_LABEL]: "", [WORKSPACE_NAME_LABEL]: "", [WORKTREE_LABEL]: "" }
     : { [SPACE_LABEL]: place.space, [TAB_LABEL]: place.tab, [WORKSPACE_NAME_LABEL]: place.workspaceName, [WORKTREE_LABEL]: "", ...place.worktree };
-  return { ...at, [OTHER_LABEL]: place === null ? "1" : "", [TAB_NAME_LABEL]: tabName };
+  return { ...at, [WORKSPACE_RENAMED_LABEL]: "", [OTHER_LABEL]: place === null ? "1" : "", [TAB_NAME_LABEL]: tabName };
 }
 
 /** The core as a caller shows it, and whether Ovis keeps its layout (ownsLayout), from one read of the app's document. */
