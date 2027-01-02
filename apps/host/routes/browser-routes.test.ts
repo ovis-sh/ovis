@@ -647,6 +647,10 @@ it("opens and hands over no page to an agent while the person lets none use a br
   await lets(false);
   expect(await opens()).toEqual({ status: 403, code: "browser_agents_off" });
   expect(await ask(`${BROWSER_PANELS_PATH}/${panel!.id}/control`, post({ pane_id: "t1" }))).toEqual({ status: 403, code: "browser_agents_off" });
+  // nor is it told of a page that is open, which a window of theirs still is
+  const state = `${BROWSER_PANELS_PATH}/${panel!.id}/control`;
+  expect(await ask(state)).toEqual({ status: 403, code: "browser_agents_off" });
+  expect((await ask(state, { headers: { origin } })).status).toBe(200);
   expect((await opens({ origin })).status).toBe(200);
   await lets(true);
   expect((await opens()).status).toBe(200);

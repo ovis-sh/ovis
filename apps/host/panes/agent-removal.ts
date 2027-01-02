@@ -19,6 +19,9 @@ const BREW = /^(.+)\/(Cellar|Caskroom)\/([^/]+)\//, UV = /\/uv\/tools\/([^/]+)\/
 /** What an executable that needs no other file begins with: ELF, and Mach-O for one processor or several. */
 const COMPILED = new Set(["7f454c46", "cffaedfe", "cafebabe"]);
 
+/** What an agent is called at npm where the catalog has another way to install it. */
+const AT_NPM: Readonly<Record<string, readonly string[]>> = { claude: ["@anthropic-ai/claude-code"], pi: ["@earendil-works/pi-coding-agent"], omp: ["@oh-my-pi/pi-coding-agent"] };
+
 const writable = (folder: string): boolean => { try { accessSync(folder, constants.W_OK | constants.X_OK); return true; } catch { return false; } };
 function isCompiled(file: string): boolean {
   let fd: number | undefined;
@@ -63,12 +66,14 @@ export function removalOf(entry: Pick<AgentCatalogEntry, "id" | "packages" | "de
     const [, tool] = UV.exec(file) ?? [], [, venv] = PIPX.exec(file) ?? [];
     if (tool) return ours("uv", tool) ? `uv tool uninstall ${quote(tool)}` : null;
     if (venv) return ours("pipx", venv) ? `pipx uninstall ${quote(venv)}` : null;
+    /** A package of another name may hold more than this agent. */
+    const isIt = (name: string): boolean => entry.packages.includes(`npm:${name}`) || (Object.hasOwn(AT_NPM, entry.id) && AT_NPM[entry.id]!.includes(name));
     const [, bun, bunPackage] = BUN.exec(file) ?? [];
-    if (bun && bunPackage) return existsSync(join(bun, "bin/bun")) ? `${quote(join(bun, "bin/bun"))} remove -g ${quote(bunPackage)}` : null;
+    if (bun && bunPackage) return isIt(bunPackage) && existsSync(join(bun, "bin/bun")) ? `${quote(join(bun, "bin/bun"))} remove -g ${quote(bunPackage)}` : null;
     const [, prefix, npmPackage] = NPM.exec(file) ?? [];
     if (prefix && npmPackage) {
       // a package in a project or in another program's own folder is none that npm installed for all
-      if (!writable(join(prefix, "lib/node_modules")) || !writable(join(prefix, "bin")) || !existsSync(join(prefix, "lib/node_modules", npmPackage, "package.json"))) return null;
+      if (!isIt(npmPackage) || !writable(join(prefix, "lib/node_modules")) || !writable(join(prefix, "bin")) || !existsSync(join(prefix, "lib/node_modules", npmPackage, "package.json"))) return null;
       const npm = join(prefix, "bin/npm");
       return `${existsSync(npm) ? quote(npm) : "npm"} uninstall -g --prefix ${quote(prefix)} ${quote(npmPackage)}`;
     }

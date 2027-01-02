@@ -78,7 +78,10 @@ async function control(route: RouteRequest, controls: BrowserControls, id: strin
       // picture out for one; a window that does so numbers its request
       const agent = agentCaller(route), bare = url.searchParams.get("frame") === "0";
       const watches = permissions.readOnly || url.searchParams.has("watches") || (bare && !agent && !request.headers.has("x-request-id"));
+      // where no agent may use a browser it is told of no page either, also one that has waited for this since before
+      if (agent) controls.agentsMay();
       const state = await controls.state(id, seq, request.signal, agent || watches, key);
+      if (agent) controls.agentsMay();
       if (watches || bare) state.frame = null;
       if (watches) for (const its of ["dialog", "file"] as const) delete state.control?.[its];
       return jsonResponse(state satisfies ControlState, 200, NO_STORE);

@@ -96,7 +96,7 @@ export function useInstalls(pc: PcView, catalog: AgentCatalogResponse | null, th
     const tell = (is: Install["is"], pane: string | null, why: Install["why"] = () => t.notDone): void => keep(key, { since, is, pane, why, ...removes && { removes } });
     tell("asks", null);
     // it may have come since this page was told of it, by another window as well: no installer runs twice for nothing
-    const found = await read(pc), row = found?.agents.find(({ id }) => id === agent), pane = before?.pane ?? null, unsure = before && before.removes === removes && before.is !== "failed" ? "unsure" : "failed";
+    const found = await read(pc), row = found?.agents.find(({ id }) => id === agent), pane = before?.removes === removes ? before?.pane ?? null : null, unsure = before && before.removes === removes && before.is !== "failed" ? "unsure" : "failed";
     if (!found) return tell(unsure, pane, (w) => w.agents.catalogFailed);
     if (row && isDone({ ...removes && { removes } }, row)) {
       keep(key, null);

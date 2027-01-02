@@ -184,6 +184,32 @@ describe("starting a control", () => {
     expect((await controls.start(panelId, "w1:p1")).key).not.toBe(key);
   }));
 
+  it("lets nothing through that was asked for before the person let none: no page comes, and another conversation gets none of this one's", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    let may = true;
+    const { controls, panelId } = await setup(dir, fake.open, undefined, false, undefined, () => may);
+    // as it looks for the pane
+    const early = controls.start(panelId, "w1:p1");
+    may = false;
+    controls.agentsOff();
+    await refused(early, "browser_agents_off");
+    expect(fake.opened).toHaveLength(0);
+    may = true;
+    // as the page loads
+    const loads = fake.hold("navigate"), late = controls.start(panelId, "w1:p1");
+    await loads.began;
+    may = false;
+    controls.agentsOff();
+    loads.release();
+    await refused(late, "browser_agents_off");
+    may = true;
+    const { key } = await controls.start(panelId, "w1:p1");
+    controls.agentsOff();
+    // it stays that conversation's: nobody is said to have opened it themselves
+    expect((controls as unknown as { controls: Map<string, { opened: string | null; keyHash: unknown }> }).controls.get(panelId)).toMatchObject({ opened: null, keyHash: null });
+    await expect(controls.act(panelId, key, { kind: "read" })).rejects.toThrow();
+  }));
+
   it("keeps the key only as its sha256", () => withTempDir("ovis-control-", async (dir) => {
     const { controls, panelId } = await setup(dir, pages().open);
     const { key } = await controls.start(panelId, "w1:p1");

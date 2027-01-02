@@ -218,7 +218,7 @@ export function settingUses(used: readonly Row[]): Row[] {
     const row = ROWS_SINCE_3[setting];
     return [...USES[setting] ?? [], ...row ? [row] : []].map((counter) => {
       // Theme state was in the first list. Its separate light/dark controls arrived in list 2.
-      const since = counter === row ? 3 : counter.startsWith("preference_") ? Math.max(2, sinceOf(setting)) : sinceOf(setting);
+      const since = counter === row ? Math.max(3, sinceOf(setting)) : counter.startsWith("preference_") ? Math.max(2, sinceOf(setting)) : sinceOf(setting);
       const line: Row = { setting, counter };
       for (const width of ["narrow", "wide"]) {
         const could = sum(telling(of, since).filter((row) => row["width"] === width));

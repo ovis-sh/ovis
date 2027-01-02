@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it, spyOn } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { AGENT_CATALOG } from "../../../packages/protocol/agent-catalog.ts";
@@ -16,7 +16,7 @@ function home() {
   const at = join(root, `o'home ${++homes}`);
   const put = (path: string, what: string | Buffer = ELF): string => { const file = join(at, path); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, what); chmodSync(file, 0o755); return file; };
   const link = (path: string, to: string): string => { const file = join(at, path); mkdirSync(dirname(file), { recursive: true }); symlinkSync(to, file); return file; };
-  return { at, put, link, has: (path: string) => existsSync(join(at, path)) };
+  return { at, put, link, /** also a link that leads nowhere any more */ has: (path: string) => lstatSync(join(at, path), { throwIfNoEntry: false }) !== undefined };
 }
 const runs = (command: string): number | null => Bun.spawnSync(["/bin/sh", "-c", command], { env: { PATH: "/usr/bin:/bin" } }).exitCode;
 
@@ -58,6 +58,13 @@ describe.skipIf(process.platform === "win32")("how an agent is taken off this PC
     // what Homebrew's node holds is no formula of the agent's: node itself stays
     its.put("brew/Cellar/node/22/lib/node_modules/@openai/codex/package.json", "{}"); mkdirSync(join(its.at, "brew/Cellar/node/22/bin"));
     expect(says("codex", "brew/Cellar/node/22/lib/node_modules/@openai/codex/a.js")).toBe(`npm uninstall -g --prefix ${q("brew/Cellar/node/22")} '@openai/codex'`);
+  });
+
+  it("leaves a package that is none of the agent's, as it may hold other tools, and knows the agent's own name there", () => {
+    const its = home(), says = (id: string, name: string) => { its.put(`node/lib/node_modules/${name}/package.json`, "{}"); its.put("node/bin/npm"); return removalOf(of(id), its.put(`node/lib/node_modules/${name}/bin/it.js`, "#!/usr/bin/env node\n"), "linux", its.at); };
+    its.put(".bun/bin/bun");
+    expect([says("codex", "team-tools"), says("codex", "@other/codex"), removalOf(of("codex"), its.put(".bun/install/global/node_modules/team-tools/codex.js"), "linux", its.at)]).toEqual([null, null, null]);
+    expect(says("claude", "@anthropic-ai/claude-code")).toEndWith(" '@anthropic-ai/claude-code'");
   });
 
   it("leaves the one file by which a version manager starts all of its tools", () => {

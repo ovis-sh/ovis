@@ -52,7 +52,7 @@ async function look({ page, open }: Way, wide: number, language: keyof typeof LA
   // beside a button the text is no narrow column
   add("devices", await page.getByRole("dialog").locator("[data-row]").evaluateAll((rows) => rows.flatMap((row) => { const note = row.firstElementChild!, { width, height } = note.getBoundingClientRect(); return width < 150 && height > 90 ? [`squeezed: ${note.textContent}`] : []; })));
   await at("about", "/settings/about");
-  await page.locator("details summary").first().click();
+  await page.locator("details:not(.group) > summary").click();
   await see(page.locator("details pre"));
   add("about", [...await wrong(page, DIALOG), ...await page.locator("details pre").evaluate((all) => all.getBoundingClientRect().right <= document.documentElement.clientWidth) ? [] : ["outside: what is sent"]]);
   if (narrow) {
@@ -104,6 +104,7 @@ async function lookThrough({ page, open }: Way): Promise<string[]> {
     await until(async () => await page.locator(DIALOG).filter({ visible: true }).last().locator("[data-row], summary, button:not([aria-label])").count() > 0);
     // what the PC has comes after the rest of its page
     if (path.endsWith("/agents")) await until(async () => await page.locator(`${DIALOG} [data-group^=permissions] [data-row]`).count() > 0);
+    if (path.endsWith("/about")) await see(page.locator(`${DIALOG} [data-group=github] [data-row]`));
     await page.locator(`${DIALOG} details`).evaluateAll((all) => { for (const one of all) (one as HTMLDetailsElement).open = true; });
     await Bun.sleep(150);
     // a row that goes past the edge moves the page sideways under a finger

@@ -120,7 +120,7 @@ function GitHubPcRow({ pc, many }: { pc: PcView; many: boolean }) {
   /** Who is signed in stands beside the button; that nobody is, the button says. */
   const line = startError ?? (read.kind === "loading" ? dw.github.checking : read.kind === "failed" ? read.message : status?.gh === "missing" ? dw.github.missing : accounts.length === 0 ? null : accounts.map((a) => a.host === "github.com" ? `@${a.login}` : `@${a.login} (${a.host})`).join(", "));
   return (
-    <Row mark={SIGN} label={label} keywords={dw.github.cliTitle} help={<>{dw.github.cliTitle}. {dw.github.cliDesc}</>} state={line !== null && !(signed && !startError) && <span role={startError || read.kind === "failed" ? "alert" : "status"} className={startError || read.kind === "failed" ? "text-blocked" : "text-text"}>{line}</span>}>
+    <Row mark={SIGN} label={label} keywords={`${dw.github.cliTitle} ${line ?? ""}`} help={<>{dw.github.cliTitle}. {dw.github.cliDesc}</>} state={line !== null && !(signed && !startError) && <span role={startError || read.kind === "failed" ? "alert" : "status"} className={startError || read.kind === "failed" ? "text-blocked" : "text-text"}>{line}</span>}>
       {signed && !startError && <span role="status" className="min-w-0 truncate text-sm text-dim">{line}</span>}
       {read.kind === "failed" ? <button type="button" {...use("trouble_again")} className={BTN} onClick={() => void loadStatus()}>{dw.github.retry}</button>
         : status?.gh === "missing" ? <a {...use("settings_github")} className={BTN} href={GH_INSTALL_URL} target="_blank" rel="noreferrer">{dw.github.installGh}<ExternalLink size={13} aria-hidden="true" /></a>

@@ -307,6 +307,7 @@ export class BrowserControls implements PanelPages {
     if (asks && !chromes) throw new BrowserPanelRefused("browser_own_unsupported");
     const chrome = asks ? await chromes!.lets(pane, this.options.panels.get(panelId).url, gone, typeof own === "string" ? own : undefined, tab === undefined ? before?.own : undefined) : undefined;
     if (this.stopped || gone?.aborted) throw new BrowserPanelRefused("browser_control_unavailable");
+    this.agentsMay();
     // read again after the wait for the roster and for the person: the panel may be gone by now
     const panel = this.options.panels.get(panelId);
     const held = this.free(panelId, pane);
@@ -331,6 +332,9 @@ export class BrowserControls implements PanelPages {
       this.end(control);
       throw new BrowserPanelRefused("browser_own_paused");
     }
+    // or let no agent any more
+    if (this.options.agentsMay?.() === false) this.end(control);
+    this.agentsMay();
     let kept = false;
     await this.turn(control, async () => {
       const stop = new AbortController(), act = control.going = control.acts.begins("navigate");
@@ -366,6 +370,7 @@ export class BrowserControls implements PanelPages {
     const id = await chromes.lets(pane, null, gone, own === true ? undefined : own), open = await chromes.tabs(id);
     // their yes may be over by now, or another conversation be there
     if (!await chromes.stays(id, terminalOf(pane.agent), () => this.pane(paneId, true), gone)) throw new BrowserPanelRefused("browser_own_asked");
+    this.agentsMay();
     return open;
   }
 
@@ -717,15 +722,15 @@ export class BrowserControls implements PanelPages {
     this.changed(id);
   }
 
-  /** The control `key` drives; refused when no control is left, or the key is another's. */
-  /** Throws while the person lets no agent use a browser: none opens a page then, and none drives one. */
+  /** Throws while the person lets no agent use a browser. */
   agentsMay(): void { if (this.options.agentsMay?.() === false) throw new BrowserPanelRefused("browser_agents_off"); }
 
-  /** The person lets none any more: every agent's key is over at once, with what it has under way. The pages stay open for the person. */
+  /** They let none any more: every key is over, with what is under way. The pages stay open, and are no other conversation's than before. */
   agentsOff(): void {
-    for (const control of [...this.controls.values()]) if (control.keyHash !== null) { control.opened ??= control.page?.url() ?? null; this.unkey(control); this.changed(control.panelId); }
+    for (const control of [...this.controls.values()]) if (control.keyHash !== null) { this.unkey(control); this.changed(control.panelId); }
   }
 
+  /** The control `key` drives; refused when no control is left, or the key is another's. */
   private keyed(panelId: string, key: string): Control {
     this.agentsMay();
     const control = this.controls.get(panelId);
