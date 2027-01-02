@@ -23,7 +23,7 @@ function reset(record: Record<string, unknown> = {}, others: Record<string, unkn
   notifySettings();
 }
 
-it("preserves 0.5 agentOrder (including waiting) until overridden locally, and syncs shared orders without clobbering device-only ones", () => {
+it("preserves 0.5 agentOrder (including waiting) until overridden locally, and syncs shared orders without clobbering device-only ones (#9039)", () => {
   const shared = fc.constantFrom("waiting", "workspace", "activity");
   const localBy = fc.constantFrom("state", "workspace", "waiting", "activity", "name");
   const source = fc.constantFrom("local", "pc");
@@ -68,7 +68,7 @@ it("preserves 0.5 agentOrder (including waiting) until overridden locally, and s
   expect(orderNow()).toEqual({ by: "state", within: "recent", reverse: false });
 });
 
-it("carries over 0.5 fileOpen until ovis:file-open is chosen explicitly", () => {
+it("carries over 0.5 fileOpen until ovis:file-open is chosen explicitly (#9039)", () => {
   const legacy = fc.constantFrom(undefined, "popup", "split");
   const own = fc.constantFrom(null, "popup", "split");
 
@@ -87,7 +87,7 @@ it("carries over 0.5 fileOpen until ovis:file-open is chosen explicitly", () => 
   });
 });
 
-it("keeps 0.5 local web links opening in a new tab unless explicitly set to panel", () => {
+it("keeps 0.5 local web links opening in a new tab unless explicitly set to panel (#9039)", () => {
   const choice = fc.constantFrom(undefined, "tab", "panel");
   const legacyMarker = fc.constantFrom("none", "palette", "fileOpen", "both");
 

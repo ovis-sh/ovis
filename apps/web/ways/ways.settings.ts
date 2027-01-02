@@ -210,7 +210,7 @@ export const SETTINGS_WAYS: Ways = {
     }
   } },
 
-  "upgrading from 0.5 keeps waiting-first agent order, whole-page files and new-tab local links until changed": { ...DESKTOP, async walk({ page, pc, open }) {
+  "upgrading from 0.5 keeps waiting-first agent order, whole-page files and new-tab local links until changed (#9039)": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "done" });
     pc.chats.set("pay", talk({ type: "text", text: "[Local](http://localhost:5173/path)" }));
