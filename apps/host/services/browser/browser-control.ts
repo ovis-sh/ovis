@@ -370,7 +370,7 @@ export class BrowserControls implements PanelPages {
   /** A control kept before anything is waited for: whoever asks for the panel meanwhile finds it there. */
   private keep(panelId: string, pane: InPane, given: Partial<Control>): Control {
     const control: Control = {
-      panelId, ...pane, fresh: false, own: undefined, keyHash: null, opened: null, driven: false, address: null, listed: true, startedAt: this.now(), nth: ++this.kept, chosen: 0, page: null, window: null, seen: CONTROL_VIEWPORT, holder: "agent", personUntil: 0, inUse: false, askedBefore: [], told: false, deeds: 0, known: 0, usedAt: 0, leftAt: 0, returns: 0, waiting: 0, heldAt: this.watches.next,
+      panelId, ...pane, fresh: false, own: undefined, keyHash: null, opened: null, driven: false, address: null, listed: true, startedAt: this.now(), nth: ++this.kept, chosen: 0, page: null, window: null, seen: CONTROL_VIEWPORT, holder: "agent", personUntil: 0, inUse: false, askedBefore: [], told: false, deeds: 0, known: 0, usedAt: 0, leftAt: 0, pressedUntil: 0, returns: 0, waiting: 0, heldAt: this.watches.next,
       lastAction: null, unused: 0, called: false, lane: Promise.resolve(), sent: Promise.resolve(), turn: 0, inflight: null, acts: new PageActs(this.now, () => this.changed(panelId), () => ++this.acted), going: null, lastAct: null, ended: false, endedReason: null, release: undefined, cdp: new Map(), ...given,
     };
     this.sleeps.over(panelId);

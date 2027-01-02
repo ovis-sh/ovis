@@ -93,8 +93,8 @@ const isHeld = ({ key }: Extract<Deed, { type: "key" }>): boolean => /^(?:Shift|
 /** For how long what somebody does there keeps the page theirs, and whether it is with that; undefined for what says itself whose it is, or nothing of that. */
 function keepsFor(deed: Deed): Keeps | undefined {
   switch (deed.type) {
-    // the page has the button until that comes up
-    case "pointer": return KEEPS[deed.do === "down" ? "middle" : deed.do === "up" ? "end" : deed.buttons ? "on" : "way"];
+    // the page has a button until that comes up
+    case "pointer": return KEEPS[deed.do === "down" ? "middle" : deed.buttons ? "on" : deed.do === "up" ? "end" : "way"];
     // with ⌘ or Ctrl a letter is none that they write
     case "key": return KEEPS[deed.do === "up" || isHeld(deed) ? "way" : /^(?:Enter|Escape)$/.test(deed.key) || deed.held?.includes("command") ? "deed" : "write"];
     case "composing": return KEEPS[deed.text ? "write" : "way"];
@@ -188,7 +188,7 @@ export function nextPages(controls: BrowserControls): Pages {
     if (!open || fields.get(page) !== field) return;
     field.open = open;
     // they have yet to choose
-    controls.uses(id, KEEPS.on);
+    controls.uses(id, KEEPS.open);
     changed();
   }
   function closes(page: PageWindow): void {

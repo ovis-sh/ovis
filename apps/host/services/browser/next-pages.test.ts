@@ -237,6 +237,14 @@ it("keeps the page theirs for ten seconds after a press, twice as long after a l
   expect([await lasts({ type: "copy", n: 1 }), await lasts(key("c", "KeyC", 67, { held: ["command"] })), await lasts(key("A", "KeyA", 65, { held: ["shift"] }))]).toEqual([3, 10, 20]);
   // the button is down still, and then a list is open that they have to choose from
   expect([await lasts(down), await lasts(down, { ...pointer, do: "move", buttons: 1 })]).toEqual([60, 60]);
+  // and nothing else that they do meanwhile makes that any shorter, as Esc in the middle of a drag, or another button that comes up
+  const other = { ...up, button: 2, buttons: 1 } as const;
+  expect([await lasts(down, ...letter), await lasts(down, key("Escape", "Escape", 27)), await lasts(down, { ...down, button: 2, buttons: 3 }, other)]).toEqual([60, 60, 60]);
+  expect([await lasts(down, ...letter, up), await lasts(down, { ...down, button: 2, buttons: 3 }, other, up)]).toEqual([10, 10]);
+  // one that came up nowhere is none any more once they have given the page back
+  await why(pages, down);
+  await why(pages, { type: "give" });
+  expect(await lasts(...letter)).toBe(20);
   lists = true;
   expect(await lasts(down, up)).toBe(60);
   await why(pages, down);

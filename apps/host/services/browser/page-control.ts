@@ -56,6 +56,8 @@ export interface Control extends InPane {
   usedAt: number;
   /** when they will have left it alone, by what they did there last, also where it waits for their word */
   leftAt: number;
+  /** until when a button that they hold down there keeps it theirs, 0 where none is down */
+  pressedUntil: number;
   /** so many times it went back to its agent: what they did there before that is over */
   returns: number;
   /** so many calls of its agent wait until they have left it alone */
