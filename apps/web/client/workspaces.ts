@@ -38,6 +38,11 @@ export function separateBackground(branches: readonly Branch[], keep: (workspace
   return groups;
 }
 
+/** By what a row of the list says which workspace it is of, also to whoever may change nothing there. */
+export const workspaceAt = (pc: { address: string }, { id }: Workspace): string => `${pc.address}|${id}`;
+/** By which workspaces have one name, however each writes it. */
+export const calledAs = (workspace: Workspace): string => nameOf(workspace).trim().toLowerCase();
+
 /** The pinned ones first, in the order of `pins`: a workspace with its worktrees, a worktree by itself. */
 export function pinnedFirst(branches: readonly Branch[], pins: readonly string[]): Branch[] {
   const isPinned = ({ id }: Workspace): boolean => pins.includes(id), place = ({ workspace }: Branch): number => isPinned(workspace) ? pins.indexOf(workspace.id) : pins.length;

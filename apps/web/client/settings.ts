@@ -148,7 +148,7 @@ export function change(news: Record<string, unknown>): void {
   // the old client has its pins beside its settings, and goes by them
   if ("pinnedTabs" in news) remember("ovis:pinned-tabs", JSON.stringify(news["pinnedTabs"]));
 }
-const STORAGE_KEY = /^ovis:(?:settings|markdown-style|working-style|fold-helpers|fold-work|fold-updates|chat-key-row|alert-filters|themes|custom-themes|ui-font|file-font-size|file-open|pc-load|enter-sends|expand-thinking|show-delegated-tasks|composer-(?:artifacts|attach-long-paste|btw)|terminal-(?:display-mode|password-field|pictures|images|font-size|line-height|keyboard-on-request|fold-key-bar|double-tap-paste|attach-button)|key-bar(?:-(?:own|revision|haptics|custom-style))?|mirror-wrap|next-terminal-input|usage-(?:sort|source)|next-usage|sidebar-(?:context|agent-tree|hide-agents-list)|herdr-signs)$/;
+const STORAGE_KEY = /^ovis:(?:settings|markdown-style|working-style|fold-helpers|fold-work|fold-updates|chat-key-row|alert-filters|themes|custom-themes|ui-font|file-font-size|file-open|pc-load|enter-sends|expand-thinking|show-delegated-tasks|composer-(?:artifacts|attach-long-paste|btw)|terminal-(?:display-mode|password-field|pictures|images|font-size|line-height|keyboard-on-request|fold-key-bar|double-tap-paste|attach-button)|key-bar(?:-(?:own|revision|haptics|custom-style))?|mirror-wrap|next-terminal-input|usage-(?:sort|source)|next-usage|next-together|sidebar-(?:context|agent-tree|hide-agents-list)|herdr-signs)$/;
 export function refresh(keepPending = true): void {
   const fresh = fields(saved("ovis:settings")), filters = fields(saved("ovis:alert-filters"));
   for (const k of Object.keys(all)) if (!(k in fresh) && (!keepPending || !pending.has(k))) delete all[k];

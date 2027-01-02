@@ -15103,7 +15103,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.getByRole("button", { name: /^PCs:/ }).tap();
     await tap(page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }));
     await see(choice);
-    deepEqual([await choice.allTextContents(), await choice.getAttribute("aria-pressed")], [["쓰래드리퍼"], "true"]);
+    // the others are named too, with why they cannot be chosen
+    deepEqual((await choice.allTextContents()).sort(), ["쓰래드리퍼", "맥미니No connection", "호스트해치Update Ovis"].sort());
+    deepEqual((await choice.evaluateAll((all) => all.map((one) => [one.textContent!.slice(0, 3), (one as HTMLButtonElement).disabled, one.getAttribute("aria-pressed")].join()))).sort(), ["쓰래드,false,true", "맥미니,true,false", "호스트,true,false"].sort());
   } },
 
   "a file that was open last stands behind the list of a phone as it was left": { async walk({ page, open }) {

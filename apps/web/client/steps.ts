@@ -5,11 +5,14 @@ import { enter, go, lead } from "./go.ts";
 import { toTab as numbered, useKey } from "./keys.ts";
 import { withListNow } from "./list-live.ts";
 import type { PcView } from "./pc.ts";
-import { isOn, linkTo, paneOf, panesOf, pinsIn, placeAt, shownOf, tabsOf, workspacesOf } from "./pcs.ts";
+import { isOn, linkTo, listedOf, paneOf, panesOf, placeAt, shownOf, tabsOf, workspacesOf } from "./pcs.ts";
 import { asks, isBeside, usePicks } from "./screens/picks.ts";
 import type { Layout } from "./screens/tabs.tsx";
+import { togetherNow } from "./screens/together.ts";
+import { paneIn, type Row, stopsTogether } from "./steps-together.ts";
+import { pinnedOn } from "./strip-groups.ts";
 import { rowOf } from "./tab-pins.ts";
-import { lastOf, pinnedFirst, treeOf } from "./workspaces.ts";
+import { type Branch, lastOf, pinnedFirst, treeOf, workspaceAt } from "./workspaces.ts";
 
 /** The one before or after `at`, round at the ends; from none of them the first or the last. */
 function stepIn<T>(all: readonly T[], at: number, by: -1 | 1): T | undefined {
@@ -38,10 +41,22 @@ export function Steps({ pcs, pc, workspace, pane, layout, place }: { pcs: readon
   };
   const toWorkspace = (by: -1 | 1) => (): void => {
     const { pc, workspace } = from;
-    const drawn = new Set(withListNow(() => [...document.querySelectorAll<HTMLElement>(".workspace [data-menu]")].map(({ dataset }) => dataset["menu"]))), isDrawn = ({ id }: Workspace): boolean => drawn.has(`workspace:${pc.address}|${id}`);
-    const all = pinnedFirst(treeOf(workspacesOf(pc)), pinsIn(pcs).flatMap(({ on, kind, id }) => on === pc && kind === "workspace" ? [id] : [])).flatMap(({ workspace, under }) => [workspace, ...under]).filter((one) => panesOf(pc, one).length > 0)
+    const rows = withListNow(() => document.querySelector(".list") && [...document.querySelectorAll<HTMLElement>(".workspace")].map((row): Row => ({
+      several: row.dataset["several"] === undefined ? undefined : JSON.parse(row.dataset["several"]) as string[], shows: [...row.querySelectorAll<HTMLElement>("[data-workspace], [data-row]")].map(({ dataset }) => dataset["workspace"] ?? paneIn(dataset["row"]!)),
+    })));
+    const branchesOf = (one: PcView): Branch[] => pinnedFirst(treeOf(listedOf(one)), pinnedOn(pcs, one));
+    const listed = shownOf(pcs);
+    if (togetherNow() && listed.length > 1) {
+      const isHere = (one: { pc: PcView; workspace: Workspace }): boolean => one.pc === pc && one.workspace.id === workspace.id;
+      const stops = stopsTogether(listed.flatMap((on) => branchesOf(on).map((branch) => ({ pc: on, branch }))), rows, (one) => pinnedOn(pcs, one.pc).includes(one.branch.workspace.id), isHere);
+      const next = stepIn(stops, stops.findIndex(isHere), by), id = next && lastOf(next.pc.address, next.workspace.panes);
+      if (next && id !== undefined) lead(linkTo(next.pc, id), true);
+      return;
+    }
+    const isDrawn = (one: Workspace): boolean => !!rows?.some(({ shows }) => shows.includes(workspaceAt(pc, one)));
+    const all = branchesOf(pc).flatMap(({ workspace, under }) => [workspace, ...under])
       // one that is folded away is passed over, where there is a list
-      .filter((one, _, all) => one === workspace || !all.some(isDrawn) || isDrawn(one));
+      .filter((one, _, all) => one === workspace || !all.some((other) => isDrawn(other)) || isDrawn(one));
     const next = stepIn(all, all.findIndex(({ id }) => id === workspace.id), by);
     if (next) leads(lastOf(pc.address, next.panes));
   };

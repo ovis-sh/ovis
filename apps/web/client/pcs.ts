@@ -168,6 +168,8 @@ export const panesOf = (pc: PcView, workspace: Workspace): Pane[] => workspace.p
 export const dogsOf = ({ entities }: PcView): Pane[] => [...entities.values()].filter((entity): entity is Pane => entity.kind === "pane" && isCollie(entity.id));
 const named = ({ id }: { id: string }): string => id;
 export const workspacesOf = (pc: PcView): Workspace[] => standing(`${pc.address} workspaces`, (pcOf(pc)?.workspaces ?? []).flatMap((id) => pc.entities.get(`workspace:${id}`) as Workspace | undefined ?? []), named);
+/** Those the list has a row for: one without a pane, as while it goes, has none. */
+export const listedOf = (pc: PcView): Workspace[] => workspacesOf(pc).filter((workspace) => panesOf(pc, workspace).length > 0);
 export const tabOf = ({ entities }: PcView, { id }: Pane): Tab | undefined => [...entities.values()].find((entity): entity is Tab => entity.kind === "tab" && panesIn(entity.shape).includes(id));
 export const questionIn = ({ entities }: PcView, pane: string): Question | undefined =>
   [...entities.values()].find((entity): entity is Question => entity.kind === "question" && entity.pane === pane);

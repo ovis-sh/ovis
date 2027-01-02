@@ -130,3 +130,24 @@ export function end({ id, own, warned }: Taken, came: "there" | "told" | "untold
 }
 /** Its message is told, or waits where all messages do. */
 export function forget({ id }: Taken): void { attempts.delete(id); changed(); }
+
+/** Work that goes on in this form has a name already: it stands there, but not in place of one that somebody wrote. */
+export function nameIn(form: string, name: string): void {
+  const was = written.get(form), filled = under.get(form);
+  if (!was) return fillIn(form, { name });
+  const said = JSON.parse(filled?.said ?? "{}") as Written;
+  // also where somebody took it out
+  if (said.name !== was.name) return;
+  under.set(form, { wrote: [], ...filled, said: JSON.stringify({ ...said, name }) });
+  write(form, { name });
+}
+
+/** The same work goes on in another form, as where a workspace has another id: what somebody wrote and chose goes along, and what is of the one place alone does not. */
+export function goesTo(form: string, to: string, isNamed: boolean): void {
+  const was = written.get(form);
+  if (!was || form === to) return;
+  written.set(to, joined(written.get(to) ?? null, { ...wordsOf(was), ...runsOf(was), ...isNamed && was.name && { name: was.name } }));
+  written.delete(form);
+  uncover(form);
+  save();
+}

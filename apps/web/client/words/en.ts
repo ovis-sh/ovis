@@ -11,6 +11,7 @@ export const words = {
   justNow: "just now", ago: (time: string) => `${time} ago`,
   minutes: (n: number) => `${n}m`, hours: (n: number) => `${n}h`, days: (n: number) => `${n}d`,
   background: "Background", pinned: "Pinned", groups: { blocked: "Needs you", done: "Done", working: "Working", unknown: "Status unknown", idle: "Ready" }, noGroup: "No group", helpersOf: (name: string) => `Helpers of ${name}`,
+  together: "Combine workspaces with the same name", pcsOf: (name: string) => `PCs with ${name}`,
   pcs: "PCs", pcsNow: (name: string) => `PCs: ${name}`, addPc: "Add a PC", managePcs: "Manage PCs", yourPcs: "Your PCs", sortAgents: "Sort agents",
   muted: "Alerts muted", planOf: (done: number, total: number) => `Plan: ${done} of ${total} done`, detached: "Detached HEAD",
   orders: { state: "Priority", workspace: "Grouped by workspace", waiting: "Waiting first", activity: "Activity", name: "Name" },

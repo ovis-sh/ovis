@@ -11,6 +11,7 @@ export const words: Words = {
   justNow: "刚刚", ago: (time) => `${time}前`,
   minutes: (n) => `${n} 分钟`, hours: (n) => `${n} 小时`, days: (n) => `${n} 天`,
   background: "后台", pinned: "已固定", groups: { blocked: "需回应", done: "完成", working: "工作中", unknown: "状态未知", idle: "就绪" }, noGroup: "无分组", helpersOf: (name) => `${name} 的助手`,
+  together: "合并同名工作区", pcsOf: (name) => `有 ${name} 的电脑`,
   pcs: "电脑", pcsNow: (name) => `电脑：${name}`, addPc: "添加电脑", managePcs: "管理电脑", yourPcs: "你的电脑", sortAgents: "排序 Agent",
   muted: "提醒已静音", planOf: (done, total) => `计划：已完成 ${done}/${total}`, detached: "游离 HEAD",
   orders: { state: "按优先级", workspace: "按工作区分组", waiting: "等待的优先", activity: "按活动", name: "按名称" },

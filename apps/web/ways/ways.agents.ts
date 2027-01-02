@@ -5,7 +5,7 @@ import type { Pane, Pc, Workspace } from "../../../packages/wire/v1.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
 import { talk } from "./shop.ts";
-import { come, entry, menuOf, rest, row } from "./ways.menus.ts";
+import { come, entry, menuOf, rest, row, without } from "./ways.menus.ts";
 import { box, enters, gone, picks, ringsOf, see, tap, until, type Ways } from "./ways.ts";
 
 const DESK = { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 } };
@@ -54,6 +54,13 @@ const grown = (page: Page): Promise<string[]> => page.locator(".pc .workspace").
 const grows = async (page: Page, ...wanted: string[]): Promise<void> => { let now: string[] = []; await until(async () => { now = await grown(page); return now.join("\n") === wanted.join("\n"); }).catch(() => deepEqual(now, wanted)); };
 /** The agents stand under their workspaces on this device, `alone` without the list of all of them. */
 const planted = async (page: Page, alone: boolean): Promise<void> => { await page.addInitScript((alone) => { if (localStorage.getItem("ovis:sidebar-agent-tree") === null) { localStorage.setItem("ovis:sidebar-agent-tree", "true"); if (alone) localStorage.setItem("ovis:sidebar-hide-agents-list", "true"); } }, alone); };
+/** The other PCs have a workspace of the name that the first one of the page's PC has, and one of them another beside it. */
+function named(pc: ScriptedPc, pcs: Map<string, ScriptedPc>): void {
+  const { name } = pc.entities.get("workspace:checkout") as Workspace, mini = pcs.get("mini")!, hatch = pcs.get("hatch")!, flag = mini.entities.get("pane:flag") as Pane;
+  mini.put({ ...mini.entities.get("workspace:cli") as Workspace, name }, { ...flag, id: "guide", title: "안내서" }, { kind: "tab", id: "guide-tab", name: null, shape: { pane: "guide" }, alone: null }, { kind: "workspace", id: "docs", name: "docs", panes: ["guide"], tabs: ["guide-tab"] }, { ...mini.entities.get("pc") as Pc, workspaces: ["cli", "docs"] });
+  hatch.put({ ...hatch.entities.get("workspace:landing") as Workspace, name: name.toUpperCase() });
+}
+const together = async (page: Page): Promise<void> => { await page.getByRole("button", { name: /^PCs: / }).click(); await page.getByText("Combine workspaces with the same name", { exact: true }).click(); };
 /** Two agents more in a worktree that has one, one of them a helper of the other. */
 function crowd(pc: ScriptedPc): void {
   const stock = pc.entities.get("workspace:stock") as Workspace, count = pc.entities.get("pane:count") as Pane;
@@ -962,6 +969,585 @@ export const AGENT_WAYS: Ways = {
     await page.getByRole("button", { name: "Agents of brave-valley" }).click();
     await grows(page, "brave-valley #471", ...shop, ...rest);
     ok(!(await menuOf(page, stock)).includes("Expand"));
+  } },
+
+  "workspaces of one name stand in one row whichever PC they are on, once somebody wants that, and each by its PC again after": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    await open("/pane/export");
+    const byPc = (): Promise<string[]> => page.locator(".pc .workspace > div .title").allTextContents();
+    await until(async () => await page.locator(".pc").count() === 3 && (await byPc()).length === 4);
+    const before = await byPc();
+    await together(page);
+    await until(async () => await page.locator(".pc").count() === 0);
+    const shared = page.locator(".workspace", { hasText: "checkout-api" });
+    equal(await shared.count(), 1);
+    // each is named by its PC there, and what it opens is on that PC
+    const under = shared.locator("ul .title");
+    deepEqual(await under.allTextContents(), ["쓰래드리퍼", "brave-valley", "환불 화면", "맥미니", "호스트해치"]);
+    // one that no other PC has says where it is in its hint alone
+    const docs = page.locator(".workspace", { hasText: "docs" });
+    ok(!(await docs.innerText()).includes("맥미니"));
+    match(await docs.locator("a").first().getAttribute("title") ?? "", /맥미니/);
+    await shared.locator("ul a", { hasText: "맥미니" }).click();
+    await until(async () => page.url().includes("/pc/mini/pane/flag"));
+    // the row of all opens this one too, and leaves its name to be written in its own
+    await shared.locator("ul a", { hasText: "맥미니" }).click({ button: "right" });
+    await entry(page, "Rename workspace").click();
+    const name = shared.getByRole("textbox");
+    await see(name);
+    await Bun.sleep(200);
+    equal(await name.count(), 1);
+    await name.press("Escape");
+    await gone(name);
+    // folded, it opens where one was last, and what is open beside the list stays in sight
+    await shared.getByRole("button", { name: "PCs with checkout-api" }).click();
+    await until(async () => (await under.allTextContents()).join() === "맥미니");
+    match(await shared.locator("a").first().getAttribute("href") ?? "", /\/pc\/mini\/pane\/flag(?:\/|$)/);
+    // no row says where new work would begin, so the plus opens the form, which asks for the PC, the directory and the agent
+    const mini = pcs.get("mini")!, own = (pc.entities.get("pc") as Pc).workspaces.length, plus = page.getByRole("link", { name: "New workspace", exact: true });
+    const form = page.getByRole("dialog", { name: /^New workspace/ }), on = form.getByRole("group", { name: "PC", exact: true });
+    await plus.click();
+    // on the PC one looks at, until somebody chooses another one
+    await see(on.getByRole("button", { name: "맥미니", exact: true, pressed: true }));
+    equal(await page.getByRole("menuitem").count(), 0);
+    await on.getByRole("button", { name: "쓰래드리퍼", exact: true }).click();
+    await on.getByRole("button", { name: "맥미니", exact: true }).click();
+    await see(form.getByRole("button", { name: "Browse", exact: true }));
+    await form.getByRole("textbox", { name: "Directory", exact: true }).fill("/home/me/work/web");
+    const asked = mini.layouts.length;
+    await form.getByRole("button", { name: "Start", exact: true }).click();
+    await until(() => mini.layouts.length === asked + 1);
+    const { do: what, folder } = mini.layouts.at(-1) as { do: string; folder?: string };
+    deepEqual([what, folder], ["new_workspace", "/home/me/work/web"]);
+    await until(() => page.url().includes("/pc/mini/pane/"));
+    equal((pc.entities.get("pc") as Pc).workspaces.length, own);
+    // so does that of the folded list
+    await page.getByRole("button", { name: "Hide workspace list" }).click();
+    await plus.click();
+    await see(on);
+    await page.keyboard.press("Escape");
+    await gone(form);
+    await page.getByRole("button", { name: "Show workspace list" }).click();
+    // no menu of one PC's workspace is on the row of all of them
+    equal(await shared.locator("a").first().getAttribute("data-menu"), null);
+    await open("/pane/export");
+    await until(async () => await page.locator(".workspace", { hasText: "checkout-api" }).count() === 1);
+    await together(page);
+    await until(async () => (await byPc()).filter((name) => name !== "shop" && name !== "web").join() === before.join());
+    equal(await page.locator(".pc").count(), 3);
+  } },
+
+  "where workspaces of one name are combined, those in the background stand below all the others, and one that is open comes out": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    // of the three of one name one is in the background
+    const mini = pcs.get("mini")!;
+    mini.put({ ...mini.entities.get("workspace:cli") as Workspace, background: true });
+    await page.addInitScript(() => { localStorage.setItem("ovis:next-together", "true"); localStorage.setItem("ovis:settings", JSON.stringify({ sidebarBackgroundWorkspaces: true, shortcutOverrides: { "next-workspace": "ctrl+alt+j" } })); });
+    await open("/pane/export");
+    const rows = page.locator(".workspace", { hasText: "checkout-api" }), behind = page.locator('[data-use="list_background"]'), flag = page.locator('.workspace a[href^="/pc/mini/pane/flag"]');
+    await until(async () => await page.locator(".pc").count() === 0 && await behind.count() === 1 && await rows.count() === 1);
+    await gone(flag);
+    await behind.click();
+    await see(flag.first());
+    await until(async () => await rows.count() === 2);
+    await behind.click();
+    await gone(flag);
+    // what is open stays in sight, in the one row of its name
+    await open("/pc/mini/pane/flag");
+    await see(rows.locator("ul a", { hasText: "맥미니" }).first());
+    await until(async () => await page.locator(".pc").count() === 0 && await rows.count() === 1);
+    // from another one the keys go to what the folded row holds, and not to the one behind, though that was open last
+    await page.locator(".workspace a", { hasText: "docs" }).first().click();
+    await until(async () => page.url().includes("/pc/mini/pane/guide") && await flag.count() === 0);
+    await rows.getByRole("button", { name: /checkout-api$/ }).first().click();
+    await until(async () => await rows.locator("ul a").count() === 0);
+    await until(async () => { await page.keyboard.press("Control+Alt+j"); await Bun.sleep(100); return !page.url().includes("/pane/guide"); });
+    ok(!page.url().includes("/pc/mini/"), page.url());
+  } },
+
+  "where workspaces of one name are combined the folded strip has them as one project, and names no PC over them": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    await page.addInitScript(() => { localStorage.setItem("ovis:next-together", "true"); localStorage.setItem("ovis:next-list-folded", "1"); });
+    await open("/pane/pay/terminal");
+    const nav = page.getByRole("navigation", { name: "Workspaces" }), project = nav.getByRole("region", { name: "checkout-api", exact: true });
+    await see(project);
+    const links = await project.locator("a").evaluateAll((all) => all.map((link) => link.getAttribute("href")!));
+    ok(["/pane/pay/terminal", "/pc/mini/pane/flag/terminal", "/pc/hatch/pane/copy/terminal"].every((link) => links.includes(link)), links.join());
+    equal(await nav.locator("[title=맥미니]").count(), 0);
+  } },
+
+  "the keys that go to the next workspace follow one row of several PCs, and do not pass it by while it is folded": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    await page.addInitScript(() => { localStorage.setItem("ovis:next-together", "true"); localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { "next-workspace": "ctrl+alt+j", "previous-workspace": "ctrl+alt+k" } })); });
+    await open("/pc/mini/pane/guide");
+    const shared = page.locator(".workspace", { hasText: "checkout-api" }), at = (): string => /(?:\/pc\/[^/]+)?\/pane\/[^/]+/.exec(page.url())![0];
+    await see(shared.locator("ul a", { hasText: "맥미니" }));
+    // the keys come after the pane
+    await until(async () => { await page.keyboard.press("Control+Alt+j"); await Bun.sleep(100); return at() !== "/pc/mini/pane/guide"; });
+    const step = async (key: string): Promise<string> => { const from = at(); await page.keyboard.press(key); await until(() => at() !== from); return at(); };
+    // open, each PC in it is a stop; the last row is followed by the first
+    const all = [at()];
+    for (let i = 0; i < 5; i++) all.push(await step("Control+Alt+j"));
+    equal(new Set(all).size, 6);
+    ok(all.includes("/pc/mini/pane/flag") && all.some((one) => one.startsWith("/pc/hatch/")) && all.some((one) => one.startsWith("/pane/")), all.join());
+    equal(await step("Control+Alt+j"), all[0]);
+    // folded, it is one stop, where one was last in it; the next one is the row after it
+    equal(await step("Control+Alt+k"), "/pc/mini/pane/guide");
+    await shared.getByRole("button", { name: "PCs with checkout-api" }).click();
+    await until(async () => await shared.locator("ul a").count() === 0);
+    equal(await step("Control+Alt+j"), all[0]);
+    equal(await step("Control+Alt+j"), "/pc/mini/pane/guide");
+    // one that is not in the list while somebody looks for another is no stop
+    const search = page.getByRole("searchbox", { name: "Search" });
+    await search.fill("docs");
+    await until(async () => await page.locator(".workspace").count() === 1);
+    await search.blur();
+    await page.keyboard.press("Control+Alt+j");
+    await Bun.sleep(300);
+    equal(at(), "/pc/mini/pane/guide");
+    // nor is any where nothing is found
+    await search.fill("no such thing");
+    await until(async () => await page.locator(".workspace").count() === 0);
+    await search.blur();
+    await page.keyboard.press("Control+Alt+j");
+    await Bun.sleep(300);
+    equal(at(), "/pc/mini/pane/guide");
+    await search.fill("");
+    await see(shared);
+    // where a PC may only be watched its rows have no menu, and are gone to all the same
+    await shared.getByRole("button", { name: "PCs with checkout-api" }).click();
+    await see(shared.locator("ul a", { hasText: "맥미니" }));
+    for (const one of pcs.values()) { one.watch = true; one.cut(); }
+    pc.watch = true;
+    pc.cut();
+    await until(async () => await page.locator(".workspace [data-menu^='workspace:']").count() === 0);
+    await see(shared.locator("ul a", { hasText: "맥미니" }));
+    const seen = [at()];
+    for (let i = 0; i < 5; i++) seen.push(await step("Control+Alt+j"));
+    equal(new Set(seen).size, 6, seen.join());
+  } },
+
+  "in one row of several PCs the keys go to the worktrees in the order in which their agents stand there": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    await planted(page, true);
+    await page.addInitScript(() => { localStorage.setItem("ovis:next-together", "true"); localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { "next-workspace": "ctrl+alt+j" } })); if (localStorage.getItem("ovis:next-agent-order") === null) localStorage.setItem("ovis:next-agent-order", JSON.stringify({ by: "name", within: "recent", reverse: false })); });
+    const orders: string[] = [];
+    for (const reverse of [false, true]) {
+      await page.evaluate((reverse) => localStorage.setItem("ovis:next-agent-order", JSON.stringify({ by: "name", within: "recent", reverse })), reverse).catch(() => {});
+      await open("/pane/refund");
+      const shared = page.locator(".workspace", { hasText: "checkout-api" });
+      await see(shared.locator("ul [data-workspace='|refund']"));
+      const stand = await shared.locator("ul [data-workspace]").evaluateAll((all) => all.map((one) => one.getAttribute("data-workspace")!.slice(1)));
+      deepEqual([...stand].sort(), ["refund", "stock"]);
+      orders.push(stand.join());
+      const at = (): string => /(?:\/pc\/[^/]+)?\/pane\/[^/]+/.exec(page.url())![0];
+      const rows = await shared.locator("ul [data-row]").evaluateAll((all) => all.map((one) => one.getAttribute("data-row")!.replace("|", "/pane/")));
+      // the keys come after the pane
+      await until(async () => { await page.keyboard.press("Control+Alt+j"); await Bun.sleep(150); return at() !== "/pane/refund"; });
+      const seen = [at()];
+      while (at() !== "/pane/refund" && seen.length < 9) { const from = at(); await page.keyboard.press("Control+Alt+j"); await until(() => at() !== from); seen.push(at()); }
+      // each worktree is a stop where it stands, and so is one of those that show by their agents alone; from the last of the row the keys leave it
+      const stops = seen.filter((one) => rows.includes(one)), places = stops.map((one) => rows.indexOf(one)), first = places.indexOf(Math.min(...places));
+      equal(stops.length, 3, `${seen.join()} of ${rows.join()}`);
+      // nothing else comes between them
+      equal(seen.filter((one, i) => rows.includes(one) && !rows.includes(seen[(i + 1) % seen.length]!)).length, seen.length > 3 ? 1 : 0, seen.join());
+      ok(stops.includes("/pane/count") && stops.includes("/pane/refund"), stops.join());
+      deepEqual([...places.slice(first), ...places.slice(0, first)], [...places].sort((a, b) => a - b), `${seen.join()} of ${rows.join()}`);
+    }
+    equal(new Set(orders).size, 2);
+  } },
+
+  "that workspaces of one name are combined is turned off also while what draws them does not come": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    await page.addInitScript(() => { if (localStorage.getItem("ovis:way-began") === null) { localStorage.setItem("ovis:way-began", "1"); localStorage.setItem("ovis:next-together", "true"); } });
+    let refused = 0;
+    await page.addInitScript("delete Navigator.prototype.serviceWorker");
+    await page.context().route(/\/assets\/shared-rows-[^/]*\.js/, async (route) => { refused += 1; await route.abort(); });
+    await open("/pane/export");
+    await until(() => refused > 0);
+    await until(async () => await page.locator(".pc").count() === 3);
+    // the plus goes by what was chosen, not by what has come: it leads to the form, and begins nothing by itself
+    const own = (pc.entities.get("pc") as Pc).workspaces.length, plus = page.locator(".list").getByLabel("New workspace", { exact: true });
+    await plus.click();
+    await see(page.getByRole("dialog", { name: /^New workspace/ }).getByRole("textbox", { name: "Directory", exact: true }));
+    equal((pc.entities.get("pc") as Pc).workspaces.length, own);
+    await page.keyboard.press("Escape");
+    await gone(page.getByRole("dialog", { name: /^New workspace/ }));
+    await together(page);
+    await until(() => page.evaluate(() => localStorage.getItem("ovis:next-together") === null));
+  } },
+
+  "on a phone too workspaces of one name stand in one row, and the plus opens the form with the PC": { size: { width: 390, height: 844 }, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    await open("/");
+    await see(page.locator(".workspace").first());
+    await together(page);
+    await until(async () => await page.locator(".pc").count() === 0);
+    const shared = page.locator(".workspace", { hasText: "checkout-api" });
+    equal(await shared.count(), 1);
+    for (const name of ["쓰래드리퍼", "맥미니", "호스트해치"]) await see(shared.locator("ul a", { hasText: name }).first());
+    const mini = pcs.get("mini")!, had = (mini.entities.get("pc") as Pc).workspaces.length;
+    await page.getByRole("link", { name: "New workspace", exact: true }).click();
+    await see(page.getByRole("textbox", { name: "Directory", exact: true }));
+    await page.getByRole("group", { name: "PC", exact: true }).getByRole("button", { name: "맥미니", exact: true }).click();
+    await page.getByRole("button", { name: "Start", exact: true }).click();
+    await until(() => (mini.entities.get("pc") as Pc).workspaces.length === had + 1 && page.url().includes("/pc/mini/pane/"));
+  } },
+
+  "a new agent in a workspace may begin on any PC: in the one of that name there, or in a new one": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    // this one has none of that name
+    const hatch = pcs.get("hatch")!, mini = pcs.get("mini")!, had = hatch.layouts.length;
+    hatch.put({ ...hatch.entities.get("workspace:landing") as Workspace, name: "landing" });
+    await open("/pane/export");
+    await open("/new/checkout");
+    const choice = page.getByRole("group", { name: "PC", exact: true }), on = (name: string): Locator => choice.getByRole("button", { name, exact: true }), title = page.getByRole("dialog").getByRole("heading", { level: 1 });
+    await see(on("맥미니"));
+    deepEqual((await choice.getByRole("button").allTextContents()).sort(), ["쓰래드리퍼", "맥미니", "호스트해치"].sort());
+    equal(await on("쓰래드리퍼").getAttribute("aria-pressed"), "true");
+    equal(await title.textContent(), "New tab · checkout-api");
+    await on("호스트해치").click();
+    await until(async () => await title.textContent() === "New workspace · 호스트해치");
+    equal(await page.getByRole("textbox", { name: "Workspace name (optional)" }).or(page.getByLabel("Optional workspace label")).first().inputValue(), "checkout-api");
+    // and back again it is the workspace it was opened for
+    await on("쓰래드리퍼").click();
+    await until(async () => await title.textContent() === "New tab · checkout-api");
+    await on("맥미니").click();
+    await until(async () => await on("맥미니").getAttribute("aria-pressed") === "true" && await title.textContent() === "New tab · checkout-api");
+    await page.getByRole("button", { name: "Start", exact: true }).click();
+    await until(() => page.url().includes("/pc/mini/pane/"));
+    const made = mini.layouts.at(-1)!;
+    deepEqual([made.do, "workspace" in made && made.workspace, hatch.layouts.length], ["new_tab", "cli", had]);
+    // the new one gets the name, and the form that began it leads there
+    await open("/new/checkout");
+    await on("호스트해치").click();
+    await until(async () => await title.textContent() === "New workspace · 호스트해치");
+    await page.getByRole("button", { name: "Start", exact: true }).click();
+    await until(() => page.url().includes("/pc/hatch/pane/"));
+    deepEqual([hatch.layouts.length, hatch.layouts.at(-1)!.do], [had + 1, "new_workspace"]);
+    const begun = hatch.layouts.at(-1)!;
+    equal("name" in begun ? begun.name : JSON.stringify(begun), "checkout-api");
+    // whoever was to make a worktree makes nothing else on a PC without that workspace
+    await open("/new/checkout/worktree");
+    const chosen = (): Promise<string[]> => page.getByRole("dialog").locator("button[aria-pressed=true]").allTextContents(), begins = page.getByRole("dialog").locator("button[type=submit]");
+    await see(on("호스트해치"));
+    await see(page.getByRole("textbox", { name: "Branch" }));
+    await on("호스트해치").click();
+    await until(async () => await on("호스트해치").getAttribute("aria-pressed") === "true");
+    equal(await title.textContent(), "New worktree · 호스트해치");
+    await see(page.getByText("Worktrees cannot be made or opened here just now."));
+    deepEqual((await chosen()).filter((name) => /worktree|workspace/i.test(name)), ["New worktree"]);
+    equal(await begins.isDisabled(), true);
+    await page.getByRole("button", { name: "New workspace", exact: true, pressed: false }).click();
+    await until(async () => await title.textContent() === "New workspace · 호스트해치");
+    await until(async () => !await begins.isDisabled());
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await gone(page.getByRole("dialog"));
+    // the one it was opened for is closed meanwhile: the one of its name elsewhere is still there
+    await open("/new/checkout");
+    await on("맥미니").click();
+    await until(async () => await title.textContent() === "New tab · checkout-api");
+    const shop = pc.entities.get("workspace:checkout") as Workspace, all = pc.entities.get("pc") as Pc;
+    pc.put({ ...all, workspaces: all.workspaces.filter((id) => id !== "checkout") });
+    pc.gone("workspace:checkout");
+    await Bun.sleep(300);
+    equal(await title.textContent(), "New tab · checkout-api");
+    equal(await on("맥미니").getAttribute("aria-pressed"), "true");
+    // a new one there is called as the list calls it
+    pc.put({ ...shop, name: "worktree-brave-valley-7fc6", repo: { id: "shop", linked: true } as NonNullable<Workspace["repo"]> }, all);
+    await open("/new/checkout");
+    await on("호스트해치").click();
+    await until(async () => await title.textContent() === "New workspace · 호스트해치");
+    equal(await page.getByLabel("Optional workspace label").first().inputValue(), "brave-valley");
+    // an address that somebody left there does not begin in place of the worktree
+    await open("/new");
+    await on("호스트해치").click();
+    await page.getByRole("textbox", { name: "Directory", exact: true }).fill("https://github.com/acme/other.git");
+    await see(page.getByRole("textbox", { name: "Repository, issue, or PR URL", exact: true }));
+    // (it stays only as long as the page)
+    await page.evaluate(() => { history.pushState(null, "", "/new/checkout/worktree"); dispatchEvent(new PopStateEvent("popstate")); });
+    await on("호스트해치").click();
+    await until(async () => await title.textContent() === "New worktree · 호스트해치");
+    deepEqual((await chosen()).filter((name) => /worktree|workspace/i.test(name)), ["New worktree"]);
+    equal(await begins.isDisabled(), true);
+    // one of that name comes there meanwhile: chosen again, it begins in that one's directory
+    await open("/new/checkout");
+    await on("호스트해치").click();
+    await until(async () => await title.textContent() === "New workspace · 호스트해치");
+    const landing = hatch.entities.get("workspace:landing") as Workspace;
+    hatch.put({ ...landing, name: "brave-valley", folder: "/srv/landing" });
+    await Bun.sleep(300);
+    await on("호스트해치").click();
+    await until(async () => await title.textContent() === "New tab · brave-valley");
+    await see(page.getByRole("dialog").getByText("/srv/landing", { exact: true }));
+    // a name that nobody wrote goes with the workspace, and one that has no terminal any more is none of that name
+    const here = pc.entities.get("workspace:checkout") as Workspace, goTo = (path: string): Promise<void> => page.evaluate((path) => { history.pushState(null, "", path); dispatchEvent(new PopStateEvent("popstate")); }, path), called = page.getByLabel("Optional workspace label").first();
+    hatch.put({ ...landing, name: "landing" });
+    await open("/new/checkout");
+    for (const name of ["first-shop", "second-shop"]) {
+      pc.put({ ...here, name });
+      hatch.put({ ...landing, id: "closing", name, panes: [], tabs: [] }, { ...hatch.entities.get("pc") as Pc, workspaces: ["closing", "landing"] });
+      await goTo("/new/checkout");
+      await until(async () => await title.textContent() === `New tab · ${name}`);
+      await on("호스트해치").click();
+      await until(async () => await title.textContent() === "New workspace · 호스트해치");
+      equal(await called.inputValue(), name);
+      await goTo("/pane/export");
+      await gone(page.getByRole("dialog"));
+    }
+    // what somebody left there without a name gets it, and one that somebody takes out stays out
+    pc.put({ ...here, name: "third-shop" });
+    await open("/new");
+    await on("호스트해치").click();
+    const place = page.getByRole("textbox", { name: "Directory", exact: true }), again = async (): Promise<void> => {
+      await goTo("/new/checkout");
+      await until(async () => await title.textContent() === "New tab · third-shop");
+      await on("호스트해치").click();
+      await until(async () => await title.textContent() === "New workspace · 호스트해치");
+    };
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await gone(page.getByRole("dialog"));
+    await goTo("/new");
+    await on("호스트해치").click();
+    await until(async () => await title.textContent() === "New workspace · 호스트해치");
+    equal(await called.inputValue(), "");
+    await place.fill("/srv/kept");
+    await again();
+    deepEqual([await called.inputValue(), await place.inputValue()], ["third-shop", "/srv/kept"]);
+    await called.fill("");
+    await goTo("/pane/export");
+    await gone(page.getByRole("dialog"));
+    await again();
+    deepEqual([await called.inputValue(), await place.inputValue()], ["", "/srv/kept"]);
+    await place.fill("/srv/landing");
+    // the one that was found there is closed meanwhile: a new one gets the name
+    const cli = mini.entities.get("workspace:cli") as Workspace, has = mini.entities.get("pc") as Pc;
+    mini.put({ ...cli, name: "third-shop" });
+    await open("/new/checkout");
+    await on("맥미니").click();
+    await until(async () => await on("맥미니").getAttribute("aria-pressed") === "true" && await title.textContent() === "New tab · third-shop");
+    mini.put({ ...has, workspaces: has.workspaces.filter((id) => id !== "cli") });
+    mini.gone("workspace:cli");
+    await until(async () => await title.textContent() === "New workspace · 맥미니");
+    equal(await called.inputValue(), "third-shop");
+    mini.put({ ...cli, name: "third-shop" }, has);
+    // nor is a worktree made of whatever repository was open there last
+    hatch.put({ ...landing, name: "landing", folder: "/srv/landing", worktrees: "starts" });
+    await open("/new/checkout/worktree");
+    await on("호스트해치").click();
+    await until(async () => await title.textContent() === "New worktree · 호스트해치");
+    await place.fill("/srv");
+    await place.fill("/srv/landing");
+    await until(async () => !await begins.isDisabled());
+    await open("/new/checkout/worktree");
+    await on("호스트해치").click();
+    await until(async () => await title.textContent() === "New worktree · 호스트해치");
+    equal(await place.inputValue(), "/srv/landing");
+    await Bun.sleep(300);
+    equal(await begins.isDisabled(), true);
+    // the folder that stands there is chosen by saying so
+    hatch.files.set("/srv/landing/src/a.ts", "a");
+    await page.getByRole("button", { name: "Browse", exact: true }).click();
+    await page.getByRole("button", { name: "Use this folder", exact: true }).click();
+    await until(async () => !await begins.isDisabled());
+  } },
+
+  "a PC that is chosen before it has told what it has is asked for the workspace of that name once it has": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    const mini = pcs.get("mini")!;
+    mini.delayMs = Infinity;
+    await open("/new/checkout");
+    const on = page.getByRole("group", { name: "PC", exact: true }).getByRole("button", { name: "맥미니", exact: true }), title = page.getByRole("dialog").getByRole("heading", { level: 1 });
+    await on.click();
+    await until(async () => await on.getAttribute("aria-pressed") === "true" && await title.textContent() === "New workspace · 맥미니");
+    mini.delayMs = 0;
+    await until(async () => await title.textContent() === "New tab · checkout-api");
+  } },
+
+  "work that goes on on another PC begins in the workspace whose row has the name, not in a worktree of that name under it": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    const mini = pcs.get("mini")!, cli = mini.entities.get("workspace:cli") as Workspace, all = mini.entities.get("pc") as Pc, repo = { id: "/srv/shop/.git", told: true as const };
+    // the worktree comes first there
+    mini.put({ ...cli, repo: { ...repo, linked: false } }, { ...mini.entities.get("pane:flag") as Pane, id: "side", title: "beside it" }, { kind: "tab", id: "side-tab", name: null, shape: { pane: "side" }, alone: null }, { ...cli, id: "tree", name: `worktree-${cli.name}-7fc6`, repo: { ...repo, linked: true }, panes: ["side"], tabs: ["side-tab"], front: "side" }, { ...all, workspaces: ["tree", ...all.workspaces] });
+    await open("/new/checkout");
+    await page.getByRole("group", { name: "PC", exact: true }).getByRole("button", { name: "맥미니", exact: true }).click();
+    await until(async () => await page.getByRole("dialog").getByRole("heading", { level: 1 }).textContent() === "New tab · checkout-api");
+    const had = mini.layouts.length;
+    await page.getByRole("button", { name: "Start", exact: true }).click();
+    await until(() => mini.layouts.length > had);
+    equal((mini.layouts.at(-1) as { workspace?: string }).workspace, "cli");
+  } },
+
+  "a new workspace that somebody begins on another PC stays with that one when the PC the form was opened for is gone, and goes to no other one by itself": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    const form = page.getByRole("dialog"), on = form.getByRole("group", { name: "PC", exact: true }), folder = form.getByRole("textbox", { name: "Directory", exact: true });
+    await open("/pc/hatch/new");
+    await on.getByRole("button", { name: "맥미니", exact: true }).click();
+    await folder.fill("/home/me/work/web");
+    without(pc, "hatch");
+    await until(async () => await on.getByRole("button", { name: "호스트해치", exact: true }).count() === 0);
+    await Bun.sleep(300);
+    equal(await folder.inputValue(), "/home/me/work/web");
+    await open("/pc/mini/new");
+    await see(folder);
+    without(pc, "mini");
+    await see(page.getByText("This link's PC is not set up here."));
+  } },
+
+  "an agent of a worktree that is pinned can have a new one beside it also in a row of several PCs": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    const mini = pcs.get("mini")!, shared = page.locator(".workspace", { hasText: "brave-valley" });
+    mini.put({ ...mini.entities.get("workspace:docs") as Workspace, name: "brave-valley" });
+    pc.put({ ...pc.entities.get("pc") as Pc, pins: [{ kind: "workspace", id: "stock" }] });
+    await planted(page, true);
+    await open("/pane/export");
+    await together(page);
+    await page.keyboard.press("Escape");
+    await see(shared.locator("ul a", { hasText: "안내서" }));
+    ok((await menuOf(page, shared.locator("ul a", { hasText: "재고 세기" }))).includes("New tab with agent…"));
+  } },
+
+  "work that goes on on another PC stays that of its workspace, also where the PC that has it starts anew and gives the id to another": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    const mini = pcs.get("mini")!, all: Pc = { ...mini.entities.get("pc") as Pc, runtime: "herdr", run: "one" }, own: Pc = { ...pc.entities.get("pc") as Pc, runtime: "herdr", run: "one" };
+    pc.put(own);
+    mini.put({ ...all, version: null, workspaces: [] });
+    await open("/new/checkout");
+    const title = page.getByRole("dialog").getByRole("heading", { level: 1 });
+    await page.getByRole("group", { name: "PC", exact: true }).getByRole("button", { name: "맥미니", exact: true }).click();
+    await until(async () => await title.textContent() === "New workspace · 맥미니");
+    pc.put({ ...own, run: "two" }, { ...pc.entities.get("workspace:checkout") as Workspace, name: "docs" });
+    await see(page.locator(".list").getByText("docs").first());
+    await Bun.sleep(300);
+    mini.put(all);
+    await until(async () => await title.textContent() === "New tab · checkout-api");
+  } },
+
+  "a worktree that is to be made on another PC is one of a repository inside the folder there, not of the one that was chosen here": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    const mini = pcs.get("mini")!, inside = (one: ScriptedPc, id: string, folder: string): void => { const { repo: _, branch: __, ...plain } = one.entities.get(`workspace:${id}`) as Workspace; one.put({ ...plain, folder, worktrees: "inside" }); };
+    inside(pc, "checkout", "/home/me/daily");
+    inside(mini, "cli", "/srv/daily");
+    pc.repositories = ["app", "site"].map((name) => ({ path: `/home/me/daily/${name}`, branch: "main" }));
+    mini.repositories = ["app", "tools"].map((name) => ({ path: `/srv/daily/${name}`, branch: "main" }));
+    await open("/new/checkout/worktree");
+    const popup = page.getByRole("dialog"), one = (name: string): Locator => popup.getByRole("group", { name: "Repository" }).getByRole("button", { name }), create = popup.getByRole("button", { name: "Create worktree" });
+    await one("site").click();
+    await until(() => create.isEnabled());
+    await page.getByRole("group", { name: "PC", exact: true }).getByRole("button", { name: "맥미니", exact: true }).click();
+    await see(one("tools"));
+    equal(await one("site").count(), 0);
+    await see(popup.getByText("Choose a repository first."));
+    equal(await create.isDisabled(), true);
+    await one("tools").click();
+    await popup.getByRole("textbox", { name: "Branch", exact: true }).fill("fix/cart");
+    const had = mini.layouts.length;
+    await create.click();
+    await until(() => mini.layouts.length > had);
+    const { do: what, workspace, branch, repository } = mini.layouts.at(-1) as unknown as Record<string, string>;
+    deepEqual([what, workspace, branch, repository], ["new_worktree", "cli", "fix/cart", "/srv/daily/tools"]);
+    // where none has the name, a folder that somebody says is as good
+    mini.put({ ...mini.entities.get("workspace:cli") as Workspace, name: "renamed" });
+    await open("/new/checkout/worktree");
+    await page.getByRole("group", { name: "PC", exact: true }).getByRole("button", { name: "맥미니", exact: true }).click();
+    const at = popup.getByRole("textbox", { name: "Directory", exact: true });
+    await see(at);
+    equal(await one("tools").count(), 0);
+    await at.fill("/srv/daily");
+    await one("tools").click();
+    await until(() => create.isEnabled());
+    equal(pc.layouts.length, 0);
+  } },
+
+  "a PC whose Ovis answers before its terminals do is asked for the workspace of that name once they do": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    const mini = pcs.get("mini")!, all: Pc = { ...mini.entities.get("pc") as Pc, runtime: "herdr", run: "one" };
+    mini.put({ ...all, version: null, workspaces: [] });
+    await open("/new/checkout");
+    const on = page.getByRole("group", { name: "PC", exact: true }).getByRole("button", { name: "맥미니", exact: true }), title = page.getByRole("dialog").getByRole("heading", { level: 1 });
+    await on.click();
+    await until(async () => await title.textContent() === "New workspace · 맥미니");
+    // nothing can be written or begun until then: it would be left behind
+    const starts = page.getByRole("button", { name: "Start", exact: true });
+    equal(await starts.count(), 0);
+    mini.put(all);
+    await until(async () => await title.textContent() === "New tab · checkout-api");
+    await see(starts);
+    // chosen once more it stays in that one, also where another one has the name by now
+    const cli = mini.entities.get("workspace:cli") as Workspace;
+    mini.put({ ...cli, name: "renamed" }, { ...cli, id: "later", tabs: [] }, { ...all, workspaces: [...all.workspaces, "later"] });
+    await until(async () => await title.textContent() === "New tab · renamed");
+    await on.click();
+    await Bun.sleep(300);
+    equal(await title.textContent(), "New tab · renamed");
+    // a new start of herdr gives the ids anew: that one is another workspace now, and the one of the name is asked for again
+    // what was written goes there too
+    const called = page.getByRole("textbox", { name: "Tab name", exact: false });
+    await called.fill("retry");
+    mini.put({ ...mini.entities.get("pc") as Pc, run: "another" });
+    await until(async () => await title.textContent() === "New tab · checkout-api");
+    equal(await called.inputValue(), "retry");
+  } },
+
+  "terminals that are found on several PCs open from the one row of their workspaces, and have a row each under it where the agents stand there": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    for (const [on, id, title] of [[pc, "checkout", "build log"], [pcs.get("mini")!, "cli", "build log too"]] as const) {
+      const space = on.entities.get(`workspace:${id}`) as Workspace;
+      on.put({ kind: "pane", id: "logs", agent: null, status: "unknown", title, folder: "/home/me/shop" }, { kind: "tab", id: "logs-tab", name: null, shape: { pane: "logs" }, alone: null }, { ...space, panes: [...space.panes, "logs"], tabs: [...space.tabs, "logs-tab"] });
+    }
+    await page.addInitScript(() => localStorage.setItem("ovis:next-together", "true"));
+    const field = page.locator(".list").getByRole("searchbox"), shared = page.locator(".workspace", { hasText: "checkout-api" }), top = shared.locator("a").first();
+    // of that workspace one was in another pane last
+    await open("/pane/pay");
+    await until(async () => /\/pane\/pay(?:\/|$)/.test(await top.getAttribute("href") ?? ""));
+    await field.fill("build lo");
+    await until(async () => /\/pane\/logs(?:\/|$)/.test(await top.getAttribute("href") ?? ""));
+    await planted(page, true);
+    await page.reload();
+    await field.fill("build lo");
+    const under = shared.locator("ul .title");
+    await until(async () => (await under.allTextContents()).join() === "build log,build log too").catch(async () => { throw new Error(`under it stand ${(await under.allTextContents()).join()}`); });
+    // and what can be done with a terminal
+    ok((await menuOf(page, shared.locator("ul a", { hasText: "build log too" }))).includes("Close tab"));
+    await page.keyboard.press("Escape");
+    await shared.locator("ul a", { hasText: "build log too" }).click();
+    await until(() => page.url().includes("/pc/mini/pane/logs"));
+  } },
+
+  "in one row of several PCs their agents stand together, each with its PC, and one that is off says so below": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    // here it has a terminal alone
+    pcs.get("hatch")!.put({ ...pcs.get("hatch")!.entities.get("pane:copy") as Pane, agent: null, status: "unknown" });
+    await planted(page, true);
+    await page.addInitScript(() => localStorage.setItem("ovis:next-together", "true"));
+    await open("/pane/export");
+    const shared = page.locator(".workspace", { hasText: "checkout-api" }), row = (title: string): Locator => shared.locator("ul li", { hasText: title });
+    await see(row("--retry 옵션").getByText("맥미니"));
+    await see(row("재시도 테스트").getByText("쓰래드리퍼"));
+    match(await row("호스트해치").locator("a").getAttribute("href") ?? "", /\/pc\/hatch\/pane\/copy(?:\/|$)/);
+    equal(await page.locator(".pc").count(), 0);
+    // the row of all has no menu, so an agent's has what can be done with its workspace on that PC
+    await row("--retry 옵션").locator("a").click({ button: "right" });
+    await see(entry(page, "Close workspace"));
+    await see(entry(page, "Close tab"));
+    await see(entry(page, "New tab with agent…"));
+    await page.keyboard.press("Escape");
+    // its first agent has a row once the pointer is gone, and until then the one of its PC stays
+    const terminal = pcs.get("hatch")!.entities.get("pane:copy") as Pane;
+    await row("호스트해치").hover();
+    pcs.get("hatch")!.put({ ...terminal, agent: { id: "codex", name: "Codex" }, status: "working", title: "첫 일" });
+    await Bun.sleep(500);
+    equal(await row("호스트해치").count(), 1);
+    equal(await row("첫 일").count(), 0);
+    equal(await shared.locator("> div small").getByText(/^\+/).allTextContents().then((all) => all.join()), "+1");
+    await page.mouse.move(900, 500);
+    await see(row("첫 일").getByText("호스트해치"));
+    pcs.get("mini")!.off = true;
+    pcs.get("mini")!.cut();
+    await see(page.locator(".pc", { hasText: "맥미니" }).getByRole("img", { name: "No connection", exact: true }));
+    equal(await page.locator(".pc").count(), 1);
+    // its rows stay to be read
+    await see(row("--retry 옵션"));
   } },
 
   "while the pointer is over the agents under their workspaces a new workspace moves no row, and nobody who was there is lost": { ...DESK, async walk({ page, pc, pcs, open }) {

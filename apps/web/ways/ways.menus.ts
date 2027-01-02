@@ -123,7 +123,7 @@ async function removes(page: Page, pc: Locator): Promise<void> {
   await gone(asks(page));
 }
 /** The list is told that this one is no more. */
-function without(own: ScriptedPc, id: string): void {
+export function without(own: ScriptedPc, id: string): void {
   const pc = own.entities.get("pc") as Pc;
   own.put({ ...pc, others: pc.others!.filter((other) => other.id !== id) });
 }

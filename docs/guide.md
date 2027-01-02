@@ -679,6 +679,10 @@ The running server sends the alerts. Keep it running, and keep `OVIS_STATE_DIR` 
 
 The PCs of your Ovis account are in the sidebar of every device signed in to it, open over the relay ([Through an account](#through-an-account)). To add a PC that has its own address, open **Settings → PCs & devices**, press **Add** beside **Other PCs**. The PC's workspaces then join the sidebar, and chat, files, terminal input and alerts all follow the PC you pick.
 
+To see your work without regard to the PC it runs on, open the **PCs** button at the foot of the list and choose **Combine workspaces with the same name**. Workspaces of one name, such as `Homelab` on three PCs, then stand in one row, which opens where you were last in any of them. Under it are its PCs, or with **Agents under workspaces** on, its agents, each with the name of its PC. A PC has a row of its own only while it cannot be reached, reports a problem or holds web pages you still have open. The **+** at the top of the list opens the form for new work, where you pick the PC, the directory and the agent. The choice is kept on this device. To rename or reorder PCs and workspaces, turn it off.
+
+**New tab with agent…** asks on which PC to begin, combined or not: in the workspace of that name there, or in a new one where that PC has none.
+
 **Settings → PCs & devices → Connect** has two tabs:
 
 - **Connect device** pairs a phone or another device with this PC: through the Ovis relay, from anywhere, or at this PC's own address, whichever **Route** says, with a QR code and the six digits it carries. When Tailscale is one step from giving the phone an address to this PC, that step is there, each one press: **Get Tailscale**, **Open Tailscale**, or **Open with Tailscale**, which runs `tailscale serve` for this PC. Only when Tailscale refuses the serve (on Linux, a user that is not Tailscale's operator) does it show the command to run once, with `sudo tailscale set --operator=$USER`. The phone needs the Tailscale app on too.

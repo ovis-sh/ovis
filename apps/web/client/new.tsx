@@ -3,7 +3,7 @@ import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, use
 import { slug } from "../../../packages/wire/old-link.ts";
 import { type Agents, type Change, type Conversations, type Folder, LaunchModel, type Models, type Pane, type Start, type Workspace, type Worktrees } from "../../../packages/wire/v1.ts";
 import { AgentChoice } from "./agent-choice.tsx";
-import { end, fillIn, forget, giveBack, hear, isOut, ofForm, opens, subject, take, type Taken, throwAway, turnTo, waits, wordsOf, write, type Written, writtenIn } from "./attempts.ts";
+import { end, fillIn, forget, giveBack, goesTo, hear, isOut, nameIn, ofForm, opens, subject, take, type Taken, throwAway, turnTo, waits, wordsOf, write, type Written, writtenIn } from "./attempts.ts";
 import { make, nameOf } from "./box/files.ts";
 import { read } from "./box/read.ts";
 import { MOST } from "./chat/comments.ts";
@@ -27,7 +27,7 @@ import { type Outbox, uuid, within } from "./outbox.ts";
 import { OverDialog } from "./over-dialog.tsx";
 import { Mark, matching, shortOf, TOOL } from "./parts.tsx";
 import { isSaid, type PcView } from "./pc.ts";
-import { agentsFace, beginsIn, isOn, linkTo, linkToNew, ownOf, paneOf, pcOf, shownOf, workspacesOf } from "./pcs.ts";
+import { agentsFace, beginsIn, isOn, linkTo, linkToNew, listedOf, ownOf, paneOf, pcOf, shownOf, workspacesOf } from "./pcs.ts";
 import { recent, rememberFolder, usualFolder, workFolder } from "./recent-folders.ts";
 import { countOf } from "./run.ts";
 import { settingsVersion, subscribeSettings, touch } from "./settings.ts";
@@ -36,6 +36,7 @@ import { fetch, HOME, isOwn, NARROW, screenAt, SERVED } from "./way.ts";
 import { useAway } from "./why.tsx";
 import { language, t } from "./words.ts";
 import { awayAt, use, usedAt, usedIn } from "./used.ts";
+import { calledAs, nameOf as nameOfWorkspace, treeOf } from "./workspaces.ts";
 import { newTree, type Tree, treeFor, treeName } from "./tree-names.ts";
 import { draftOf, keepDraft, Repositories, TreeFields, Trees, treeWords } from "./worktree.tsx";
 
@@ -121,38 +122,68 @@ function fills(form: string, link: Linked, asks: boolean): void {
 
 interface Around { /** It has not been left. */ open: boolean; /** Whoever opened it had chosen before that it is a worktree, and whether to make or to open one. */ decided: boolean; setBusy: (busy: boolean) => void }
 
+const formOf = (pc: PcView, workspace: Workspace | undefined): string => `${pc.address}|${workspace?.id ?? ""}|${workspace?.name ?? ""}`;
+
 /** The PC and the workspace that the address names, or somebody chooses. */
 function Beginning({ pcs, at, outbox, open, decided, setBusy, setTitle }: ScreenProps & Around & { setTitle: (title: string) => void }) {
   // what a link says is for the PC it names, and for no other one
   const [link] = useState(() => linkedIn(location.href));
   const away = useAway(), place = placeOf(at), [kept] = useState(() => at["workspace"] === undefined && !link ? chosenOf(place) : undefined), [address, setAddress] = useState(kept?.pc ?? (at["pc"] || link || at["workspace"] !== undefined ? at["pc"]! : null));
   // nothing starts for a device that may only watch
-  const may = ownOf(pcs).watch ? [] : pcs.filter(({ watch }) => !watch), shown = shownOf(may), pc = may.find((one) => one.address === address), workspace = pc && (workspacesOf(pc).find(({ id }) => id === at["workspace"]) ?? linkedTo(pc, at["workspace"]));
-  const named = at["workspace"] === undefined || workspace, [picked, pick] = useState<Making>(kept?.tree ?? null), earlier = at["for"] === "earlier";
+  const may = ownOf(pcs).watch ? [] : pcs.filter(({ watch }) => !watch), shown = shownOf(may), pc = may.find((one) => one.address === address), home = may.find((one) => one.address === at["pc"]), about = home && (workspacesOf(home).find(({ id }) => id === at["workspace"]) ?? linkedTo(home, at["workspace"]));
+  /** Somebody chose another PC than that of the workspace the address names: it goes into the one of the same name there, or into a new one. */
+  const moved = at["workspace"] !== undefined && address !== at["pc"];
+  // by its id: what is begun there may get that name too, and is not what was meant. null where there is none, and undefined until that PC has told what it has, also once more after a new start that gives the ids anew
+  const [found, setFound] = useState<{ id: string | null; count: string | undefined }>(), into = found && pc && found.count === countOf(pc) ? found.id : undefined, workspace = !moved ? about : pc && workspacesOf(pc).find(({ id }) => id === into);
+  // on another PC it goes on without the one it was opened for
+  const was = useRef<{ of: Workspace; count: string | undefined }>(undefined);
+  // after a new start of that PC its id may be another one's
+  if (home && about && (!moved || !was.current || was.current.count === countOf(home))) was.current = { of: about, count: countOf(home) };
+  const source = moved ? was.current?.of : about;
+  // Ovis may answer there before what holds its terminals does
+  const isTold = (one: PcView): boolean => Boolean(pcOf(one)?.version), stood = useRef<{ pc: string; form: string; isIn: boolean }>(undefined);
+  if (moved && pc && into !== undefined) stood.current = { pc: pc.address, form: formOf(pc, workspace), isIn: workspace !== undefined };
+  const finds = (one: PcView, meant: Workspace): void => {
+    if (!isTold(one)) return setFound(undefined);
+    const same = sameOn(one, meant), was = stood.current;
+    if (was?.pc === one.address) goesTo(was.form, formOf(one, same), was.isIn && same !== undefined);
+    setFound({ id: same?.id ?? null, count: countOf(one) });
+  };
+  if (moved && into === undefined && source && pc && isTold(pc)) finds(pc, source);
+  const named = at["workspace"] === undefined || source, [picked, pick] = useState<Making>(kept?.tree ?? null), earlier = at["for"] === "earlier";
   // of a workspace the address says it, so that its menu leads from one to the other
-  const tree = at["workspace"] === undefined ? picked : at["for"] === "worktree" ? "make" : at["for"] === "worktrees" ? "open" : null;
-  const setTree = (tree: Making): void => { if (at["workspace"] === undefined || !pc) { pick(tree); keepChosen(place, { pc: address, tree }); } else go(`${linkToNew(pc, at["workspace"])}${tree ? tree === "make" ? "/worktree" : "/worktrees" : ""}`, true); };
+  const tree = at["workspace"] === undefined || moved ? picked : at["for"] === "worktree" ? "make" : at["for"] === "worktrees" ? "open" : null;
+  const setTree = (tree: Making): void => { if (at["workspace"] === undefined) { pick(tree); keepChosen(place, { pc: address, tree }); } else if (moved || !pc) pick(tree); else go(`${linkToNew(pc, at["workspace"])}${tree ? tree === "make" ? "/worktree" : "/worktrees" : ""}`, true); };
   // where nobody chose it is the one this address is of, or else the first one, and stays that one: when it is gone somebody has to choose
   const there = shown.filter((one) => !isSaid(one)), first = there.find((one) => isOwn(one.address)) ?? there[0] ?? shown[0];
   if (address === null && first) setAddress(first.address);
   // as today's say it: a new tab is in its workspace, and all else is on a PC too
-  const chose = useRef(false), title = !workspace ? WORDS.newWorkspace : tree ? treeWords[tree === "make" ? "makeIn" : "openIn"](workspace.name) : earlier ? WORDS.earlierIn(workspace.name) : WORDS.newIn(workspace.name), on = [title, ...(!workspace || tree || earlier) && pc?.name ? [pc.name] : []].join(" · ");
+  const chose = useRef(false), title = !workspace ? moved && tree ? treeWords[tree] : WORDS.newWorkspace : tree ? treeWords[tree === "make" ? "makeIn" : "openIn"](workspace.name) : earlier ? WORDS.earlierIn(workspace.name) : WORDS.newIn(workspace.name), on = [title, ...(!workspace || tree || earlier) && pc?.name ? [pc.name] : []].join(" · ");
   useLayoutEffect(() => setTitle(on), [on]);
-  // one that is off, or whose Ovis is too old for this, is not offered, but whoever had chosen it keeps what they wrote
-  const offered = may.filter((one) => one === pc || (shown.includes(one) && !isSaid(one)));
-  // the only one there is needs no name, but one that stands in for a PC that is off or hidden does
-  const choice = at["workspace"] === undefined && offered.length > 0 && (!pc || may.length > 1) && <Field label={WORDS.pc}><div data-own="" className="flex flex-wrap gap-2" role="group" aria-label={WORDS.pc}>
-    {offered.map((one) => <button key={one.address} type="button" {...use("new_pc")} aria-pressed={one === pc} className={`${CHOICE} rounded-md`} onClick={() => { chose.current = true; setAddress(one.address); keepChosen(place, { pc: one.address, tree: picked }); }}>{one.name || one.address}</button>)}
+  // one that is off, or whose Ovis is too old for this, says so and cannot be chosen, but whoever had chosen it keeps what they wrote
+  const offered = may.filter((one) => one === pc || shown.includes(one)), can = (one: PcView): boolean => one === pc || !isSaid(one), says = (one: PcView): boolean => isSaid(one) || (!one.brief && (one.connection === "lost" || one.connection === "signed_out"));
+  const choose = (one: PcView): void => {
+    chose.current = true;
+    setAddress(one.address);
+    if (!source) return keepChosen(place, { pc: one.address, tree: picked });
+    pick(tree);
+    // chosen once more it stays with the one it found, whatever else is called that by now
+    if (one !== pc || !workspace) finds(one, source);
+  };
+  // the only one there is needs no name, but one that stands in for a PC that is off or hidden does; an earlier conversation is on its own PC alone
+  const choice = named && !earlier && offered.some(can) && (!pc || may.length > 1) && <Field label={WORDS.pc}><div data-own="" className="flex flex-wrap gap-2" role="group" aria-label={WORDS.pc}>
+    {offered.map((one) => <button key={one.address} type="button" {...use("new_pc")} aria-pressed={one === pc} disabled={!can(one)} className={`${CHOICE} rounded-md disabled:opacity-50`} onClick={() => choose(one)}>{one.name || one.address}{says(one) && <span className="text-xs text-dim">{one.connection === "update" ? t.updateOvis : t.connection[one.connection]}</span>}</button>)}
   </div></Field>;
-  // nor is another one offered in its place
-  if ((link || at["pc"]) && ownOf(pcs).seen !== null && !pcs.some((one) => one.address === at["pc"])) return <p className="px-5 pt-2 pb-6 text-dim" role="status">{t.noPc}</p>;
+  // nor is another one offered in its place, but whoever chose another one is there
+  if ((link || at["pc"]) && !(pc && (moved ? source : chose.current)) && ownOf(pcs).seen !== null && !pcs.some((one) => one.address === at["pc"])) return <p className="px-5 pt-2 pb-6 text-dim" role="status">{t.noPc}</p>;
   // An earlier bookmark may name a PC that cannot open this form yet. Leave the choice of PC in reach.
   if (SERVED && pc?.connection === "update" && pc.address && at["workspace"] === undefined) {
     return <div className="px-5 pt-2 pb-6">{choice}{away && <div className="pt-2 text-dim"><p>{away.troubleOf(pc)}</p><away.Older pc={pc} /></div>}</div>;
   }
-  // its folders are known once it has told them
-  if (pc && pc.seen !== null && named) return <Form key={pc.address} place={place} pcs={pcs} pc={pc} own={ownOf(pcs)} link={pc.address === at["pc"] ? link : null} {...{ workspace, earlier, tree, setTree, outbox, open, decided, setBusy }} chose={chose.current}>{choice}</Form>;
-  return <div className="px-5 pt-2 pb-6">{choice && pcs[0]!.seen !== null ? choice
+  // its folders are known once it has told them, and what is written here would be left behind when a workspace is found there after all
+  const asks = moved && into === undefined;
+  if (pc && pc.seen !== null && named && !asks) return <Form key={`${pc.address}|${moved ? workspace?.id ?? "" : ""}`} place={place} pcs={pcs} pc={pc} own={ownOf(pcs)} link={pc.address === at["pc"] ? link : null} {...{ workspace, moved, earlier, tree, setTree, outbox, open, setBusy }} /* it may be none there after all */ decided={decided && !moved} chose={chose.current} goesOn={moved && !workspace && source ? nameOfWorkspace(source) : undefined}>{choice}</Form>;
+  return <div className="px-5 pt-2 pb-6">{choice && pcs[0]!.seen !== null ? <>{choice}{asks && <p className="p-4 text-center text-dim" role="status">{t.connection.connecting}</p>}</>
     : <p className="p-4 text-center text-dim">{pcs[0]!.seen === null || pc?.seen === null ? t.connection.connecting : pc || may.length === pcs.length ? WORDS.goneWorkspace : t.onlyWatches}</p>}</div>;
 }
 
@@ -165,6 +196,9 @@ function linkedTo(pc: PcView, named = ""): Workspace | undefined {
   return same.length === 1 ? same[0] : undefined;
 }
 
+/** The workspace of that PC which the list puts in one row with this one; a worktree that stands under another one there only where no row has the name. */
+const sameOn = (pc: PcView, workspace: Workspace): Workspace | undefined => { const all = listedOf(pc); return [...treeOf(all).map((branch) => branch.workspace), ...all].find((one) => calledAs(one) === calledAs(workspace)); };
+
 const CHOICE = "flex min-h-8.5 max-w-full items-center gap-2 border border-line px-3 text-sm hover:bg-hover aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-strong touch:min-h-11";
 const BUTTON = "h-8.5 flex-none rounded-md px-3 text-sm font-medium disabled:opacity-50 touch:h-11 sheet:h-11";
 
@@ -172,12 +206,12 @@ const Field = ({ label, hint, children }: { label: string; hint?: string; childr
 /** Two fields that go together beside each other, where there is room. */
 const PAIR = "grid grid-cols-2 gap-3 *:only:col-span-full sheet:grid-cols-1";
 
-function Form({ place, pcs, pc, own, workspace, link, earlier, tree: wants, setTree, outbox, open, decided, chose, setBusy, children }: Around & { link: Linked | null; /** Somebody has chosen its PC here. */ chose: boolean; /** What the address names. */ place: string; outbox: Outbox; tree: Making; setTree: (tree: Making) => void; pcs: readonly PcView[]; pc: PcView; own: PcView; workspace: Workspace | undefined; /** Somebody came for a conversation there was before. */ earlier: boolean; children: ReactNode }) {
+function Form({ place, pcs, pc, own, workspace, moved, link, earlier, tree: wants, setTree, outbox, open, decided, chose, goesOn, setBusy, children }: Around & { /** The name of the workspace that this goes on for on another PC. */ goesOn: string | undefined; link: Linked | null; /** Somebody has chosen its PC here. */ chose: boolean; /** What the address names. */ place: string; outbox: Outbox; tree: Making; setTree: (tree: Making) => void; pcs: readonly PcView[]; pc: PcView; own: PcView; workspace: Workspace | undefined; /** The address names one of another PC. */ moved: boolean; /** Somebody came for a conversation there was before. */ earlier: boolean; children: ReactNode }) {
   const known = recent(pc);
-  const /* herdr gives the number of a workspace again */ begun = `${pc.address}|${workspace?.id ?? ""}|${workspace?.name ?? ""}`, usual = workspace ? workFolder(pc, workspace) : usualFolder(pc), [folder, pickFolder] = useState(() => (link && fills(begun, link, workspace?.folder === undefined), opens(begun), workspace?.folder === undefined && writtenIn(begun)?.folder) || usual), [browsing, setBrowsing] = useState(false), [every, showEvery] = useState(false), [pressed, setPressed] = useState(false), [meant, setMeant] = useState<string | null>(null);
+  const /* herdr gives the number of a workspace again */ begun = formOf(pc, workspace), usual = workspace ? workFolder(pc, workspace) : usualFolder(pc), [folder, pickFolder] = useState(() => (link && fills(begun, link, workspace?.folder === undefined), opens(begun), goesOn !== undefined && nameIn(begun, goesOn), workspace?.folder === undefined && writtenIn(begun)?.folder) || usual), [browsing, setBrowsing] = useState(false), [every, showEvery] = useState(false), [pressed, setPressed] = useState(false), [meant, setMeant] = useState<string | null>(null), /* a worktree that was meant for another PC is of no repository here until somebody says of which */ [placed, setPlaced] = useState(!moved || workspace !== undefined);
   useEffect(() => { if (link) linkTaken(); }, []);
   /** Begins at an address and not in a folder; null for a folder. */
-  const [git, setGit] = useState(() => workspace ? null : writtenIn(begun)?.git ?? null), [refused, refuse] = useState(false), at = useAddress(pc, git), inFolder = git === null ? folder : "";
+  const [git, setGit] = useState(() => workspace || (moved && wants) ? null : writtenIn(begun)?.git ?? null), [refused, refuse] = useState(false), at = useAddress(pc, git), inFolder = git === null ? folder : "";
   const [anew] = useState(() => !askedSince.has(pc.address));
   useEffect(() => { askedSince.add(pc.address); }, []);
   // work begun now would begin beside the folder somebody just gives a name
@@ -205,7 +239,7 @@ function Form({ place, pcs, pc, own, workspace, link, earlier, tree: wants, setT
   useSyncExternalStore(subscribeSettings, settingsVersion);
   // that of the last work in this folder, until somebody chose here
   const groups = groupsNow(), [grouped, setGrouped] = useState(() => writtenIn(begun)?.group?.name), group = !groups ? null : grouped === undefined ? groupIn(pc.address, inFolder, groups.names) : groups.names.find((name) => name === grouped) ?? null;
-  const live = pc.connection === "live", choose = <T,>(before: T, pick: (value: T) => void) => (value: T): void => { untouched.current = false; pick(value); if (value !== before) setState({}); }, setFolder = choose(folder, (one: string) => { pickFolder(one); write(begun, { folder: one === usual ? undefined : one }); returns(); setPressed(false); setMeant(null); }), setPicked = choose<string | null>(agent, (agent) => { pickAgent(agent ?? ""); if (writtenIn(begun)?.agent !== undefined) write(begun, { agent: undefined }); plan({ ...planned, agent: agent ?? undefined }); heardBy(agent, first); });
+  const live = pc.connection === "live", choose = <T,>(before: T, pick: (value: T) => void) => (value: T): void => { untouched.current = false; pick(value); if (value !== before) setState({}); }, setFolder = choose(folder, (one: string) => { pickFolder(one); setPlaced(true); write(begun, { folder: one === usual ? undefined : one }); returns(); setPressed(false); setMeant(null); }), setPicked = choose<string | null>(agent, (agent) => { pickAgent(agent ?? ""); if (writtenIn(begun)?.agent !== undefined) write(begun, { agent: undefined }); plan({ ...planned, agent: agent ?? undefined }); heardBy(agent, first); });
   /** What an agent is started with: as in the settings, but for what was chosen here, and only what this PC knows of it. */
   const kept = startsWith(agent ?? "", pcOf(own)?.settings, pcOf(pc)?.settings), one = agents?.find(({ id }) => id === agent);
   const permits = (id: string | null, permission: string): Pick<Start, "permission"> => agents?.find((one) => one.id === id)?.permissions?.includes(permission) ? { permission } : {};
@@ -240,11 +274,11 @@ function Form({ place, pcs, pc, own, workspace, link, earlier, tree: wants, setT
   }, [made, stands, live]);
 
   // worktrees are made from a workspace on the main checkout: the one this is about, or one that is open in the folder
-  const from = (workspace ? [workspace] : workspacesOf(pc).filter((one) => meant === null ? workFolder(pc, one) === folder : one.id === meant)).find(({ worktrees }) => worktrees === "starts" || (workspace && wants && worktrees === "inside"));
+  const from = (workspace ? [workspace] : !placed ? [] : workspacesOf(pc).filter((one) => meant === null ? workFolder(pc, one) === folder : one.id === meant)).find(({ worktrees }) => worktrees === "starts" || ((workspace || moved) && wants && worktrees === "inside"));
   // it stays that one while its shell goes elsewhere
   if (wants && from && meant !== from.id) setMeant(from.id);
   // no form turns into another one by itself: Enter would begin something else than was meant
-  const tree = git === null && (workspace || from || meant !== null) ? wants : null;
+  const tree = git === null && (workspace || from || meant !== null || moved) ? wants : null;
   // a folder in no repository may have some inside: the only one goes without saying
   const isInside = tree !== null && from?.worktrees === "inside", inner = useAnswer<Worktrees>(pc, isInside ? `/v1/worktrees?${new URLSearchParams({ workspace: from.id })}` : null)?.repositories ?? null;
   const repository = !isInside ? undefined : (inner?.find(({ path }) => path === planned.repository) ?? (inner?.length === 1 ? inner[0] : undefined))?.path, unchosen = isInside && repository === undefined;
@@ -347,7 +381,7 @@ function Form({ place, pcs, pc, own, workspace, link, earlier, tree: wants, setT
 
   /** Whether it is a worktree, and which: all in one line. */
   const where = git === null && (from ?? tree) && !earlier && !decided && <div className={SEGMENTS} role="group" aria-label={treeWords.worktree}>
-    {([[null, workspace ? t.newTab : WORDS.newWorkspace], ["make", treeWords.make], ["open", treeWords.open]] as const).map(([how, label]) => <button key={label} type="button" {...use(`new_tree_${how ?? "none"}`)} aria-pressed={tree === how} className={SEGMENT} onClick={() => { if (tree === how) return; untouched.current = false; setPressed(true); setMeant(null); setState({}); setTree(how); }}>{label}</button>)}
+    {([[null, workspace ? t.newTab : WORDS.newWorkspace], ["make", treeWords.make], ["open", treeWords.open]] as const).map(([how, label]) => <button key={label} type="button" {...use(`new_tree_${how ?? "none"}`)} aria-pressed={tree === how} className={SEGMENT} onClick={() => { if (tree === how) return; untouched.current = false; setPressed(true); setPlaced(true); setMeant(null); setState({}); setTree(how); }}>{label}</button>)}
   </div>;
   const who = <Field label={WORDS.agent} {...one && !one.models && Object.keys(runs).length > 0 && { hint: WORDS.startsWith([runs.model, runs.effort].filter(Boolean).join(" · ")) }}>
     <AgentChoice label={WORDS.agent} plain={WORDS.onlyTerminal} waits={WORDS.lookingForAgents} agents={agents} value={agent} className={FIELD} onChange={setPicked} add={{ label: WORDS.addAgent, go: () => { pin(); askedSince = new Set(); go(`${HOME}/settings/agents`); } }} />
@@ -378,7 +412,7 @@ function Form({ place, pcs, pc, own, workspace, link, earlier, tree: wants, setT
               <input ref={path} {...use("new_folder")} onBlur={showEnd} className={`${FIELD} font-mono`} value={folder} aria-label={WORDS.folder} required onChange={({ target }) => { if (!workspace && (holdsSecret(target.value) || /^(?:https?:\/\/|git@)/i.test(target.value.trim()))) { setFolder(usual); beginsAt(target.value.trim()); } else setFolder(target.value); }} autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} />
               <button type="button" {...use("new_browse")} className={`${CHOICE} flex-none rounded-md`} aria-pressed={browsing} onClick={() => { setBrowsing(!browsing); unname(() => null); }}><FolderOpen size={16} />{WORDS.browse}</button>
             </div>
-            {browsing && <Browse {...{ pc, naming, setNaming, making, unname }} at={folder} onPick={setFolder} onDone={(shown) => { if (shown !== folder) setFolder(shown); setBrowsing(false); unname(() => null); }} />}
+            {browsing && <Browse {...{ pc, naming, setNaming, making, unname }} at={folder} onPick={setFolder} onDone={(shown) => { if (shown !== folder || !placed) setFolder(shown); setBrowsing(false); unname(() => null); }} />}
           </Field> : !tree && !earlier && <Field label={WORDS.folder}><p className="flex min-h-8.5 items-center gap-2 rounded-md border border-dashed border-line-strong px-3 text-sm text-text" title={folder}><FolderOpen size={16} className="flex-none text-dim" /><span className="truncate text-left font-mono [direction:rtl]"><span dir="ltr">{folder}</span></span></p></Field>}
           {asks && !browsing && known.some((one) => one !== usual) && <Field label={WORDS.recentFolders}><ul className="flex flex-wrap gap-1.5 sheet:gap-2" aria-label={WORDS.recentFolders}>{(every ? known : known.slice(0, FOLDERS)).map((one) => <li key={one} className="min-w-0"><button type="button" {...use("new_recent_folder")} title={one} aria-pressed={one === folder} className={`${CHOICE} rounded-full px-2.5! wide:gap-1.5`} onClick={() => setFolder(one)}><FolderIcon size={14} className="flex-none text-dim sheet:hidden" /><span className="truncate">{nameOf(one)}</span></button></li>)}
             {!every && known.length > FOLDERS && <li className="flex-none"><button type="button" {...use("new_recent_folder")} className={`${CHOICE} rounded-full text-dim`} aria-label={`${t.showMore} +${known.length - FOLDERS}`} title={t.showMore} onClick={() => showEvery(true)}>+{known.length - FOLDERS}</button></li>}</ul></Field>}

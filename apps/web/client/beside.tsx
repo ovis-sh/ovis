@@ -1,4 +1,4 @@
-import { GitBranch, Monitor, PanelLeftOpen, Plus, Search, Terminal } from "lucide-react";
+import { GitBranch, Monitor, PanelLeftOpen, Search, Terminal } from "lucide-react";
 import { Fragment, type ReactNode, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Edge, useSize } from "./edge.tsx";
@@ -9,17 +9,19 @@ import { later } from "./later.ts";
 import { stands } from "./moves.ts";
 import { Mark, SettingsLink, StatusSign, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
-import { canBegin, isAway, isOn, linkTo, ownOf, pcAt } from "./pcs.ts";
+import { canBegin, isAway, isOn, linkTo, ownOf, pcAt, shownOf } from "./pcs.ts";
 import { placings } from "./placing.ts";
 import { standOf, type ReadMarks } from "./read.ts";
 import { all, subscribeSettings } from "./settings.ts";
-import { stripPcs } from "./strip-groups.ts";
+import { type StripPc, stripPcs } from "./strip-groups.ts";
 import { awayAt, use } from "./used.ts";
 import { HOME } from "./way.ts";
 import { t } from "./words.ts";
 import { nameOf, tagOf } from "./workspaces.ts";
 import type { Standing } from "./screens/pauses.ts";
 import type { NewSpace } from "./screens/plus.tsx";
+import { PlusButton } from "./screens/plus-button.tsx";
+import { useTogether } from "./screens/together.ts";
 
 /** Only who chose that the list comes to the mouse has it. */
 const usePeek = later(() => import("./peek.tsx"));
@@ -36,7 +38,7 @@ export function Beside({ list, toList, folded, fold, under, newSpace, children, 
   useKey("list", list ? fold(!folded) : toList);
   useKey("begin", begins ? () => go(`${HOME}${on.address}/new`) : undefined);
   useKey("settings", () => go(`${HOME}/settings`));
-  const plus = begins && isOn(on) && <button type="button" {...use("list_new")} className={`${TOOL} text-dim disabled:opacity-50`} disabled={newSpace.busy(on)} aria-label={t.newSpace} title={t.newSpace} onClick={() => newSpace.start(on)}><Plus size={16} /></button>;
+  const plus = <PlusButton all={pcs} pcs={shownOf(pcs)} look={TOOL} on={on} newSpace={newSpace} />;
   const open = <button type="button" data-unfolds {...use("sidebar_by_button")} className={`${TOOL} text-dim`} aria-label={t.showList} title={written("list", t.showList)} onClick={fold(false)}><PanelLeftOpen size={16} /></button>;
   return (
     <div inert={under} className="flex h-full overflow-clip bg-chrome">
@@ -65,7 +67,7 @@ function Strip({ pcs, stand, read, chosen, open, plus, unfold, peeks }: StripPro
   const find = (): void => { flushSync(unfold); press("search"); };
   useKey("search", peeks ? undefined : find);
   const line = <hr className="my-1 h-px w-5 flex-none border-0 bg-hair" />;
-  const groups = stripPcs(pcs, chosen), many = groups.length > 1 || (groups[0] !== undefined && groups[0].pc.id !== null);
+  const together = useTogether(shownOf(pcs)), groups: readonly StripPc[] = together ? together.stripTogether(pcs, chosen) : stripPcs(pcs, chosen), many = groups.length > 1 || (groups[0]?.pc?.id ?? null) !== null;
   return (
     <nav className="box-content flex w-13 flex-none flex-col items-center gap-1 border-r border-hair bg-chrome pt-[calc(.5rem+var(--top))] pb-2 pl-safe touch:w-15" aria-label={t.workspaces}>
       {open}
@@ -73,25 +75,25 @@ function Strip({ pcs, stand, read, chosen, open, plus, unfold, peeks }: StripPro
       {line}
       <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-2 overflow-y-auto px-1.25 py-0.5 [scrollbar-width:none] touch:px-1">
         {groups.map(({ pc, projects }, index) => (
-          <Fragment key={pc.address}>
-            {many && <div title={pc.name} className={`flex w-full items-center justify-center gap-0.5 text-faint ${index > 0 ? "mt-0.5 border-t border-hair pt-2" : ""} ${isOn(pc) ? "" : "opacity-60"}`}>
+          <Fragment key={pc?.address ?? "together"}>
+            {many && pc && <div title={pc.name} className={`flex w-full items-center justify-center gap-0.5 text-faint ${index > 0 ? "mt-0.5 border-t border-hair pt-2" : ""} ${isOn(pc) ? "" : "opacity-60"}`}>
               <Monitor size={10} className="flex-none" aria-hidden />
               <span className="min-w-0 truncate text-[calc(.5625rem*var(--ui))] leading-tight font-medium">{pc.name}</span>
             </div>}
-            {projects.map(({ workspace, items }) => {
-              const title = nameOf(workspace), label = [title, many && pc.name].filter(Boolean).join(" · ");
-              const hint = [title, many && pc.name, workspace.folder].filter(Boolean).join(" · ");
-              const active = items.some(({ key }) => chosen === key);
+            {projects.map(({ key: project, tag, pc: only, workspace, items }) => {
+              const title = nameOf(workspace), label = [title, many && only?.name].filter(Boolean).join(" · ");
+              const hint = [title, (many || together) && only?.name, only && workspace.folder].filter(Boolean).join(" · ");
+              const dim = items.some(({ pc }) => isOn(pc)) ? "" : "opacity-60", active = items.some(({ key }) => chosen === key);
               return (
-                <section key={`${pc.address}|${workspace.id}`} aria-label={label || t.workspaces} className={`flex w-full flex-col items-center gap-0.5 rounded-lg bg-row-hover p-1 ${isOn(pc) ? "" : "opacity-60"}`}>
+                <section key={project} aria-label={label || t.workspaces} className={`flex w-full flex-col items-center gap-0.5 rounded-lg bg-row-hover p-1 ${dim}`}>
                   <div title={hint || undefined} className="-mx-0.5 flex w-[calc(100%+0.25rem)] flex-col items-center gap-1 pt-0.5 pb-1">
-                    {workspace.repo?.linked
+                    {only && workspace.repo?.linked
                       ? <GitBranch size={11} className="flex-none text-dim" aria-hidden />
-                      : <i aria-hidden className="block h-0.75 w-4 flex-none rounded-full" style={{ background: tagOf(workspace.id) }} />}
+                      : <i aria-hidden className="block h-0.75 w-4 flex-none rounded-full" style={{ background: tagOf(tag) }} />}
                     {title && <span aria-hidden className={`w-full truncate text-center text-[calc(.625rem*var(--ui))] leading-tight tracking-tight ${active ? "font-semibold text-strong" : "font-medium text-dim"}`}>{title}</span>}
                   </div>
                   <ul className="flex w-full flex-col items-center gap-0.5">
-                    {items.map(({ workspace: own, pane, key }) => {
+                    {items.map(({ pc, workspace: own, pane, key }) => {
                       const name = [...new Set([pane.title, pane.topic, nameOf(own), title, pc.name])].filter(Boolean).join(" · "), { shown } = stand.get(key)!;
                       return (
                         <li key={key}>

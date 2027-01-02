@@ -145,3 +145,25 @@ it("begins with what a link says and not as a start before it was, whose words c
   throwAway(FORM);
   expect(writtenIn(FORM)).toEqual({ folder: "/a", first: "Mine", agent: "claude" });
 });
+
+it("takes what was written along to another form of the same work, without what is of the one place", async () => {
+  const { fillIn, goesTo, write, writtenIn } = await load();
+  const TO = "|w9|shop";
+  write(FORM, { folder: "/a", name: "retry", first: "Mine", agent: "claude" });
+  write(TO, { folder: "/b", first: "Before" });
+  goesTo(FORM, TO, true);
+  expect(writtenIn(FORM)).toBeUndefined();
+  expect(writtenIn(TO)).toEqual({ folder: "/b", name: "retry", first: "Before\n\nMine", agent: "claude" });
+  // the name of a workspace is not that of a tab
+  write(FORM, { name: "shop", first: "More" });
+  goesTo(FORM, "|w10|", false);
+  expect(writtenIn("|w10|")).toEqual({ first: "More" });
+  goesTo(TO, TO, true);
+  expect(writtenIn(TO)?.name).toBe("retry");
+  // what stood there before a link is there again
+  write(FORM, { first: "Earlier" });
+  fillIn(FORM, { first: "Of a link" });
+  goesTo(FORM, "|w11|shop", true);
+  expect(writtenIn("|w11|shop")).toEqual({ first: "Of a link" });
+  expect(writtenIn(FORM)).toEqual({ first: "Earlier" });
+});

@@ -57,7 +57,7 @@ export function ListMenu({ pcs, list, drafts, chosen, searching, tree, write, on
   const workspace = pc && workspacesOf(pc).find((one) => kind === "agent" ? one.panes.includes(id) : one.id === id);
   const shown = chosen?.startsWith(`${address}|`) ? chosen.slice(address!.length + 1) : undefined, layout = useLayout(ownOf(pcs), pc, workspace, pc && shown !== undefined ? paneOf(pc, shown) : undefined, drafts);
   const [ofPc, tell, asksOfPc] = usePcChoices(pcs, layout, write), picked = usePicked(pcs, list, chosen, drafts);
-  const pins = pinsIn(pcs).filter(({ on }) => on === pc), under = pc && workspace ? treeOf(workspacesOf(pc)).find((branch) => branch.workspace === workspace)?.under ?? [] : [];
+  const pins = pinsIn(pcs).filter(({ on }) => on === pc), /** With those under it, where it stands under no other one. */ branch = pc && workspace ? treeOf(workspacesOf(pc)).find((branch) => branch.workspace === workspace) : undefined, under = branch?.under ?? [];
 
   const [failed, setFailed] = useState<string | null>(null), given = useRef<{ peers: Parameters<typeof ordersRows>[1]; put: Parameters<typeof ordersRows>[2]; pcs: typeof pcs }>(undefined);
   const placeOf = (menu: string): [pc: PcView, id: string] | null => { const [, address, id] = /^workspace:([^|]*)\|(.*)$/s.exec(menu) ?? [], on = pcs.find((one) => one.address === address); return on ? [on, id!] : null; };
@@ -150,8 +150,8 @@ export function ListMenu({ pcs, list, drafts, chosen, searching, tree, write, on
     const ofTab: Choice[] = tab ? [
       ...pane.agent ? besideOf(pcs, `${pc.address}|${pane.id}`) : [],
       ...toWorkspace(pc, layout, workspace, tab, pane.title),
-      // the row of a worktree or a workspace leaves that to its tabs
-      ...kind === "agent" ? [{ icon: Bot, label: t.newAgentTab, uses: "tab_new_agent" as const, href: linkToNew(pc, workspace.id) }] : [],
+      // the row of a worktree leaves that to its tabs, but for one that is pinned and so stands by itself
+      ...kind === "agent" || branch || pins.some((one) => one.kind === "workspace" && one.id === workspace.id) ? [{ icon: Bot, label: t.newAgentTab, uses: "tab_new_agent" as const, href: linkToNew(pc, workspace.id) }] : [],
       { icon: Pencil, label: t.renameTab, uses: "tab_rename", act: () => rename(tab) },
       { id: "close tab", icon: X, label: panes > 1 ? words.closePanes(panes) : t.closeTab, uses: "tab_close", ends: true, act: () => layout.close(tab) },
     ] : [];

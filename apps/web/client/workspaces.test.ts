@@ -4,7 +4,7 @@ import type { Workspace } from "../../../packages/wire/v1.ts";
 // it belongs to a browser: what it reads of one while it loads
 Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
 Object.defineProperty(navigator, "language", { value: "en", configurable: true });
-const { branchNote, nameOf, pinnedFirst, tagOf, treeOf } = await import("./workspaces.ts"), { closesAlone } = await import("./screens/closes-alone.ts");
+const { branchNote, nameOf, pinnedFirst, tagOf, treeOf } = await import("./workspaces.ts"), { closesAlone } = await import("./screens/closes-alone.ts"), { sameNamed } = await import("./same-named.ts");
 
 const on = (name: string, repo?: string, linked = false, branch?: string): Workspace => ({ kind: "workspace", id: name, name, panes: [], tabs: [], branch, ...repo ? { repo: { id: repo, linked } } : {} });
 
@@ -45,4 +45,9 @@ it("names a worktree without what was added to its name, and its branch only whe
 it("gives each workspace id a stable theme tag colour", () => {
   expect(tagOf("ovis")).toBe(tagOf("ovis"));
   expect(tagOf("ovis")).toMatch(/^var\(--(?:s-(?:type|meta|string|number)|tag-[0-3])\)$/);
+});
+
+it("has one row for the workspaces of one name on several PCs, where the first of them stands", () => {
+  const all = [["desk", "Homelab"], ["desk", "Ovis"], ["mini", "homelab "], ["mini", "Shop"], ["hatch", "Ovis"]].map(([pc, name]) => ({ pc, workspace: on(name!) }));
+  expect(sameNamed(all, ({ workspace }) => workspace).map(({ key, those }) => [key, ...those.map(({ pc }) => pc)])).toEqual([["homelab", "desk", "mini"], ["ovis", "desk", "hatch"], ["shop", "mini"]]);
 });

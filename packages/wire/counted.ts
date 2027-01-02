@@ -24,7 +24,7 @@ export const PRESSED = [
  */
 export const CONTROLS = {
   // the list of work and of the agents, with what puts them in order
-  list: ["agent", "background", "all_pcs", "fold", "folded_row", "folded_search", "helpers", "manage_pcs", "menu", "new", "page", "pc", "resize", "resize_agents", "waiting", "workspace"],
+  list: ["agent", "background", "all_pcs", "fold", "folded_row", "folded_search", "helpers", "manage_pcs", "menu", "new", "page", "pc", "resize", "resize_agents", "together", "waiting", "workspace"],
   sort: ["activity", "name", "reverse", "state", "waiting", "within", "workspace"],
   // the menus of a workspace, an agent and a PC
   workspace: ["close", "close_group", "delete_worktree", "new_worktree", "open_worktree", "rename"],
