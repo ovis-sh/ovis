@@ -1,5 +1,18 @@
 {
- "question": false,
+ "question": {
+  "text": "The question is out of view in the terminal.",
+  "away": true,
+  "about": null,
+  "options": [
+   {
+    "id": "open-1-shift+left",
+    "label": "Show the question",
+    "detail": null
+   }
+  ],
+  "many": false,
+  "write": false
+ },
  "input": "empty",
  "suggestion": null
 }

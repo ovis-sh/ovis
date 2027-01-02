@@ -1,5 +1,6 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
 import { asProse, type Cell, cells, joined, linesOf, numbered, paragraphs, parted, placed, type Row, showsText, unsaidUnder } from "../screen.ts";
+import { queuedPress, queuedQuestion } from "./queued.ts";
 
 /**
  * Codex puts a dialog in the place of its input line: a title out of a few, what it is about, numbered answers with `›`
@@ -106,7 +107,7 @@ function columns(rows: readonly Row[], pane: number): Asked["options"] | null {
 }
 
 export const question = (screen: Screen): Asked | null | false =>
-  dialogOn(screen)?.asked ?? (asides(screen) ? false : null);
+  dialogOn(screen)?.asked ?? queuedQuestion(screen, asides(screen) ?? 0) ?? (asides(screen) ? false : null);
 
 const DOTS = /[\u2801-\u28ff]/g;
 /** Under its name Codex 0.180 lets dots of Braille drift over a new conversation for a quarter of a minute, also through its input line, which takes words all the while. */
@@ -133,7 +134,7 @@ export function asides(given: Screen): number | null {
 
 export function press(screen: Screen, { options, text, over }: Choice): Press | null {
   const dialog = dialogOn(screen);
-  if (!dialog) return null;
+  if (!dialog) return queuedPress(screen, { options, text, over }, asides(screen) ?? 0);
   const { asked, cursor, write, note, beside, take } = dialog;
   const row = text ? write : asked.options.findIndex(({ id }) => id === options[0]);
   if (row === null || row < 0 || options.length !== (text ? 0 : 1)) return null;

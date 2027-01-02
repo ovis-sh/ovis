@@ -134,7 +134,7 @@ it("shows as the command all that may be it, whatever the agent wrote around it"
 
 it("knows a question that Codex goes on without from a dialog that cannot be read", () => {
   const working = recorded("aside");
-  expect(question(working)).toBe(false);
+  expect(question(working)).toMatchObject({ away: true, options: [{ label: "Show the question" }] });
   expect([working, working.replace("1 question", "12 questions"), recorded("input-idle"), recorded("aside-open")].map(asides)).toEqual([1, 12, 0, null]);
   // the same words in what somebody said, alone and over the real ones
   const quoted = "  ? 3 questions · 18s\n    shift+← to answer\n";

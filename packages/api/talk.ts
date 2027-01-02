@@ -96,7 +96,7 @@ export class Talk {
    * somebody has written into that line. null of an agent of which nobody knows the line. It throws where that cannot be seen just now.
    */
   async views(pane: string): Promise<{ view: boolean; draft?: true } | null> {
-    const look = await this.questions.look(pane);
+    const look = await this.questions.look(pane, true);
     if (!look) throw new Error(`No agent is seen in ${pane}`);
     const holds = line(look);
     return look.agent?.input === undefined ? null : { view: holds === null, ...holds === "draft" && { draft: true as const } };
@@ -148,7 +148,7 @@ export class Talk {
     if (!rests(state) && clearing(agent, screen)) {
       if (last?.from && last.from === conversation && last.done === undefined && last.failed === undefined) last.at = Date.now();
       else {
-        const current = await this.#inNow(pane), look = await this.questions.look(pane);
+        const current = await this.#inNow(pane), look = await this.questions.look(pane, true);
         // carried out meanwhile: `current` may be the new one
         if (!look || !clearing(agent, look.screen)) return HELD;
         if (conversation != null && current && current !== conversation) return { result: "refused", why: "conversation" };
@@ -226,7 +226,7 @@ export class Talk {
             if (target?.program !== undefined && target.program !== found.program) stands = 0;
             target = { program: found.program, conversation };
           }
-          const look = await this.questions.look(pane).catch(() => null);
+          const look = await this.questions.look(pane, true).catch(() => null);
           if (look?.question) return { result: "refused", why: "question" };
           if (look?.agent && given.agent && look.agent.id !== given.agent) return { result: "refused", why: "conversation" };
           const terms = given.term === undefined ? undefined : await this.runtime.read().then(({ panes }) => panes.filter(({ id }) => id === pane).map(({ term }) => term), () => null);
@@ -367,12 +367,12 @@ export class Talk {
         if (!still) continue;
         // it is gone, or its like is asked anew: without our words or ticks. One that only is not drawn over yet stands there while the agent works
         const written = (now: Look): boolean => (Boolean(text) || question.many) && "last" in (now.agent?.press?.(now.screen, { options, text, many: question.many }) ?? {});
-        const { seen, look: next } = await this.#see(pane, (now) => !now?.question || ("shows" in press ? !alike(now.question, question) : now.question.id !== still && (!alike(now.question, question) || (now.state.status === "blocked" && !written(now)))));
+        const { seen, look: next } = await this.#see(pane, (now) => !now?.question || ("shows" in press ? !alike(now.question, question) : now.question.id !== still && (!alike(now.question, question) || (now.state.status === "blocked" && !written(now)))), 2, TAKEN_MS, false);
         // who says no may be asked why before that counts. They have not said it, and may see nothing of that any more, as on a locked phone
         const more = (now: Look | null): string | null | undefined => now?.agent?.asksMore?.(now.screen, question.options.find(({ id }) => id === options[0])?.label ?? ""), key = seen ? more(next) : undefined;
         if (key === undefined) return { result: seen ? "delivered" : "unclear" };
         if (key === null || !await this.#begin(pane, { key }, access)) return { result: "unclear" };
-        return { result: (await this.#see(pane, (now) => more(now) === undefined)).seen ? "delivered" : "unclear" };
+        return { result: (await this.#see(pane, (now) => more(now) === undefined, 2, TAKEN_MS, false)).seen ? "delivered" : "unclear" };
       }
     } catch {
       return last ? { result: "unclear" } : { result: "refused", why: "failed" };
@@ -411,7 +411,7 @@ export class Talk {
       typed = true;
       typed = await this.#begin(pane, input, access);
       if (!typed) return { result: "refused", why: "failed" };
-      const { seen, look: now } = await this.#see(pane, (now) => !stands(now));
+      const { seen, look: now } = await this.#see(pane, (now) => !stands(now), 2, TAKEN_MS, false);
       another = seen && Boolean(now?.question?.screen);
       return { result: seen ? "delivered" : "unclear" };
     } catch {
@@ -572,7 +572,7 @@ export class Talk {
           if (await hasLeft(words)) return { result: "unclear", place };
           // the last look was just now, unless more was read since
           if (conversation === undefined && isInSight(pasted.look!)) break;
-          const now = await this.questions.look(pane);
+          const now = await this.questions.look(pane, true);
           if (!isIt(now)) return await stopped(now);
         }
         return null;
@@ -731,7 +731,7 @@ export class Talk {
           if ((says && says.conversation === was?.conversation && says.model === wanted) || await told() > before) return { result: await still() ? "delivered" : "unclear" };
           read = Date.now();
         }
-        const now = await this.questions.look(pane), press = now && change.press?.(now.screen);
+        const now = await this.questions.look(pane, true), press = now && change.press?.(now.screen);
         // another program, or something else that waits for a person
         if (now?.agent !== agent) return { result: "unclear" };
         if (!now?.question || press) lost = 0; else if (Date.now() - (lost ||= Date.now()) >= DRAWN_MS) break;
@@ -740,7 +740,7 @@ export class Talk {
         if (!press || !("key" in press) || (last && JSON.stringify(last.press) === JSON.stringify(press) && Date.now() - last.at < DRAWN_MS)) continue;
         if (now.question && this.questions.shownFor(now.question.id) < FRESH_MS) continue;
         // the menu may have moved meanwhile
-        const again = await this.questions.look(pane);
+        const again = await this.questions.look(pane, true);
         if (JSON.stringify(again && change.press?.(again.screen)) !== JSON.stringify(press)) continue;
         if (!await still()) return { result: "unclear" };
         last = { press, at: Date.now() };
@@ -748,7 +748,7 @@ export class Talk {
       }
       // what it opened and cannot go on in is closed again
       for (let tries = 0; tries < 3; tries++) {
-        const now = await this.questions.look(pane);
+        const now = await this.questions.look(pane, true);
         if (now?.agent !== agent || !change.press?.(now!.screen) || !await still()) break;
         await this.#press(pane, "esc", access);
         await Bun.sleep(DRAWN_MS / 2);
@@ -836,7 +836,7 @@ export class Talk {
       await this.#press(pane, one!, access);
       for (const next of others) {
         await Bun.sleep(STOP_MS);
-        const now = await this.questions.look(pane);
+        const now = await this.questions.look(pane, true);
         // at rest, and where it asks something by now, that one would do something else
         if (isOver(now) || now?.question || now?.early) break;
         await this.#press(pane, next, access);
@@ -891,15 +891,15 @@ export class Talk {
 
   /** What is there now. A dialog that was answered just now is gone a moment before the status says so. */
   async #look(pane: string): Promise<Look | null> {
-    let look = await this.questions.look(pane);
+    let look = await this.questions.look(pane, true);
     if (look?.early) ({ look } = await this.#see(pane, (now) => !now?.early, 1));
-    return look?.question?.options.length === 0 ? await this.questions.settled(pane) : look;
+    return look?.question?.options.length === 0 ? await this.questions.settled(pane, false, true) : look;
   }
 
   /** Looks until the pane shows what is wanted, twice in a row, as a program that draws itself anew shows anything for a moment. `from`: when that look began. */
-  async #see(pane: string, wanted: (look: Look | null, from: number) => boolean | Promise<boolean>, wantedTimes = 2, ms = TAKEN_MS): Promise<{ seen: boolean; look: Look | null }> {
+  async #see(pane: string, wanted: (look: Look | null, from: number) => boolean | Promise<boolean>, wantedTimes = 2, ms = TAKEN_MS, input = true): Promise<{ seen: boolean; look: Look | null }> {
     for (let looks = 1, times = 0, end = Date.now() + ms; ; looks++) {
-      const from = Date.now(), look = await this.questions.look(pane);
+      const from = Date.now(), look = await this.questions.look(pane, input);
       times = await wanted(look, from) ? times + 1 : 0;
       if (times === wantedTimes) return { seen: true, look };
       if (Date.now() >= end && looks >= LOOKS) return { seen: false, look };

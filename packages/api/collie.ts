@@ -356,11 +356,11 @@ class CollieChats extends Chats {
 class CollieQuestions extends Questions {
   readonly #of: Of;
   constructor(runtime: Runtime, chats: Chats, of: Of) { super(runtime, chats); this.#of = of; }
-  override async look(pane: string): Promise<Look | null> {
+  override async look(pane: string, input?: boolean): Promise<Look | null> {
     const one = this.#of(pane);
-    return one ? { state: one.state, agent: undefined, screen: "", question: one.question } : super.look(pane);
+    return one ? { state: one.state, agent: undefined, screen: "", question: one.question } : super.look(pane, input);
   }
-  override settled(pane: string, known?: boolean): Promise<Look | null> { return this.#of(pane) ? this.look(pane) : super.settled(pane, known); }
+  override settled(pane: string, known?: boolean, input?: boolean): Promise<Look | null> { return this.#of(pane) ? this.look(pane) : super.settled(pane, known, input); }
 }
 
 /** Of a line of which only the beginning went in nobody knows yet whether it will be heard. */

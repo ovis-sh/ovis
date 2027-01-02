@@ -329,6 +329,12 @@ once, when that work's turn ends.
 - Under **More settings**, **Chat → Collapse work** can leave steps visible, group commands or include
   progress messages after a turn ends. **Settings → Browser → Open links in** chooses where links to local web pages open.
 
+Codex's queued follow-up questions offer **Show the question** while it keeps working. This opens
+the question in Codex; the next card shows its actual question and answers, including an answer in
+your own words. Opening it sends no answer and does not submit the chat composer. Ordinary follow-ups
+can still be queued while the question is collapsed. Ovis checks the native queue and its shortcut
+again before opening it.
+
 ### Send a follow-up
 
 While an agent works, type a message and press **Send**. By default, Ovis sends ordinary

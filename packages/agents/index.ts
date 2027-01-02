@@ -73,13 +73,14 @@ export function agentNamed(name: string): { id: string; name: string } {
 /**
  * Whether two readings of a pane are of one question. A program may show only the answer at its pointer whole and end the
  * others with `…`: its words then change with the pointer, and the question does not. Nor does one where the pane got
- * another width, and a line of its Markdown reads as one more point of a list, or as none.
+ * another width, and a line of its Markdown reads as one more point of a list, or as none. What brings one that is out of
+ * view there goes by its id: that says which key the program takes for it by now.
  */
 export function sameQuestion(one: Asked, other: Asked): boolean {
   const same = (a: string | null, b: string | null): boolean => a === b || (a !== null && b !== null && (begins(a, b) || begins(b, a)));
   const flat = (text: string | null): string | null | undefined => one.prose && other.prose ? text?.replace(/\s+/g, " ") : text;
   return flat(one.text) === flat(other.text) && flat(one.about) === flat(other.about) && one.command === other.command && (one.place ?? other.place) === (other.place ?? one.place) && (one.many === other.many || (other.writing === true && !one.writing && one.write)) && one.write === other.write && one.options.length === other.options.length
-    && one.options.every(({ label, detail }, at) => same(label, other.options[at]!.label) && same(detail, other.options[at]!.detail));
+    && one.options.every(({ id, label, detail }, at) => (!one.away || id === other.options[at]!.id) && same(label, other.options[at]!.label) && same(detail, other.options[at]!.detail));
 }
 
 /** Whether `cut` was cut, and is the beginning of `text`. */

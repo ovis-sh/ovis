@@ -1,5 +1,23 @@
 {
- "question": null,
+ "question": {
+  "text": "Which page do you like better?",
+  "about": null,
+  "place": "1/2",
+  "many": false,
+  "write": true,
+  "options": [
+   {
+    "id": "1",
+    "label": "The one with big photos",
+    "detail": null
+   },
+   {
+    "id": "2",
+    "label": "The one with the menu first",
+    "detail": null
+   }
+  ]
+ },
  "input": null,
  "suggestion": null
 }

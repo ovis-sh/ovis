@@ -227,7 +227,7 @@ it("tells an agent as working that the runtime calls blocked for a question it g
   const panes = [{ ...reading.panes[0]!, agent: { id: "codex", name: "Codex" }, status: "blocked" as const }];
   const list = new List({ ...fake({ reading: { ...reading, panes } }), state: async () => ({ agent: "codex", status: "blocked", mark: "1", since: null }), running: async () => ({ folder: "/", session: null, processes: [] }), history: async () => "", screen: async () => screen }, "desk");
   await list.refresh();
-  expect(list.all()).toMatchObject({ entities: [{ kind: "pc" }, { kind: "workspace" }, { kind: "tab" }, { kind: "pane", status: "working", asks: 1 }] });
+  expect(list.all()).toMatchObject({ entities: [{ kind: "pc" }, { kind: "workspace" }, { kind: "tab" }, { kind: "pane", status: "working", asks: 1 }, { kind: "question", away: true }] });
 });
 
 it("asks nobody anything for an agent that the runtime calls blocked and whose line for messages is there, but not for long where nothing says why", async () => {

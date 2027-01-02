@@ -145,8 +145,8 @@ export class Questions {
 
   constructor(private readonly runtime: Runtime, private readonly chats: Chats) {}
 
-  /** null for a pane without an agent, or where that one asks something and has the terminal no more. Fails where the status never rests long enough to read a screen. */
-  async look(pane: string): Promise<Look | null> {
+  /** null for a pane without an agent, or where that one asks something and has the terminal no more. `input` leaves a collapsed nonblocking question beside the main composer. Fails where the status never rests long enough to read a screen. */
+  async look(pane: string, input = false): Promise<Look | null> {
     for (let tries = 0; tries < 10; tries++) {
       const state = await this.runtime.state(pane);
       if (!state) return this.stopped.delete(pane), null;
@@ -154,7 +154,7 @@ export class Questions {
       if (form) return this.stopped.delete(pane), { state, agent, screen: "", form, question: legibly(this.#question(pane, { ...form, ends: undefined }, form.asked)) };
       let screen = await this.runtime.screen(pane);
       const dialog = agent?.question?.(screen), replyTo = !dialog && agent?.replyTo?.(screen);
-      const shown = replyTo ? false : dialog, last = this.#last.get(pane), had = last !== undefined && last.until > 0;
+      const shown = replyTo || (input && dialog && dialog.away && agent?.asides?.(screen)) ? false : dialog, last = this.#last.get(pane), had = last !== undefined && last.until > 0;
       // no answer to a question in the agent's own words allows anything: for herdr one that reads the same may have it, unless it had one. One that nobody can read may be to allow
       // something, and the next one look the same: herdr calls its agent blocked at both
       const any = this.writing.has(pane) || (this.runtime.kind === "herdr" && last?.id !== undefined && state.status !== "working" && (last.asked.prose === true || (isUnread(last.asked) && !(last.status === "blocked" && state.status === "blocked"))));
@@ -212,9 +212,9 @@ export class Questions {
    * The same, but given a moment while the screen and the status do not agree: programs tell and draw one a little after
    * the other. `known`: nothing asked there at the last look either, though the runtime called it blocked.
    */
-  async settled(pane: string, known = false): Promise<Look | null> {
+  async settled(pane: string, known = false, input = false): Promise<Look | null> {
     for (let looks = 1; ; looks++) {
-      const look = await this.look(pane);
+      const look = await this.look(pane, input);
       if (!look?.agent?.question || look.form || looks === 5) return look;
       const { question, state: { status } } = look;
       // no question is believed at the second look: a program that draws itself anew shows none for a moment
