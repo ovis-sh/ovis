@@ -91,7 +91,7 @@ it("the same question is read over whatever status line somebody has Antigravity
   }), { examples: ["Gemini 4 Neon (High) · Auto · ctx 26% · 5h 4% · 7d 3% · bilby", "READY | Gemini 4 Argon (Medium) | 1.0% | git", "Gemini 4 Neon | 82%", "Hindsight", "Gemini 4 Neon · high · 0.12 $", "~/shop · main ❯", "C# · issue #"].map((own) => ["1.5.19-command-review.txt", [[own], "", ""], false]) });
 });
 
-it("a dialog of Antigravity's is read and answered the same whether its keys are written with capitals or without, and in several rows where it is an approval (#PRNUM)", () => {
+it("a dialog of Antigravity's is read and answered the same whether its keys are written with capitals or without, and in several rows where it is an approval (#9023)", () => {
   // `keys`: where its keys stand, and how many rows they take. A key that a narrow pane cuts is left out: nobody draws the half of one in a row of its own
   const dialogs = recordings().filter(({ agent, file }) => agent === agy && /\.(?:txt|ansi)$/.test(file)).flatMap(({ file }) => {
     const screen = readFileSync(file, "utf8").trimEnd(), rows = screen.split("\n"), lines = linesOf(screen), pane = Math.max(...lines.map((line) => Bun.stringWidth(line)));
@@ -159,7 +159,7 @@ function drawn({ said, keeps, wide, works, between, cuts, runs, edits }: { said:
 }
 
 const words = fc.string({ minLength: 1, maxLength: 160 }).map((text) => text.replace(/\s+/g, " ").trim()).filter(Boolean);
-it("tells of the messages that Antigravity keeps until its turn or its jobs are over, whatever they say and however narrow it is, and of none where it keeps none (#5657, #PRNUM)", () => {
+it("tells of the messages that Antigravity keeps until its turn or its jobs are over, whatever they say and however narrow it is, and of none where it keeps none (#5657, #9023)", () => {
   const one = { said: [], keeps: ["Then push it"], wide: 120, works: false, between: false, cuts: "", runs: 0, edits: EDITS[0]! };
   fc.assert(fc.property(fc.record({
     said: fc.array(fc.oneof(words, fc.constantFrom("▸ Thought for 8s, 310 tokens", `▸ Say it twice${NOW}`, ...EDITS)), { maxLength: 3 }),
