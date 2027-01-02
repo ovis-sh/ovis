@@ -124,7 +124,7 @@ export function promptTailIsActive(prompt: ParsedPrompt, screen: string): boolea
     // 0.177.4 added the quit chord to startup folder trust, not to tool approvals or the update menu.
     if (prompt.title === "Trust this folder?" && prompt.menuLabels.length === 2 && prompt.menuLabels[0] === "Trust and continue"
       && /^(?:Back to Agent Command Center$|Go back to\s+\S)/i.test(prompt.menuLabels[1] ?? "")
-      && ends(/^enter\s+continue\s*·\s*esc\s+back\s*·\s*\^c\s+quit$/i)) return true;
+      && ends(/^enter\s+continue\s*·\s*esc\s+back\s*·\s*[\^⌃]c\s+quit$/i)) return true;
     return ends(/press enter to confirm|esc to cancel|enter continue\s*·\s*esc (?:back|quit)$|^(?:[›>❯]\s*)?\d+\.\s+(?:No|Reject|Cancel|Deny)\b/i);
   }
   // the panel (with 18.13's composer under it), or the older Approve/Deny menu's rows

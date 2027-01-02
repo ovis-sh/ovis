@@ -2,7 +2,9 @@ import { describe, expect, it } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { codexOwnScreenOpen } from "./codex.ts";
-import { codexChatInFront, codexColumnsOf, SIDE_FOOTER } from "./codex-side-chat.ts";
+import { codexColumns } from "../agents/codex/codex-display-screen.ts";
+import { codexDisplayStatus, SHORTCUTS } from "../agents/codex/codex-display-status.ts";
+import { codexChatInFront, codexColumnsOf, codexSidebarVisible, SIDE_FOOTER } from "./codex-side-chat.ts";
 import { boxOnScreen } from "./own-box.ts";
 
 const FIXTURES = join(import.meta.dir, "../fixtures"), box = boxOnScreen("codex")!;
@@ -60,7 +62,19 @@ describe("Codex with a Side Chat open", () => {
 
   it("is one column without a Side Chat, a quoted one included", () => {
     for (const screen of ["› hello\n\n  model · ~/work", "• it draws\n │ Side chat  ×     +\n\n› look at this ctrl+/ for side\n\n  model · ~/work",
-      "› Explain │ Ask a follow-up question\n\n  model · ~/work", "› why this:\n       │ Side chat  ×     +\n  ›    │› Ask a follow-up question\n  a · ^/ for side │\n\n  model · ~/work"]) expect(codexColumnsOf(screen)).toEqual({ main: screen, side: "", front: "main" });
+      "› Explain │ Ask a follow-up question\n\n  model · ~/work", "› why this:\n       │ Side chat  ×     +\n  ›    │› Ask a follow-up question\n  a · ^/ for side │\n\n  model · ~/work",
+      "› why this:\n       │ Side chat  ×     +\n  ›    │› Ask a follow-up question\n  a · ⌃/ for side │\n\n  model · ~/work"]) {
+      expect(codexColumnsOf(screen)).toEqual({ main: screen, side: "", front: "main" });
+      expect(codexSidebarVisible(screen)).toBe(false);
+    }
+  });
+
+  it("reads the macOS ⌃ shortcut on a main-focused split the same way as ^", () => {
+    expect(SHORTCUTS.test("← for agents · ? for shortcuts · ⌃/ for side")).toBe(true);
+    const screen = readFileSync(join(FIXTURES, "codex-btw-main-0.179.0.txt"), "utf8").trimEnd();
+    const mac = screen.replaceAll("^/ for side", "⌃/ for side");
+    expect(codexColumnsOf(mac).front).toBe("main");
+    expect(codexDisplayStatus(mac, codexColumns(mac))?.focus).toBe("main");
   });
 
   it("tells nothing of the two columns Codex drew before 0.171, without tabs", () => {
@@ -92,6 +106,7 @@ describe("Codex with a Side Chat open", () => {
     // from its program: "main" and "parent" with these
     for (const state of ["needs input", "needs approval", "failed", "closed", "finished"]) {
       expect(SIDE_FOOTER.test(`Side from main thread · main ${state} · ^/ to switch · ^c to archive`)).toBe(true);
+      expect(SIDE_FOOTER.test(`Side from main thread · main ${state} · ⌃/ to switch · ⌃c to archive`)).toBe(true);
     }
   });
 

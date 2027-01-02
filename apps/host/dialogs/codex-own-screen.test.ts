@@ -59,6 +59,7 @@ describe("codexOwnScreenOpen", () => {
       // hyphen its keymap and config write a chord with
       "  ctrl+j select · q back",
       "  enter select · ^q back",
+      "  enter select · ⌃q back",
       "  enter select · alt+x back",
       "  enter select · ctrl-g back",
       "  space toggle · enter save · alt-x save/close",
@@ -72,6 +73,7 @@ describe("codexOwnScreenOpen", () => {
       // 0.167: items apart by spaces alone, two rows of keys, a key that does two things, wrapped inside its words
       "  ? help  esc back  ↑/↓ move  enter open  n new",
       " enter resume   esc exit   ^c exit   tab focus   ←/→ option\n ^o comfy   ^t preview   ^e exp   ↑/↓ browse",
+      " enter resume   esc exit   ⌃c exit   tab focus   ←/→ option\n ⌃o comfy   ⌃t preview   ⌃e exp   ↑/↓ browse",
       "  space toggle · enter save · esc save/close",
       "  space toggle · enter save · esc save/\n  close",
       "  left/right group · enter edit shortcut · * custom · - unbound · esc close",

@@ -972,8 +972,14 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     expect(answerKeys(trust!, { option_index: 0 })).toEqual([{ keys: ["enter"] }]);
   });
 
-  test.each([CODEX_STARTUP_TRUST, CODEX_STARTUP_TRUST.replace("Back to Agent Command Center", "Go back to Agent Command Center")
-    .replace("esc back · ^c quit", "esc back\n  · ^C quit")])("recognizes the Codex 0.177.4 trust footer and no stale copy", (screen) => {
+  test.each([
+    CODEX_STARTUP_TRUST,
+    CODEX_STARTUP_TRUST.replace("^c quit", "⌃c quit"),
+    CODEX_STARTUP_TRUST.replace("Back to Agent Command Center", "Go back to Agent Command Center")
+      .replace("esc back · ^c quit", "esc back\n  · ^C quit"),
+    CODEX_STARTUP_TRUST.replace("Back to Agent Command Center", "Go back to Agent Command Center")
+      .replace("esc back · ^c quit", "esc back\n  · ⌃C quit"),
+  ])("recognizes the Codex 0.177.4 trust footer and no stale copy", (screen) => {
     const trust = parseInteractivePrompt("codex", screen);
     expect(trust).toMatchObject({ kind: "approval", title: "Trust this folder?" });
     expect(waitingKindOf(trust!)).toBe("permission");
