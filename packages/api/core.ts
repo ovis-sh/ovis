@@ -231,8 +231,8 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
   };
   const single = async (terminal: string) => Single.parse(await ask("terminal.get", { terminal }));
   const attached = async (pane: string, write?: Parameters<typeof attach>[2]) => attach(socket, { ...await single(pane), address: placeOf(pane) }, write);
-  const exec: NonNullable<Runtime["exec"]> = async (argv) => {
-    const { code = null, stdout, timed_out, truncated } = Ran.parse(await ask("machine.exec", { argv, env: { LC_ALL: "C" }, timeout: EXEC_SECONDS }));
+  const exec: NonNullable<Runtime["exec"]> = async (argv, input) => {
+    const { code = null, stdout, timed_out, truncated } = Ran.parse(await ask("machine.exec", { argv, ...input !== undefined && { input: Buffer.from(input).toString("base64") }, env: { LC_ALL: "C" }, timeout: EXEC_SECONDS }));
     if (timed_out) throw new Refusal("machine.exec: that machine took too long", "timeout");
     return { code, out: Buffer.from(stdout, "base64"), cut: truncated };
   };

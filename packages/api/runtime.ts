@@ -89,8 +89,8 @@ export interface Runtime {
   readonly console?: true;
   /** The name of the other machine its programs run on: no folder, no record and no process it names is one of this PC. */
   readonly elsewhere?: string;
-  /** Runs a program on that machine, as its person, and answers how it ended and what it said, `cut` where that was too much. */
-  readonly exec?: (argv: readonly string[]) => Promise<{ code: number | null; out: Buffer; cut: boolean }>;
+  /** Runs a program on that machine, as its person, and answers how it ended and what it said, `cut` where that was too much. It reads `input`; its `argv` everybody there can see. */
+  readonly exec?: (argv: readonly string[], input?: string) => Promise<{ code: number | null; out: Buffer; cut: boolean }>;
   /** Puts a file beside a pane on that machine, and answers its path there. */
   readonly put?: (pane: string, name: string, file: Uint8Array, access?: AbortSignal) => Promise<string>;
   read(): Promise<Reading>;

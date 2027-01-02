@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Asked, MOST_AT_ONCE, type Told } from "../../packages/wire/read-file.ts";
+import { type Asked, type AskedChat, MOST_AT_ONCE, type Told } from "../../packages/wire/read-file.ts";
 import { env, machineProfile, origin } from "./plugin-context.ts";
 import { bridgeAnswer, health, ownerFetch, serverDoor } from "./plugin-server.ts";
 
@@ -11,22 +12,9 @@ import { bridgeAnswer, health, ownerFetch, serverDoor } from "./plugin-server.ts
  * `ovis read-file` (packages/wire/read-file.ts): the Ovis of another PC runs it here, through herdr-core, as the person whose
  * herdr-core that is. No command that somebody types. It reads `/v1/files` and nothing else, and only from that person's Ovis.
  */
-export async function readFileCommand(args: readonly string[]): Promise<number> {
-  // by 1 the launcher says that there is no Ovis, and by 2 an older one that it does not know the word
-  try { return await readFrom(JSON.parse(args[0] ?? "") as Asked); } catch (error) {
-    process.stderr.write(`ovis read-file: ${error instanceof Error ? error.message : String(error)}\n`);
-    return 3;
-  }
-}
-
-async function readFrom({ query, range, known, skip }: Asked): Promise<number> {
-  // one whose herdr is gone says that it is not well, and gives its files all the same
-  if (!await health() && !machineProfile && await bridgeAnswer(origin) === "stranger") return await tell({ off: true });
-  const token = env["OVIS_TOKEN"] ?? "";
-  const answer = await askOwn(`/v1/files?${new URLSearchParams(query)}`, {
-    headers: { "accept-encoding": "identity", ...range !== undefined && { range }, ...known !== undefined && { "if-none-match": known }, ...token !== "" && { authorization: `Bearer ${token}` } },
-    redirect: "error", signal: AbortSignal.timeout(15_000),
-  });
+export const readFileCommand = (args: readonly string[]): Promise<number> => reads("read-file", async () => {
+  const { query, range, known, skip } = JSON.parse(args[0] ?? "") as Asked;
+  const answer = await askHere(`/v1/files?${new URLSearchParams(query)}`, { headers: { ...range !== undefined && { range }, ...known !== undefined && { "if-none-match": known } } });
   if (answer === null) return await tell({ off: true });
   const parts: Uint8Array[] = [];
   let left = skip, size = 0;
@@ -38,6 +26,45 @@ async function readFrom({ query, range, known, skip }: Asked): Promise<number> {
     if (size > MOST_AT_ONCE) break;
   }
   return await tell({ status: answer.status, headers: Object.fromEntries(answer.headers), more: size > MOST_AT_ONCE }, Buffer.concat(parts).subarray(0, MOST_AT_ONCE));
+});
+
+/** `ovis read-chat`: the same for what is said in one of this person's terminals. It reads that and nothing else, and for once: nobody here looks on. */
+export const readChatCommand = (): Promise<number> => reads("read-chat", async () => {
+  const { pane, entry, n, query, skip, left } = JSON.parse(await Bun.stdin.text()) as AskedChat, asked = new URLSearchParams(query);
+  // as a part of the address `.` and `..` would lead to another one
+  if ([pane, entry].some((part) => part !== undefined && /^\.{0,2}$/.test(part)) || (n !== undefined && (entry === undefined || !Number.isSafeInteger(n) || n < 0))) throw new Error("this is no conversation");
+  asked.set("once", "");
+  const path = `/v1/panes/${encodeURIComponent(pane)}/chat`, within = [entry, n].filter((part) => part !== undefined).map((part) => `/${encodeURIComponent(part)}`).join("");
+  const answer = left ? await askHere(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(left) }) : await askHere(`${path}${within}?${asked}`, {});
+  if (answer === null) return await tell({ off: true });
+  // unlike a file it has no tag that tells that its parts belong together: it is read whole each time, and given one
+  const { whole, clock } = answer.ok && entry === undefined && !left ? withoutClock(await answer.text()) : { whole: await answer.bytes() }, headers = { ...Object.fromEntries(answer.headers), etag: `"${createHash("sha256").update(whole).digest("hex")}"` };
+  return await tell({ status: answer.status, headers, more: whole.length > skip + MOST_AT_ONCE, clock }, whole.subarray(skip, skip + MOST_AT_ONCE));
+});
+
+/** A chat, and beside it what the clock said: with that in it no two answers would be the same. */
+export function withoutClock(said: string): { whole: Buffer; clock?: number | undefined } {
+  const { clock, ...chat } = JSON.parse(said) as { clock?: number };
+  return { whole: Buffer.from(JSON.stringify(chat)), clock };
+}
+
+/** By 1 the launcher says that there is no Ovis, and by 2 an older one that it does not know the word. */
+async function reads(word: string, read: () => Promise<number>): Promise<number> {
+  try { return await read(); } catch (error) {
+    process.stderr.write(`ovis ${word}: ${error instanceof Error ? error.message : String(error)}\n`);
+    return 3;
+  }
+}
+
+/** What the Ovis here answers; null where none runs that is this person's. */
+async function askHere(path: string, { headers, ...init }: { method?: string; headers?: Record<string, string>; body?: string }): Promise<Response | null> {
+  // one whose herdr is gone says that it is not well, and gives its files all the same
+  if (!await health() && !machineProfile && await bridgeAnswer(origin) === "stranger") return null;
+  const token = env["OVIS_TOKEN"] ?? "";
+  return await askOwn(path, {
+    ...init, headers: { "accept-encoding": "identity", ...headers, ...token !== "" && { authorization: `Bearer ${token}` } },
+    redirect: "error", signal: AbortSignal.timeout(15_000),
+  });
 }
 
 async function tell(told: Told, bytes: Uint8Array = new Uint8Array()): Promise<number> {

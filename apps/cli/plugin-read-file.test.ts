@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createNext } from "../../packages/api/index.ts";
 import type { Runtime } from "../../packages/api/runtime.ts";
 import { MOST_AT_ONCE } from "../../packages/wire/read-file.ts";
-import { heldBy } from "./plugin-read-file.ts";
+import { heldBy, withoutClock } from "./plugin-read-file.ts";
 
 /** Another machine: its person's folder, the `ovis` command there, and the Ovis that runs there. */
 const root = realpathSync(mkdtempSync(join(tmpdir(), "read-file-"))), shop = join(root, "shop"), records = join(root, "records");
@@ -21,9 +21,9 @@ const serve = (at: { port: number; hostname: string } | { unix: string } = { por
   } });
 };
 let port = 0;
-const exec: NonNullable<Runtime["exec"]> = async ([program, ...args]) => {
+const exec: NonNullable<Runtime["exec"]> = async ([program, ...args], input) => {
   const { HOME: _, ...env } = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:OVIS|HERDR|PORT$|HOST$)/.test(name)));
-  const child = Bun.spawn([program!, ...args], { env: { ...env, HOME: root, PORT: String(port), OVIS_TOKEN: token, ...more }, cwd: root, stdout: "pipe", stderr: "ignore" });
+  const child = Bun.spawn([program!, ...args], { env: { ...env, HOME: root, PORT: String(port), OVIS_TOKEN: token, ...more }, cwd: root, stdin: new Blob([input ?? ""]), stdout: "pipe", stderr: "ignore" });
   const out = Buffer.from(await new Response(child.stdout).arrayBuffer());
   return { code: await child.exited, out, cut: false };
 };
@@ -68,6 +68,28 @@ it.skipIf(process.platform === "win32")("brings a file that is longer than one a
   writeFileSync(join(shop, "page.html"), '<img src="film.png">');
   expect(await (await get({ path: "page.html", page: "" })).text()).toBe(`<img src="data:image/png;base64,${bytes.toString("base64")}">`);
 }, 60_000);
+
+it.skipIf(process.platform === "win32")("reads what is said in a terminal of another machine as the Ovis there does, and no other address", async () => {
+  const chat = async (asked: object): Promise<{ code: number | null; status?: number }> => {
+    const { code, out } = await exec([join(root, ".local/bin/ovis"), "read-chat"], JSON.stringify({ query: "", skip: 0, ...asked }));
+    return code === 0 ? { code, status: (JSON.parse(out.toString().split("\n")[0]!) as { status: number }).status } : { code };
+  };
+  // this machine has no such terminal, which its Ovis says itself
+  expect(await chat({ pane: "t1" })).toEqual({ code: 0, status: 404 });
+  // each part names the whole answer, so that no two answers are put together
+  const parts = await Promise.all([0, 5].map(async (skip) => (await exec([join(root, ".local/bin/ovis"), "read-chat"], JSON.stringify({ pane: "t1", query: "", skip }))).out.toString()));
+  const [all, end] = parts.map((part) => part.slice(part.indexOf("\n") + 1)), tag = `"${new Bun.CryptoHasher("sha256").update(all!).digest("hex")}"`;
+  expect([parts.map((part) => (JSON.parse(part.split("\n")[0]!) as { headers: Record<string, string> }).headers["etag"]), end]).toEqual([[tag, tag], all!.slice(5)]);
+  // nor can it say of one that it is still in a conversation
+  const { out } = await exec([join(root, ".local/bin/ovis"), "read-chat"], JSON.stringify({ pane: "t1", query: "", skip: 0, left: { conversation: "c1", said: "" } }));
+  expect(out.toString().split("\n")[1]).toBe('{"left":true}');
+  expect(await Promise.all([{ pane: ".." }, { pane: "" }, { pane: "t1", entry: ".." }, { pane: "t1", n: 0 }, { pane: "t1", entry: "e", n: "../../files" }].map(chat))).toEqual(Array(5).fill({ code: 3 }));
+}, 60_000);
+
+it("gives the parts of a chat one tag whenever each is asked for, and the time beside them", () => {
+  const [one, other] = [1_000, 2_000].map((clock) => withoutClock(JSON.stringify({ from: "record", entries: [], clock })));
+  expect([one!.whole.toString(), one!.whole.equals(other!.whole), one!.clock, other!.clock]).toEqual(['{"from":"record","entries":[]}', true, 1_000, 2_000]);
+});
 
 it("knows whose the other end of its own connection is, and not of another one to that port", () => {
   const row = (local: string, remote: string, state: string, uid: number, inode = 1234): string => `   0: 0100007F:${local} 0100007F:${remote} ${state} 00000000:00000000 00:00000000 00000000  ${uid}        0 ${inode} 1 0 100 0 0 10 0`;

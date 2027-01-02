@@ -10,6 +10,7 @@ import type { GoesOn } from "../agents/work.ts";
 import { type Chat, type Detail, type Entry, type Finds, isWord, limitIn, type Runs, type Task, type Work } from "../wire/v1.ts";
 import { belongs, standsIn, without } from "./belongs.ts";
 import { besideFiles } from "./names.ts";
+import { ChatsThere } from "./chats-there.ts";
 import type { AgyDisplay, Running, Runtime } from "./runtime.ts";
 import { search } from "./search.ts";
 import { type Shows, type Whole, wholeIn, wordingIn } from "./whole.ts";
@@ -79,7 +80,8 @@ export class Chats {
   /** By pane, what was sent from here last. It is on the screen before it is in the record. */
   readonly sent = new Map<string, { text: string; at: number }>();
 
-  constructor(private readonly runtime: Runtime) {}
+  /** `there`: the chats of the other machine that the runtime is of, by the Ovis that runs there. */
+  constructor(private readonly runtime: Runtime, private readonly there = runtime.elsewhere && runtime.exec ? new ChatsThere(runtime.exec) : undefined) {}
 
   /** `said`: words of ours in the input. Before an action, use `fresh` to
    * bypass cached lock answers. A display ID can veto an action, and grants
@@ -283,6 +285,8 @@ export class Chats {
 
   async read(pane: string, { conversation, before, after, once }: From = {}): Promise<Chat> {
     if (!once) this.#watch(pane);
+    const read = await this.there?.chat(pane, { conversation, before, after });
+    if (read) return read;
     const { terminal, agent, unsaid, begun, held, chat: selected, ...found } = await this.find(pane), chat = found.disputed ? null : selected, end = endOf(terminal), later = this.later.get(pane);
     if (!chat?.sure && !unsaid && agent === agy && !agent.isBeside?.(terminal)) {
       const evidence = await this.#agyEvidence(pane);
@@ -380,6 +384,7 @@ export class Chats {
   /** What a helper of the pane's agent says, that it started as this task; null where the agent has none of it. */
   async helper(pane: string, id: string, from: From): Promise<Chat | null> {
     this.#watch(pane);
+    if (this.there) return await this.there.read(pane, { helper: id, conversation: from.conversation, before: from.before, after: from.after });
     const { processes, chat } = await this.find(pane), record = chat?.sure && await chat.records.helper?.(chat.record, id);
     if (!chat || !record) return null;
     const { runs: _runs, ...told } = await page(chat.records, record, nameOf(record), from), task = (await this.#tasksOf(pane, processes, chat)).find((task) => task.id === id);
@@ -402,6 +407,8 @@ export class Chats {
   /** A reader overtaking this check matters only if it found something else.
    * A terminal-only action names no record: its target is the pane's process. */
   async hasLeft(pane: string, conversation?: string | null, said = "", check: { stopping?: true; program?: string | undefined } = {}): Promise<boolean> {
+    // where nobody there can tell, nothing goes into a terminal that may show another one by now
+    if (this.there && (conversation || (conversation === null && this.there.isRecord(pane)))) return await this.there.hasLeft(pane, { conversation, said, ...check }).catch(() => true);
     const before = this.#known.get(pane);
     // An unnamed action on an unproven pane follows the terminal's ordinary
     // path. A prior proof still protects an unnamed action from a switch.
@@ -596,6 +603,7 @@ export class Chats {
 
   /** All of one entry; null where the pane is in another conversation by now. */
   async detail(pane: string, conversation: string, entry: string, helper?: string): Promise<Detail | null> {
+    if (this.there) return await this.there.detail(pane, entry, { conversation, helper });
     const shown = await this.#shown(pane, conversation, helper);
     if (!shown) return helper === undefined ? this.#agyDisplay(pane, (records, record, name) =>
       conversation === name ? records.detail(record, entry) : Promise.resolve(null)) : null;
@@ -605,6 +613,7 @@ export class Chats {
 
   /** One picture of an entry; null where there is none, or the pane is in another conversation by now. */
   async picture(pane: string, conversation: string, entry: string, n: number, helper?: string): Promise<Picture | null> {
+    if (this.there) return await this.there.picture(pane, entry, n, { conversation, helper });
     const shown = await this.#shown(pane, conversation, helper);
     if (!shown) return helper === undefined ? this.#agyDisplay(pane, async (records, record, name) =>
       conversation === name ? await records.picture!(record, entry, n) : null) : null;
@@ -635,11 +644,14 @@ export class Chats {
   /** By pane, what changes with its chat, for those of `panes` whose chat was read last; what is known of others is dropped. */
   async marks(panes: readonly string[]): Promise<Map<string, string>> {
     for (const known of [this.#known, this.#borne, this.#still, this.#ends, this.#starts, this.#pages, this.#agyPages]) for (const pane of known.keys()) if (!panes.includes(pane)) known.delete(pane);
+    this.there?.keep(panes);
     const marks = await Promise.all(this.#watched.filter((pane) => panes.includes(pane)).map(async (pane) => {
       // a pane that ends just now has none
       const mark = await this.find(pane).then(async ({ terminal, agent, program, begun, unsaid, chat, disputed, held }) => {
         // Even a motionless terminal needs an update when the grace period ends.
         if (held && this.#pages.get(pane)?.conversation === held) return `held.${held}`;
+        const read = this.there?.mark(pane, agent?.steady?.(terminal) ?? terminal);
+        if (read) return read;
         if (!chat?.sure && !unsaid && agent === agy && !agent.isBeside?.(terminal)) {
           const evidence = await this.#agyEvidence(pane), prior = this.#agyPages.get(pane);
           if (prior && !sameAgyDisplay(prior.evidence, evidence)) this.#agyPages.delete(pane);
@@ -647,7 +659,7 @@ export class Chats {
           const display = evidence && await this.#agyDisplay(pane, async (records, record, name) => `${name}.${await records.mark(record)}`, evidence);
           if (display) return display;
         } else this.#agyPages.delete(pane);
-        return chat && !disputed ? [chat.conversation, await chat.records.mark(chat.record), this.later.get(pane)?.at, agent?.staysPut?.(endOf(terminal)), agent?.readsNow?.(endOf(terminal), ["Bash"]), clearing(agent, endOf(terminal)), ...agent?.models ? [program] : [], JSON.stringify(ran(agent, terminal))].join(".") : [Bun.hash(terminal).toString(36), ...begun === undefined ? [] : [begun], ...agent?.models ? [program] : []].join(".");
+        return chat && !disputed ? [chat.conversation, await chat.records.mark(chat.record), this.later.get(pane)?.at, agent?.staysPut?.(endOf(terminal)), agent?.readsNow?.(endOf(terminal), ["Bash"]), clearing(agent, endOf(terminal)), ...agent?.models ? [program] : [], JSON.stringify(ran(agent, terminal))].join(".") : [Bun.hash(terminal).toString(36), ...begun === undefined ? [] : [begun], ...agent?.models ? [program] : []].join(".") + (this.there?.tries(pane) ?? "");
       }).catch(() => null);
       return mark === null ? [] : [[pane, mark] as const];
     }));

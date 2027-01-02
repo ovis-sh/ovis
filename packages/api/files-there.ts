@@ -6,9 +6,9 @@ import type { Until } from "./index.ts";
 import type { Runtime } from "./runtime.ts";
 
 /** The `ovis` that the installer put there comes first: another program may have that name. 127: there is none. */
-const OVIS = `o=$HOME/.local/bin/ovis
+export const OVIS = `o=$HOME/.local/bin/ovis
 [ -x "$o" ] || o=$(command -v ovis) || exit 127
-exec "$o" read-file "$1"`;
+exec "$o" "$1" "$2"`;
 /** What it may say of a file. That machine is another one than this: nothing it answers becomes a page of this origin. */
 const SAID = ["content-disposition", "content-range", "accept-ranges"];
 const TYPES = /^(?:(?:image|audio|video)\/[\w.+-]+|application\/(?:pdf|json|octet-stream)|text\/plain)(?:;|$)/;
@@ -49,7 +49,7 @@ export class FilesThere {
   }
 
   async #ask(asked: Asked): Promise<Part> {
-    const { code, out, cut } = await this.exec(["/bin/sh", "-c", OVIS, "ovis", JSON.stringify(asked)]).catch((error: unknown) => {
+    const { code, out, cut } = await this.exec(["/bin/sh", "-c", OVIS, "ovis", "read-file", JSON.stringify(asked)]).catch((error: unknown) => {
       if (error instanceof Refusal && /^(?:unavailable|closed|machine_unknown|timeout|unsure|not_running)$/.test(error.kind ?? "")) throw new Refused(503, "machine_unavailable", "herdr-core does not reach that machine now");
       // Windows has no such shell
       if (error instanceof Refusal && error.kind === "spawn_failed") throw new Refused(404, "elsewhere", "The files of that machine cannot be read from here");

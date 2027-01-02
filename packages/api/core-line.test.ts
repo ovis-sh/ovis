@@ -80,3 +80,9 @@ it("tells whose programs end with the last login, and when all did at once: aske
   const { logout, lost } = await core(socket, undefined, { name: "lab", id: "m1" }).read();
   expect([logout, lost]).toEqual([{ user: "lab" }, undefined]);
 });
+
+it("hands a program of another machine its input as herdr-core takes it", async () => {
+  const { socket, calls } = hub({ "machine.exec": { code: 0, stdout: Buffer.from("né").toString("base64"), stderr: "", timed_out: false, truncated: false } });
+  const ran = await core(socket, undefined, { name: "lab", id: "m1" }).exec!(["cat"], "né");
+  expect([ran.out.toString(), calls.map(({ params }) => [params["argv"], params["input"], params["on"]])]).toEqual(["né", [[["cat"], Buffer.from("né").toString("base64"), "m1"]]]);
+});

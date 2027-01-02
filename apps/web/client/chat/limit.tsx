@@ -75,7 +75,7 @@ export function Limit({ note: { id, text, at }, opens }: { note: Extract<Entry, 
       <p className="font-semibold text-strong">{t.limit}</p>
       {/* the time left goes on, which nobody wants to hear each minute */}
       <p className="mt-0.5 text-sm break-words whitespace-pre-wrap text-dim tabular-nums"><span role="status">{said}</span>{is === "ahead" && <span aria-hidden="true">{WORDS.left(until(opens!, now))}</span>}</p>
-      {ways && is !== "untold" && <div className="mt-3 flex flex-wrap gap-2">
+      {ways && is !== "untold" && (is === "over" || !view.there) && <div className="mt-3 flex flex-wrap gap-2">
         {is === "kept" ? button("limit_cancel", OTHER, WORDS.cancel, off) : is === "itself" ? button("limit_cancel", OTHER, WORDS.stays, off) : is === "over" ? button("limit_go_on", FIRST, WORDS.goOn, goOn) : button("limit_go_on_then", FIRST, WORDS.goOnThen, keep)}
         {(is === "ahead" || is === "itself") && other}
       </div>}

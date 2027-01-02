@@ -882,6 +882,7 @@ export async function runPlugin(): Promise<void> {
   if (words[0] === "launcher-handover") await exitAfterOutput(await launcherHandover(words.slice(1)));
   // asked by the Ovis of another PC (packages/api/files-there.ts), and no command that somebody types either
   if (words[0] === "read-file") await exitAfterOutput(await (await import("./plugin-read-file.ts")).readFileCommand(words.slice(1)));
+  if (words[0] === "read-chat") await exitAfterOutput(await (await import("./plugin-read-file.ts")).readChatCommand());
   if (words[0] === undefined) await exitAfterOutput(await status());
   const parsed = early;
   if (parsed.kind === "help") {

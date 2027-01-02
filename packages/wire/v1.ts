@@ -223,6 +223,8 @@ export const Chat = z.object({
   task: z.optional(Task),
   /** What the clock of the PC says, by which its entries have their times. */
   clock: z.optional(time),
+  /** Its record is on another machine, where that PC changes nothing of when its agent goes on after a limit. */
+  there: z.optional(z.literal(true)),
 });
 export type Chat = Omit<z.infer<typeof Chat>, "entries"> & { entries: Entry[] };
 

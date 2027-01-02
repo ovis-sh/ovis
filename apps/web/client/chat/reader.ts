@@ -29,6 +29,8 @@ export interface ChatView {
   now?: true | undefined;
   /** When it is told to go on after the limit it ends with; null where it goes on by itself then. */
   later?: number | null | undefined;
+  /** Its record is on another machine: nothing of that is set from here. */
+  there?: true | undefined;
   /** What the agent writes now, as the entry it will be; `unsure`: its PC does not know it any more, and this is the last it told. */
   writing?: Extract<Entry, { type: "text" }> | undefined;
   unsure?: boolean | undefined;
@@ -307,7 +309,7 @@ export class ChatReader {
       // what stood apart may have been left meanwhile
       const here = this.#view;
       this.#show(!here ? this.#anew(chat) : chat.fresh ? onto(here, since, this.#anew(chat))
-        : { ...here, entries: joined(here.entries, chat.entries), after: chat.after, runs: runsWith(here.runs, chat.runs), program: chat.program, waits: chat.waits, clears: chat.clears, queue: chat.queue, now: chat.now, later: chat.later, task: chat.task, ahead: aheadOf(chat) });
+        : { ...here, entries: joined(here.entries, chat.entries), after: chat.after, runs: runsWith(here.runs, chat.runs), program: chat.program, waits: chat.waits, clears: chat.clears, queue: chat.queue, now: chat.now, later: chat.later, task: chat.task, there: chat.there, ahead: aheadOf(chat) });
       if (chat.fresh) {
         if (this.#view!.round !== here?.round) this.#cuts.clear();
         this.#mark(chat.entries, chat.before);
@@ -377,10 +379,10 @@ export class ChatReader {
   readonly picture = (entry: string, n: number): string => `${this.at}/${encodeURIComponent(entry)}/${n}?${this.#here()}`;
 
   #anew(chat: Chat): ChatView {
-    const { from, why, conversation, entries, before, after, runs, program, waits, clears, queue, now, later, task } = chat;
+    const { from, why, conversation, entries, before, after, runs, program, waits, clears, queue, now, later, task, there } = chat;
     // a terminal does not always show what the program runs
     const same = program && this.#view?.program === program && this.#view.conversation === conversation ? this.#view.runs : undefined;
-    return { from, why, conversation, entries, before, after, runs: runsWith(same, { over: undefined, ...runs }), program, waits, clears, queue, now, later, task, round: (this.#view?.round ?? 0) + 1, ahead: aheadOf(chat) };
+    return { from, why, conversation, entries, before, after, runs: runsWith(same, { over: undefined, ...runs }), program, waits, clears, queue, now, later, task, there, round: (this.#view?.round ?? 0) + 1, ahead: aheadOf(chat) };
   }
 
   get #key(): string { return keptAs(this.address, this.pane); }

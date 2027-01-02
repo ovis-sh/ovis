@@ -2453,6 +2453,22 @@ export const WAYS: Ways = {
     deepEqual(pc.typed.slice(3), ["pay gets continue"]);
   } },
 
+  "a usage limit of an agent on another machine offers only what this PC can do there": { noon: true, async walk({ page, pc, open }) {
+    const { says, reached } = limitOf(page, pc);
+    pc.gone("question:q1");
+    pc.there.add("pay");
+    reached(Date.now() + 170_000);
+    await open();
+    await says(/^Resets at .+ · in 3m$/);
+    pc.later.set("pay", Date.now() + 290_000);
+    pc.change("pay", { chat: "kept" });
+    await says(/^Goes on at /);
+    // once it is over a message is all that it takes
+    pc.later.delete("pay");
+    reached(Date.now() - 20_000);
+    await says(/^Reset at /, "Go on");
+  } },
+
   "of the card of a usage limit no press is taken for another one, and what did not come of one is told until it is known": { noon: true, async walk({ page, pc, open }) {
     const { card, button, says, reached } = limitOf(page, pc), alert = card.getByRole("alert"), click = (name: string): Promise<void> => button(name).evaluate((element) => { (element as unknown as { click(): void }).click(); });
     pc.gone("question:q1");
