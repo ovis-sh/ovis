@@ -1488,7 +1488,7 @@ export const BROWSER_WAYS: Ways = {
     for (const pane of ["pay", "export", "retry"]) pc.browser(pane).put({ url: SITE, title: `The page of ${pane}` });
     const edge = page.getByRole("separator", { name: /^Width of the boxes/ }), box = boxes(page).filter({ visible: true });
     const goes = async (pane: string): Promise<void> => { await page.locator(`[data-tab="${pane}-tab"] a`).first().click(); await see(page.locator(`[data-pane="${pane}"]`)); };
-    const shows = async (pane: string): Promise<void> => { await page.getByRole("button", { name: "More", exact: true }).first().click(); await page.getByRole("menuitem", { name: "Web page" }).click(); await see(page.getByRole("region", { name: `The page of ${pane}` })); };
+    const shows = async (pane: string, on = page): Promise<void> => { await on.getByRole("button", { name: "More", exact: true }).first().click(); await on.getByRole("menuitem", { name: "Web page" }).click(); await see(on.getByRole("region", { name: `The page of ${pane}` })); };
     const wide = async (): Promise<number> => Math.round((await box.boundingBox())!.width);
     const draws = async (by: number): Promise<number> => {
       const { x } = (await edge.boundingBox())!, before = await wide();
@@ -1503,11 +1503,21 @@ export const BROWSER_WAYS: Ways = {
     await shows("pay");
     const half = await wide(), first = await draws(-100);
     ok(first < half);
+    // another window, which knows of no width of the next one yet
+    const other = await page.context().newPage(), beside = boxes(other).filter({ visible: true });
+    await other.goto(page.url());
+    await see(beside);
     // the next one begins with that, and is drawn aside on its own
     await goes("export");
     await shows("export");
     equal(await wide(), first);
     const second = await draws(180);
+    // as it sees that tab for the first time it has the width that was given here, and leaves it so
+    await other.locator('[data-tab="export-tab"] a').first().click();
+    await see(other.locator('[data-pane="export"]'));
+    await shows("export", other);
+    equal(Math.round((await beside.boundingBox())!.width), second);
+    await other.close();
     for (const [pane, width] of [["pay", first], ["export", second]] as const) { await goes(pane); equal(await wide(), width); }
     // once the window is loaded again as well
     await page.reload();
@@ -1518,11 +1528,26 @@ export const BROWSER_WAYS: Ways = {
     await goes("retry");
     await shows("retry");
     equal(await wide(), second);
+    await goes("export");
+    // another tab comes while somebody has the line: that is nothing to its own width
+    const { x } = (await edge.boundingBox())!;
+    await page.mouse.move(x, 500);
+    await page.mouse.down();
+    await page.mouse.move(x - 30, 500, { steps: 3 });
+    await until(async () => Math.abs(await wide() - second - 30) <= 1);
+    await page.locator('[data-tab="pay-tab"] a').first().evaluate((link) => (link as HTMLElement).click());
+    await see(page.locator('[data-pane="pay"]'));
+    await page.mouse.move(x - 90, 500, { steps: 3 });
+    await page.mouse.up();
+    equal(await wide(), first);
+    await goes("export");
+    await until(async () => Math.abs(await wide() - second - 30) <= 1);
+    await goes("retry");
     // put back where it was, and none of the others with it
     await page.mouse.dblclick((await edge.boundingBox())!.x, 500);
     await until(async () => await wide() === half);
-    await goes("export");
-    equal(await wide(), second);
+    await goes("pay");
+    equal(await wide(), first);
   } },
 
   "a web page beside a chat: one that an agent of another tab begins to use changes nothing in sight, and stands there once that is open, until somebody closes it": { ...PC, async walk({ page, pc, pcs, open }) {

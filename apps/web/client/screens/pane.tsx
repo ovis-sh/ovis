@@ -289,7 +289,7 @@ export function PaneScreen(props: ScreenProps) {
       {gone && (/restarted|unkept/.test(gone) || holdsUnsent) && left && <left.Gone kind={gone} look={() => askUnsent(`${address}|${at["pane"]}`)} close={() => drafts.readLeft(address)} />}
       {pc && pane ? <div className="flex min-h-0 flex-1 wide:bg-chrome">
         <div className="flex min-w-0 flex-1 flex-col wide:bg-chrome wide:px-0.75"><Panes pc={pc} tab={tab} shown={pane} inTab={!there} layout={layout}
-          beside={boxed ? { from, draw: (size, resize) => loaded && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} sees={sees} busy={busy} size={size} resize={resize} /> } : null}
+          beside={boxed ? { from, draw: (size, resize) => loaded && <loaded.Boxes pc={pc} pane={pane} tab={`${address}|${tab?.id ?? pane.id}`} workspace={home} boxes={open} sees={sees} busy={busy} size={size} resize={resize} /> } : null}
           around={{ home: hasBoxes && home || undefined, shape: whole, share: (between, share) => void /* the lines may be here before it is */ useBoxes.get().then((boxes) => boxes.share(between, share), () => {}), draw: (key) => { const { box, it } = beside.get(key)!; return loaded && <Whose address={key.slice(0, key.indexOf("|"))}><loaded.Shown box={box} beside={it} stays={(was) => agentIn(was) !== undefined} /></Whose>; } }}
           head={headed ? (one) => <Head tell={touch ? tellPlace : undefined} pc={pc} workspace={workspace!} tab={tab!} pane={one} on={one === its} layout={layout} asks={menu !== null} turn={turnOf(one)}
             status={!one.agent || away ? null : standOf(seen, `${address}|${one.id}`, one)} /> : undefined}

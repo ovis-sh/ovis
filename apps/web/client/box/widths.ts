@@ -29,12 +29,15 @@ function keep(tab: string, size: Size): void {
   remember(OWN, JSON.stringify([...withWidth(read(recall(OWN)), tab, size)]));
 }
 
+/** What one begins with that this window knows no width of: another window may have given it one since, which stays. */
+const begins = (tab: string): Size => { const there = read(recall(OWN)).get(tab); return there === undefined ? last : there; };
+
 /**
  * The width that the boxes of a `tab` leave to its pane. A tab whose boxes come in sight for the first time begins with the
  * one that was given last, and has its own from then on, whatever somebody gives to another tab.
  */
 export function useWidth(tab: string, inSight: boolean): [size: Size, resize: (size: Size) => void] {
-  const [, draws] = useReducer((n: number) => n + 1, 0), has = own.get(tab), size = has === undefined ? last : has;
+  const [, draws] = useReducer((n: number) => n + 1, 0), has = own.get(tab), size = has !== undefined ? has : inSight ? begins(tab) : last;
   useEffect(() => { if (inSight && !own.has(tab)) keep(tab, size); }, [tab, inSight]);
   return [size, (size) => {
     last = size;

@@ -92,7 +92,7 @@ const boxOf = (column: HTMLElement, box: Open | undefined): HTMLElement | null =
 export const share = (between: readonly [string, string], share: number): void => change(SHOWN, (all) => shared(all, between, share));
 
 /** The boxes beside a pane, one under the other with an edge between each two, and the edge between them and it. What nobody `sees` by now, as the page of another tab, goes on out of sight. `size`: how wide that one is to be. */
-export function Boxes({ pc, pane: beside, workspace, boxes, sees, busy, size, resize }: { pc: PcView; pane: Pane; workspace: string; boxes: readonly Open[]; sees: (box: Place) => boolean; busy: RefObject<Set<number>>; size: number | null; resize: (size: number | null) => void }) {
+export function Boxes({ pc, pane: beside, tab, workspace, boxes, sees, busy, size, resize }: { pc: PcView; pane: Pane; /** That `size` is of this one. */ tab: string; workspace: string; boxes: readonly Open[]; sees: (box: Place) => boolean; busy: RefObject<Set<number>>; size: number | null; resize: (size: number | null) => void }) {
   const tabs = tabsIn(boxes), front = frontOf(boxes), parts = partsOf(boxes.filter((box) => tabs.includes(box) || sees(box)));
   const open = useMemo(() => {
     const all = new Map<string, boolean>();
@@ -127,7 +127,8 @@ export function Boxes({ pc, pane: beside, workspace, boxes, sees, busy, size, re
   };
   useLayoutEffect(() => row.current?.follow(), [tabs.map(({ id }) => id).join(), front?.id, way]);
   return <OpenFiles.Provider value={open}>
-    <Edge uses="box_resize" way="across" label={t.widthOfBoxes} size={size} least={(room) => room / 4} most={(room) => room * 3 / 4} resize={resize}
+    {/* whoever draws it as another tab comes has let it go with that: how far they are is nothing to the next one */}
+    <Edge key={tab} uses="box_resize" way="across" label={t.widthOfBoxes} size={size} least={(room) => room / 4} most={(room) => room * 3 / 4} resize={resize}
       className="peer pointer-events-auto relative z-10 w-0 flex-none cursor-col-resize outline-none before:absolute before:inset-y-0 before:-left-1 before:w-2 after:absolute after:top-1/2 after:-left-0.5 after:h-9 after:w-1 after:-translate-y-1/2 after:rounded-full hover:after:bg-accent focus-visible:after:bg-accent active:after:bg-accent" />
     {/* a page in a box would take the pointer from the edge */}
     <div ref={column} style={{ width: boxWidth(size) }} className="pointer-events-auto relative flex flex-none flex-col overflow-x-hidden overflow-y-auto bg-chrome peer-active:pointer-events-none">
