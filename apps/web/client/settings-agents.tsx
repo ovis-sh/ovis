@@ -118,6 +118,11 @@ function modelsOf(own: PcView) {
   return { readPair, savePair, has: (id: string): boolean => id === "claude" || id === "codex" || modelCapability(id).model || Object.hasOwn(savedMap, id), saved: Object.keys(savedMap) };
 }
 
+/** One of a few words, where what it changes stands right over it: the chosen one is strong, and there is no box around them. */
+const Words = <T extends string>({ label, value, disabled, options, onChange }: { label: string; value: T; disabled: boolean; options: readonly (readonly [value: T, label: string])[]; onChange: (value: T) => void }) =>
+  <div role="radiogroup" aria-label={label} onKeyDown={stepRadio} className="flex">{options.map(([one, name]) => <button key={one} type="button" role="radio" aria-checked={one === value} tabIndex={one === value ? 0 : -1} disabled={disabled} onClick={() => { if (one !== value) onChange(one); }}
+    className={`min-h-8 rounded-md px-2 text-xs disabled:opacity-50 touch:min-h-11 touch:text-sm ${one === value ? "font-semibold text-strong" : "text-dim hover:text-text"}`}>{name}</button>)}</div>;
+
 /** What another PC has: it is started there with what that one keeps, which is not for this page to say. */
 function OtherPcs({ others, watchOnly, w }: { others: readonly PcView[]; watchOnly: boolean; w: AgentsSettingsWords }) {
   const [at, pick] = useState(others[0]!.address), target = others.find((p) => p.address === at) ?? others[0]!, { catalog, failed, recheck, take } = useCatalog(target, watchOnly), installs = useInstalls(target, catalog, take);
@@ -366,9 +371,9 @@ function Usage({ pcs, own, watchOnly, said, w, children }: { children: ReactNode
       {/* the agents as the strip shows them, once what knows them is here, and under them how it does */}
       <Found text={[w.usage.limitShown, w.usage.weekly, w.usage.session, w.usage.counts, w.usage.remaining, w.usage.used]}><div className="flex flex-col gap-3 px-4 py-3.5">
         <div ref={setSlot} className="empty:hidden" />
-        <div className="flex flex-wrap justify-between gap-2 sheet:grid sheet:grid-cols-2">
-          <span {...shows("preference_usage_limit")} className="flex min-w-0 sheet:*:w-full"><Segmented label={w.usage.limitShown} value={glance} disabled={disabled} onChange={(v) => keep("preference_usage_limit", "usageGlance", v)} options={[{ value: "session", label: w.usage.session }, { value: "week", label: w.usage.weekly }]} /></span>
-          <span {...shows("preference_usage_count")} className="flex min-w-0 sheet:*:w-full"><Segmented label={w.usage.counts} value={count} disabled={disabled} onChange={(v) => keep("preference_usage_count", "usageCount", v)} options={[{ value: "left", label: w.usage.remaining }, { value: "used", label: w.usage.used }]} /></span>
+        <div className="-mx-2 -my-1 flex flex-wrap justify-between gap-x-4">
+          <span {...shows("preference_usage_limit")}><Words label={w.usage.limitShown} value={glance} disabled={disabled} onChange={(v) => keep("preference_usage_limit", "usageGlance", v)} options={[["session", w.usage.session], ["week", w.usage.weekly]]} /></span>
+          <span {...shows("preference_usage_count")}><Words label={w.usage.counts} value={count} disabled={disabled} onChange={(v) => keep("preference_usage_count", "usageCount", v)} options={[["left", w.usage.remaining], ["used", w.usage.used]]} /></span>
         </div>
       </div></Found>
     </>}
