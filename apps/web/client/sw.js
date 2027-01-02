@@ -88,13 +88,16 @@ const LARGE = /\/(?:diagram|maths|katex|picture|far|transport)-/;
 let keeping = Promise.resolve();
 const keep = (answer) => keeping = keeping.then(() => keepPage(answer)).catch(() => {});
 
+/** What a page may load and frame, which comes beside it and not in it. */
+const policyOf = (answer) => answer.headers.get("content-security-policy");
+
 /** Keeps a page once its files are here too, and lets go of those of the page before it. */
 async function keepPage(answer) {
   if (!answer.ok || answer.redirected || !answer.headers.get("content-type")?.includes("text/html")) return;
-  const all = await cache, before = await (await all.match(KEPT))?.text(), html = await answer.clone().text();
+  const all = await cache, kept = await all.match(KEPT), before = await kept?.text(), html = await answer.clone().text();
   const files = [...html.matchAll(/"(\/next\/assets\/[^"]+)"/g)].map(([, path]) => path);
-  // another page than ours, as one to sign in, or the one that is kept
-  if (files.length === 0 || html === before) return;
+  // another page than ours, as one to sign in, or the one that is kept. The same page may come with another policy, as once its PC lists a site to frame
+  if (files.length === 0 || (html === before && policyOf(answer) === policyOf(kept))) return;
   // two at a time, for whoever opens something meanwhile needs the line too
   const take = (paths) => { const rest = paths.values(); return Promise.all([1, 2].map(async () => { for (const path of rest) if (!await all.match(path)) await bring(path); })); };
   const bring = async (path) => {
@@ -115,10 +118,10 @@ async function keepPage(answer) {
   const more = await Promise.all(named.filter((path) => /\.(?:css|js)$/.test(path)).map(async (path) => (await all.match(path))?.text() ?? ""));
   // fonts are kept as the browser asks for them, and dropped once no file of this page names them any more
   const fonts = [...[...code, ...more].join().matchAll(/(?:assets|[(`"']\.)\/([\w.-]+\.woff2)/g)].map(([, name]) => `/next/assets/${name}`);
-  const kept = new Set([KEPT, DEVICE, TAPPED, ...files, ...named, ...fonts]);
+  const stays = new Set([KEPT, DEVICE, TAPPED, ...files, ...named, ...fonts]);
   // without the address it came by, which may have had a code in it
   await all.put(KEPT, new Response(html, answer));
-  for (const { url } of await all.keys()) if (!kept.has(new URL(url).pathname)) await all.delete(url);
+  for (const { url } of await all.keys()) if (!stays.has(new URL(url).pathname)) await all.delete(url);
 }
 
 // ── Alerts (packages/api/alerts.ts sends them, `Alert` in packages/wire/v1.ts says what is in one) ─────────────────────

@@ -13071,6 +13071,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const [tab] = await Promise.all([page.waitForEvent("popup"), site.click()]);
     await see(tab.getByRole("heading", { name: "Docs" }));
     await until(async () => await line.count() === 0);
+    // one that the PC lists stands beside the pane as a page of the PC does
+    pc.put({ ...pc.entities.get("pc") as Pc, frames: ["https://example.com"] });
+    opens("https://example.com/docs");
+    await see(line);
+    await site.click();
+    await see(page.frameLocator("iframe").getByRole("heading", { name: "Docs" }));
+    equal(await page.locator("iframe").getAttribute("src"), "https://example.com/docs");
+    await until(async () => await line.count() === 0);
+    // and a session of Ovis is no page to stand beside another one: its address leads to the session
+    opens("http://localhost:7317/pane/pay");
+    await see(line);
+    await page.getByRole("link", { name: "localhost:7317/pane/pay", exact: true }).click();
+    await until(() => new URL(page.url()).pathname === "/pane/pay");
     pc.change("export", { page: undefined });
   } },
 

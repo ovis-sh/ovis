@@ -2,7 +2,7 @@ import { BROWSER_REFUSALS, browserPanelUrl, isLocalhostPage, type BrowserPanel, 
 import { machinePath } from "../protocol/machines.ts";
 import { agentAction, KEY_HEADER, keysOf, NO_REASON, handOverReason, isOwnBrowser, optionChoice, type OptionChoice, type OwnBrowserId, type ActionResult, type AgentAction, type Awaited, type BrowserControl, type Collected, type ControlHolder, type ControlState, type OpenTab, type PageRead } from "../protocol/browser-control.ts";
 import { browserRequests } from "./browser-requests.ts";
-import { OvisError, assertKnownKeys } from "./errors.ts";
+import { OvisError, assertKnownKeys, toSafeErrorPayload } from "./errors.ts";
 import { type OvisTransport, assertValidMachineId, readSnapshot, requestJson, sendJson } from "./transport.ts";
 import { createWorkspacesApi } from "./workspaces.ts";
 
@@ -18,7 +18,12 @@ export interface BrowserPanelOptions {
 export type BrowserPlace = "beside" | "split" | "tab" | { readonly paneId: string } | { readonly tabId: string };
 
 export interface OpenBrowserPanelOptions extends BrowserPanelOptions {
-  /** The page's own profile, as the panel says it (`viewer` for a localhost page, `agent` for a site); another is refused. */
+  /**
+   * The page's own profile, as the panel says it: `viewer` for a localhost page and for a site whose origin the PC
+   * lists (`OVIS_FRAME_SITES`), `agent` for any other site. Another is refused (`browser_profile_not_shared`) and
+   * nothing opens: `viewer` opens a site only where the PC lists its origin. That is the PC's setting, not word
+   * that a window drew the page: a window that cannot frame the site shows it as any other.
+   */
   readonly profile?: string | undefined;
   readonly place?: BrowserPlace | undefined;
 }
@@ -140,11 +145,12 @@ export interface CloseBrowserPanelOptions extends BrowserPanelOptions {
 
 /**
  * A PC's browser panels (packages/protocol/browser-panel.ts): web pages shown as panels of its tabs. A page that PC
- * serves on its own localhost is drawn by the app's own window, in that browser's profile; any other site is drawn by
- * the agent's browser on this PC while an agent drives it. `list`, `open`, `get`, `display` and `close` open, read and
- * close what the server keeps and start no browser. `control` is the one that does: a tab of the agent's browser on
- * this PC for an agent here to drive (BrowserDriver). A refusal rejects with an OvisError under the protocol's own
- * code (`BrowserRefusal`), as `browser_not_web` for an address that is no web page.
+ * serves on its own localhost is drawn by the app's own window, in that browser's profile, as is a site whose origin
+ * the PC lists (`OVIS_FRAME_SITES`); any other site is drawn by the agent's browser on this PC while an agent drives
+ * it. `list`, `open`, `get`, `display` and `close` open, read and close what the server keeps and start no browser.
+ * `control` is the one that does: a tab of the agent's browser on this PC for an agent here to drive (BrowserDriver),
+ * whoever draws the page otherwise. A refusal rejects with an OvisError under the protocol's own code
+ * (`BrowserRefusal`), as `browser_not_web` for an address that is no web page.
  */
 export interface BrowserApi {
   list(options?: BrowserPanelOptions): Promise<BrowserPanel[]>;
@@ -211,6 +217,9 @@ function placeOf(place: unknown): BrowserPlace {
   throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "browser.open takes place as beside, split, tab, { paneId } or { tabId }." });
 }
 
+/** How long `open` waits for a split or tab it made to be closed again. */
+const CLOSE_MS = 5_000;
+
 export function createBrowserApi(transport: OvisTransport, machineId = "local"): BrowserApi {
   const pc = assertValidMachineId(machineId);
   const requests = browserRequests((url, init, name) => requestJson(transport, url, init, name));
@@ -231,12 +240,22 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
     if (front === undefined) throw new OvisError({ kind: "not_found", code: "tab_not_found", message: "No tab of this PC has that ID." });
     return { pane: front.pane_id, made: false };
   };
+  /** Closes a split or tab made for a page the server refused. False where nothing says it is gone; one the caller stopped waiting for is still asked for. */
+  const closeMade = async (paneId: string, signal: AbortSignal | undefined): Promise<boolean> => {
+    const closed = sendJson(transport, "POST", machinePath(pc, "pane/close"), { pane_id: paneId }, undefined, "terminals.close").then(() => true, () => false);
+    const { promise: stopped, resolve } = Promise.withResolvers<boolean>(), stop = (): void => { resolve(false); };
+    const late = setTimeout(stop, CLOSE_MS);
+    if (signal?.aborted) stop();
+    signal?.addEventListener("abort", stop, { once: true });
+    try { return await Promise.race([closed, stopped]); } finally { clearTimeout(late); signal?.removeEventListener("abort", stop); }
+  };
   /** What the server would refuse of the page whatever pane it stands beside, said before a pane is made for it. */
   const refusal = (url: string, profile: string | undefined): BrowserRefusal | null => {
     const address = browserPanelUrl(url);
     if (address === null) return "browser_not_web";
-    const local = isLocalhostPage(address);
-    if (profile !== undefined && profile !== (local ? "viewer" : "agent")) return "browser_profile_not_shared";
+    // a site is the window's own (`viewer`) where its PC lists the origin, which only the server knows: it answers that one
+    const own = isLocalhostPage(address) ? ["viewer"] : ["agent", "viewer"];
+    if (profile !== undefined && !own.includes(profile)) return "browser_profile_not_shared";
     return pc === "local" ? null : "browser_pc_unsupported";
   };
   const state = (panelId: string, options: ControlStateOptions | undefined, context: string, key?: string): Promise<ControlState> => {
@@ -356,8 +375,9 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
         panel = await requests.open({ machine_id: pc, pane_id: beside, url, placement: "pane", ...(profile !== undefined ? { profile } : {}) }, signal, paneId);
       } catch (error) {
         // the split or tab made for a page the server refused is no one's: it goes, and the refusal is told
-        if (made) await sendJson(transport, "POST", machinePath(pc, "pane/close"), { pane_id: beside }, undefined, "terminals.close").catch(() => undefined);
-        throw error;
+        if (!made || await closeMade(beside, signal) || !(error instanceof OvisError)) throw error;
+        const { kind, code, retryable, details, upstream, hint } = error, left = `Pane ${beside}, made for this page, may still be open.`;
+        throw new OvisError({ kind, code, retryable, upstream, message: toSafeErrorPayload(error).message, ownWords: true, hint: hint === undefined ? left : `${hint} ${left}`, details: { ...details, open_pane_id: beside }, cause: error });
       }
       const owner = panel.owners.find((held) => held.pane_id === beside);
       if (owner === undefined) throw new OvisError({ kind: "protocol", code: "unexpected_response", message: "browser.open got no tab back for the pane." });

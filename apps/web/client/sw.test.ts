@@ -233,6 +233,18 @@ it("keeps a page once it says that it stands, two files at a time and none that 
   expect(files.has("/~screens")).toBe(false);
 });
 
+it("keeps the same page anew once it comes with another policy, which names the sites it may frame", async () => {
+  const policy = async (now: string) => {
+    answer = () => { const comes = isPage() ? page("a.js") : new Response(""); comes.headers.set("content-security-policy", now); return comes; };
+    await happen("message", { data: { keep: "/" } });
+    return [files.get("/~screens")?.headers.get("content-security-policy"), kept.filter((path) => path === "/~screens").length];
+  };
+  // the first one is kept twice: before all of its parts are here, and after
+  expect(await policy("frame-src 'self'")).toEqual(["frame-src 'self'", 2]);
+  expect(await policy("frame-src 'self'")).toEqual(["frame-src 'self'", 2]);
+  expect(await policy("frame-src 'self' https://wiki.example.test")).toEqual(["frame-src 'self' https://wiki.example.test", 3]);
+});
+
 it("shows the page that is kept where the PC is off or slow, one that is not all here only once it is as good as off, and none for good that never says that it stands", async () => {
   let there = (): Response | Promise<Response> => GONE();
   answer = async () => { const what = isPage() ? there : () => new Response(""); await Bun.sleep(4); return what(); };

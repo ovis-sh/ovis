@@ -267,8 +267,16 @@ arguments. On a new tab, check `agent_started` and `error`. Resume leaves the or
 beside a new pane split off that pane (`"split"`), in a new tab of its workspace (`"tab"`), or beside a pane or the
 focused pane of a tab it names (`{ "paneId" }`, `{ "tabId" }`). The answer names the panel and the tab and pane it
 stands beside, in that pane's own panel. A page on a PC's `localhost` is framed by each window that shows it; any
-other site opens on this PC and is drawn by the agent browser while an agent drives it. Where another agent drives the page at
-that address, whoever asks gets a page of its own.
+other site opens on this PC and is drawn by the agent browser while an agent drives it. A site whose origin the PC
+lists in [`OVIS_FRAME_SITES`](guide.md#configuration) is framed by the window too, with the person's own sign-ins.
+The answer's `panel.runs_in` says which: `viewer` for the person's window, `pc` for the agent browser. Where another agent
+drives the page at that address, whoever asks gets a page of its own.
+
+`profile` opens the page only if it is drawn in that profile: `"viewer"`, the person's own browser, or `"agent"`,
+the agent browser. Otherwise nothing opens and the call fails with `browser_profile_not_shared`, so
+`"profile":"viewer"` opens a site only where the PC lists its origin. That is the PC's setting, not word that a
+window drew the page: the limits on framing under [`OVIS_FRAME_SITES`](guide.md#configuration) still apply to each
+window, and one that cannot frame the site shows it as any other.
 
 `browser.control` starts driving the page for an agent in a pane of this PC, from this PC itself; the panel shows what the
 agent does. Nobody asks for a turn there. The person has the page as soon as they press, type or scroll in it. The agent has
@@ -288,6 +296,7 @@ new screens' connection to the page too, is not told apart from a window.
 The agent browser keeps one profile in Ovis's state folder, so sign-ins last from one control to the next; `fresh` gives a
 control an empty profile of its own. It does not take over the account of the computer either, as Edge would by itself in a new
 profile. A sign-in that its site keeps only until the browser closes lasts until Ovis is started again.
+A page that a window frames itself is driven as a copy of its own in the agent browser, and never uses the person's sign-ins.
 
 With `own` (`true`, or the one they named: `"chrome"`, `"aside"`), `browser.control` drives the page in the person's own
 Chrome or Aside instead, where they are signed in: on this PC, or on another one that it reaches over SSH. Chrome may be

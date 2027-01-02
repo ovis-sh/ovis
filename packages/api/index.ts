@@ -125,6 +125,8 @@ export interface Host {
   page?(pane: string): Pane["page"];
   /** What a person is to do in a page that the pane's agent handed over, while it waits for that. */
   handed?(pane: string): Pane["handed"];
+  /** The origins of the sites that its windows show by themselves. */
+  frames?(): readonly string[];
   /** The pages beside the panes, where this PC has a browser for them. */
   pages?: Pages | undefined;
   /** The Chromes of the person's own, where one can be connected. */
@@ -188,6 +190,8 @@ async function whileMay(until: Until | undefined, act: (access: AbortSignal) => 
 /** What everybody may know of the pages that a person has though their pane is gone: that they are there. */
 const held = (pages: Pages): Pc["pages"] => { const left = pages.left(); return left.length > 0 ? left.map(({ id, pane }) => ({ id, pane })) : undefined; };
 
+const listed = (sites: readonly string[] = []): Pc["frames"] => sites.length > 0 ? [...sites] : undefined;
+
 /** Another page, also one of another port of this PC, must not even draw what it cannot read. */
 const isForeign = (request: Request): boolean => !["same-origin", "none", null].includes(request.headers.get("sec-fetch-site"));
 
@@ -211,7 +215,7 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|allows|conversation|stop
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`. `collie`: whose `runtime`, `chats` and `questions` those given are, where there is one.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order(), host.hubLists) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane), context: host.context?.(pane), plan: host.plan?.(pane), page: host.page?.(pane), handed: host.handed?.(pane), asks: host.chromes?.asked(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), settings: host.settings?.(), only_marks: host.onlyMarks?.() || undefined, pins: host.pins?.all(), chromes: host.chromes?.shown(), ...host.pages && { browses: true, pages: held(host.pages), glances: true } }) : undefined, () => host?.pulls?.() ?? true, new Locks(folder && join(folder, "next-locks"), () => host?.locked?.() ?? []), () => host?.callsTrees?.() ?? true), collie: Collies | null = null): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order(), host.hubLists) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane), context: host.context?.(pane), plan: host.plan?.(pane), page: host.page?.(pane), handed: host.handed?.(pane), asks: host.chromes?.asked(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), settings: host.settings?.(), only_marks: host.onlyMarks?.() || undefined, pins: host.pins?.all(), chromes: host.chromes?.shown(), frames: listed(host.frames?.()), ...host.pages && { browses: true, pages: held(host.pages), glances: true } }) : undefined, () => host?.pulls?.() ?? true, new Locks(folder && join(folder, "next-locks"), () => host?.locked?.() ?? []), () => host?.callsTrees?.() ?? true), collie: Collies | null = null): Next {
   const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]), there = runtime.exec && new FilesThere(runtime.exec);
   const lent = host?.pages && folder ? new Lent(join(folder, "next-page-files")) : null;
   const browsers = host?.pages && new Browsers(host.pages, async (pane, path) => {

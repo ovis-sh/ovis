@@ -368,6 +368,9 @@ it("tells everybody that a person has a page whose pane is gone, and what it is 
     expect(first).toContain('"browses":true,"pages":[{"id":"bp_1","pane":"w9:p9"}]');
     expect(first).not.toMatch(/example\.com|My account/);
   }
+  expect(await told(true)).not.toContain('"frames"');
+  Object.assign(host, { frames: () => ["https://wiki.example.com"] });
+  expect(await told(true)).toContain('"frames":["https://wiki.example.com"]');
   const ask = async (method: string) => { const answer = (await next.fetch(new Request("http://pc/v1/pages", { method })))!; return [answer.status, answer.ok && await answer.json()]; };
   expect([await ask("POST"), await ask("GET")]).toEqual([[200, { pages: [{ id: "bp_1", url: page.url, title: page.title }] }], [405, false]]);
   left.length = 0;

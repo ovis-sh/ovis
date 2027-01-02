@@ -7,7 +7,8 @@
  * What a control is, stated on every record:
  * - `runs_in: "pc"`: the page the agent drives is a headless browser the server runs on this PC, not the window that
  *   shows the panel. The panel shows that browser's page while the control lasts, a site that refuses to be framed
- *   included.
+ *   included. A page the window frames itself (a localhost page, a site the PC lists, browser-panel.ts) is driven the
+ *   same way, as a copy of its own.
  * - `profile`: `agent`, the agent browser's own profile, one per PC in Ovis's state folder: what an agent signs in to
  *   stays signed in for the next control. `fresh`: an empty profile asked for at the start, gone with the page.
  *   Neither the viewer's cookies and sign-ins nor the PC user's own browser profile are used. `own`: the person's own

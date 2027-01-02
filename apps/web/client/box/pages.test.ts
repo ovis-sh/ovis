@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { isLocalPage, pageTyped, reached, searchTyped, siteTyped } from "./pages.ts";
+import { framedSite, isLocalPage, isOneSite, pageTyped, reached, searchTyped, siteTyped } from "./pages.ts";
 
 const at = (origin: string) => { const { protocol, hostname } = new URL(origin); return { protocol, hostname, origin }; };
 
@@ -11,6 +11,22 @@ test("a page of the PC is reached under the name this device knows the PC by, an
     expect(isLocalPage(other)).toBe(false);
     expect(reached(other, at("http://home:7317"))).toBeNull();
   }
+});
+
+test("a site stands in Ovis only where the PC lists its origin and the browser shows it there", () => {
+  const sites = ["https://wiki.example.com", "http://nas.example:5000"], home = at("http://home:7317");
+  expect(["https://wiki.example.com/a?b#c", "http://nas.example:5000/"].map((href) => framedSite(href, sites, home))).toEqual(["https://wiki.example.com/a?b#c", "http://nas.example:5000/"]);
+  expect(["http://wiki.example.com/", "https://wiki.example.com:8443/", "https://wiki.example.com.evil.example/", "https://me:pw@wiki.example.com/", "javascript:alert(1)", "wiki"].map((href) => framedSite(href, sites, home))).toEqual(Array(6).fill(null));
+  expect(framedSite("https://wiki.example.com/", undefined, home)).toBeNull();
+  // http in https, and Ovis in Ovis
+  expect(framedSite("http://nas.example:5000/", sites, at("https://home.example"))).toBeNull();
+  expect(framedSite("https://wiki.example.com/", sites, at("https://wiki.example.com"))).toBeNull();
+  // on another device `localhost` is that device: such a page is reached under the name of the PC
+  expect(framedSite("http://localhost:5173/app", ["http://localhost:5173"], home)).toBeNull();
+});
+
+test("two pages are of one site by scheme, host and port", () => {
+  expect(["https://wiki.example.com/b", "https://WIKI.example.com:443/", "http://wiki.example.com/", "https://wiki.example.com:8443/", "https://example.com/", "about:blank", ""].map((href) => isOneSite(href, "https://wiki.example.com/a"))).toEqual([true, true, false, false, false, false, false]);
 });
 
 test("a port is enough to name a page", () => {

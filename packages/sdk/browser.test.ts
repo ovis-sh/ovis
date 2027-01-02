@@ -88,7 +88,8 @@ describe("client.browser", () => {
     );
     const browser = sdk();
     await expect(browser.open("w1:p1", "file:///etc/passwd", { place: "split" })).rejects.toMatchObject({ kind: "usage", code: "browser_not_web" });
-    await expect(browser.open("w1:p1", "https://example.com/", { place: "tab", profile: "viewer" })).rejects.toMatchObject({ kind: "forbidden", code: "browser_profile_not_shared" });
+    await expect(browser.open("w1:p1", "http://localhost:5173/", { place: "tab", profile: "agent" })).rejects.toMatchObject({ kind: "forbidden", code: "browser_profile_not_shared" });
+    await expect(browser.open("w1:p1", "https://example.com/", { place: "tab", profile: "default" })).rejects.toMatchObject({ kind: "forbidden", code: "browser_profile_not_shared" });
     await expect(sdk("desk").open("w1:p1", "https://example.com/", { place: "split" })).rejects.toMatchObject({ kind: "usage", code: "browser_pc_unsupported" });
     expect(calls).toEqual([]);
     await expect(browser.open("w1:p1", "https://example.com/", { place: "split" })).rejects.toMatchObject({ code: "browser_panels_full" });
@@ -97,6 +98,48 @@ describe("client.browser", () => {
       'POST /api/browser-panels {"machine_id":"local","pane_id":"w1:p2","url":"https://example.com/","placement":"pane"}',
       'POST /api/pane/close {"pane_id":"w1:p2"}',
     ]);
+  });
+
+  it("asks the server for a site as the window's own, which alone knows the sites its PC lists, and closes the split it made for one refused", async () => {
+    const LISTED = "https://docs.example.test/doc/plan";
+    const { calls, sdk } = fixture(
+      Response.json({ panel: { ...PANEL, machine_id: "local", url: LISTED, owners: [{ tab_id: "w1:t1", pane_id: "w1:p1", placement: "pane" }] } }),
+      Response.json({ ok: true, pane: { pane_id: "w1:p2" } }),
+      Response.json({ error: { code: "browser_profile_not_shared", message: "not shared" } }, { status: 403 }),
+      Response.json({ ok: true }),
+    );
+    const browser = sdk();
+    expect(await browser.open("w1:p1", LISTED, { profile: "viewer" })).toMatchObject({ tabId: "w1:t1", paneId: "w1:p1", panel: { url: LISTED, runs_in: "viewer", profile: "viewer" } });
+    await expect(browser.open("w1:p1", "https://example.com/", { place: "split", profile: "viewer" })).rejects.toMatchObject({ kind: "forbidden", code: "browser_profile_not_shared" });
+    expect(calls.map((call) => `${call.method} ${call.path} ${JSON.stringify(call.body ?? null)}`)).toEqual([
+      `POST /api/browser-panels {"machine_id":"local","pane_id":"w1:p1","url":"${LISTED}","placement":"pane","profile":"viewer"}`,
+      'POST /api/pane/split {"pane_id":"w1:p1","direction":"right"}',
+      'POST /api/browser-panels {"machine_id":"local","pane_id":"w1:p2","url":"https://example.com/","placement":"pane","profile":"viewer"}',
+      'POST /api/pane/close {"pane_id":"w1:p2"}',
+    ]);
+  });
+
+  it("names the split it made for a page refused where nothing says that it was closed, and waits for that no longer than the caller", async () => {
+    const refused = (): Response => Response.json({ error: { code: "browser_profile_not_shared", message: "/home/someone/private" } }, { status: 403 });
+    const site = (browser: ReturnType<ReturnType<typeof fixture>["sdk"]>, signal?: AbortSignal) =>
+      browser.open("w1:p1", "https://example.com/", { place: "split", profile: "viewer", signal }).then(() => null, (failure: OvisError) => failure);
+    const { sdk } = fixture(Response.json({ ok: true, pane: { pane_id: "w1:p2" } }), refused(), Response.json({ error: { code: "internal_error", message: "no" } }, { status: 500 }));
+    const error = await site(sdk());
+    expect(error).toMatchObject({ kind: "forbidden", code: "browser_profile_not_shared", details: { status: 403, open_pane_id: "w1:p2" } });
+    expect(toSafeErrorPayload(error!)).toMatchObject({ code: "browser_profile_not_shared", hint: "Pane w1:p2, made for this page, may still be open." });
+    expect(JSON.stringify([error, toSafeErrorPayload(error!)])).not.toContain("private");
+
+    const stop = new AbortController(), asked: string[] = [];
+    const fetch = async (path: string): Promise<Response> => {
+      asked.push(path);
+      if (path === "/api/pane/split") return Response.json({ ok: true, pane: { pane_id: "w1:p2" } });
+      if (path !== "/api/pane/close") return refused();
+      stop.abort();
+      return await new Promise<Response>(() => {});
+    };
+    const browser = createNativeClient({ transport: { fetch, openSocket(): never { throw new Error("HTTP only"); } } }).browser;
+    expect(await site(browser, stop.signal)).toMatchObject({ code: "browser_profile_not_shared", details: { open_pane_id: "w1:p2" } });
+    expect(asked).toEqual(["/api/pane/split", "/api/browser-panels", "/api/pane/close"]);
   });
 
   it("gives each refusal under its own code, and never the host's text", async () => {

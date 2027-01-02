@@ -47,6 +47,15 @@ function siteOf(typed: string): string | null {
   return url.href;
 }
 
+/** The site at `href` where the PC that gave this device Ovis lists it, and the browser shows it inside this one. A page of that PC is none, listed or not: `reached` finds it. */
+export function framedSite(href: string, sites: readonly string[] | undefined, app: App): string | null {
+  const url = read(href);
+  return url && !isLocalPage(href) && !url.username && !url.password && sites?.includes(url.origin) && url.origin !== app.origin && !(app.protocol === "https:" && url.protocol === "http:") ? url.href : null;
+}
+
+/** Whether both are pages of one site. */
+export const isOneSite = (href: string, other: string): boolean => { const url = read(href); return url !== null && url.origin === read(other)?.origin; };
+
 /**
  * Where this device finds a page of the PC that gave it Ovis: under the name it reached the PC by, as `localhost` would
  * be the device itself. `framed` is false where the browser shows no such page inside this one: http in https.
