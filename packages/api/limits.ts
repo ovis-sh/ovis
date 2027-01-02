@@ -136,7 +136,7 @@ const waitOf = (said: string | null): number => {
 
 /** An account, the `names` it may be hidden by, and how it is asked: with the key on this PC, or through the hub, which has the key and tells it to nobody. */
 interface Source {
-  agent: string; account: Pick<Account, "name" | "workspace" | "here" | "shown" | "renew">; names: readonly string[]; hub: boolean;
+  agent: string; account: Pick<Account, "name" | "workspace" | "here" | "shown" | "renew" | "group">; names: readonly string[]; hub: boolean;
   /** By any of these it is still the same one, where its names are others now. */
   whose: readonly string[];
   /** Its plan, as it stood beside the key that was used. */
@@ -473,7 +473,7 @@ export class Limits {
   #meet(agent: string, nth: number, listed: Listed): Map<string, Source[]> {
     const accounts = new Map<string, Source[]>(), hub = this.#hubNow, isKnown = typeof listed !== "string", others = isKnown ? listed.hidden.filter((key) => key.startsWith(`${agent}:`)).map(digestOf) : [];
     for (const source of [...this.#here.get(agent)!, ...isKnown ? listed.sources.filter((source) => source.agent === agent) : []]) {
-      const { name, workspace, here } = source.account, one = `${agent}|${name.toLowerCase()}|${workspace ?? ""}${here ? `|${hostname()}` : ""}`;
+      const { name, workspace, here, group } = source.account, one = `${agent}|${(group ?? name).toLowerCase()}|${workspace ?? ""}${here ? `|${hostname()}` : ""}`;
       accounts.set(one, [...accounts.get(one) ?? [], source]);
     }
     // a hub that does not answer has not lost its accounts

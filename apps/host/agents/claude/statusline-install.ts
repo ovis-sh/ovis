@@ -452,6 +452,20 @@ export function installStatusline(options: StatuslineInstallOptions): string {
   return process.platform === "win32" ? installUnlocked(options) : locked(where.configDir, () => installUnlocked(options));
 }
 
+/** Rewrites installer-owned capture files so an upgrade picks up the current helper. User-managed files stay. */
+function refreshOwnedHelpers(where: ReturnType<typeof locations>): void {
+  if (!ownFile(where.record)) return;
+  let previous: string | null = null;
+  try {
+    const record = JSON.parse(readFileSync(where.record, "utf8")) as InstallRecord;
+    const original: unknown = record.statusLine === null ? null : JSON.parse(record.statusLine);
+    const command = commandOf(original);
+    previous = command !== null && command.trim() !== "" ? command : null;
+  } catch { return; }
+  if (ownFile(where.capture)) writeAtomically(where.capture, MARK["statusline-capture.ts"] + CAPTURE_SOURCE(), 0o600);
+  if (ownFile(where.tee)) writeAtomically(where.tee, wrapper(previous, where.capture, where.bun), 0o700);
+}
+
 function installUnlocked(options: StatuslineInstallOptions): string {
   if (process.platform === "win32") throw new StatuslineInstallError("the status-line wrapper is a POSIX shell script; Windows is not supported");
   const where = locations(options);
@@ -461,7 +475,10 @@ function installUnlocked(options: StatuslineInstallOptions): string {
   const command = commandOf(current);
   if (command !== null && namesAWrapper(command, where.tee, where.home)) {
     const words = shellWords(command, where.home);
-    if (ownFile(where.record) && words.length === 1 && runsWrapper(words[0]!, where.tee)) return `already installed: ${where.settings} runs ${command}`;
+    if (ownFile(where.record) && words.length === 1 && runsWrapper(words[0]!, where.tee)) {
+      refreshOwnedHelpers(where);
+      return `already installed: ${where.settings} runs ${command}`;
+    }
     throw new StatuslineInstallError(`${where.settings} already runs a status-line wrapper of this installer: turn it off with the CLAUDE_CONFIG_DIR it was turned on with, or set statusLine yourself`);
   }
   checkOwnDirectory(where.own);

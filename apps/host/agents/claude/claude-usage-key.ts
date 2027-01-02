@@ -39,10 +39,15 @@ function signedInKey(config: string): string | null | undefined {
 }
 
 function keyIn(source: string): string | undefined {
-  let config: { oauthAccount?: { accountUuid?: unknown } | null } | null;
+  let config: { oauthAccount?: { accountUuid?: unknown; organizationUuid?: unknown; organizationType?: unknown } | null } | null;
   try { config = JSON.parse(source) as typeof config; } catch { return undefined; }
-  const id = config?.oauthAccount?.accountUuid;
-  return typeof id === "string" && ACCOUNT_ID.test(id.trim()) ? `claude:${id.trim()}` : "";
+  const oauth = config?.oauthAccount;
+  const id = typeof oauth?.accountUuid === "string" ? oauth.accountUuid.trim() : "";
+  if (!ACCOUNT_ID.test(id)) return "";
+  const orgType = typeof oauth?.organizationType === "string" ? oauth.organizationType.trim() : "";
+  const orgUuid = (orgType === "claude_team" || orgType === "claude_enterprise") && typeof oauth?.organizationUuid === "string" ? oauth.organizationUuid.trim() : "";
+  if (orgUuid) return ACCOUNT_ID.test(orgUuid) ? `claude:${id}__${orgUuid}` : "";
+  return `claude:${id}`;
 }
 
 /**

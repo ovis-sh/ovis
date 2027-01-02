@@ -10,11 +10,24 @@ import { FRESH_MS, USER_AGENT, type UsageContext, type Account, type SignIn, typ
 const FIVE_HOURS = 5 * 3600;
 const SEVEN_DAYS = 7 * 86400;
 
+const ORG_SEAT_TYPES = new Set(["claude_team", "claude_enterprise"]);
+
 /** the account a Claude Code config file says is signed in: `oauthAccount` in .claude.json */
 export function claudeAccount(path: string): Account | null {
   const oauth = record(record(parseJson(readText(path)))["oauthAccount"]);
-  const id = text(oauth["accountUuid"]);
-  return id ? { id, label: text(oauth["emailAddress"]) } : null;
+  const accountUuid = text(oauth["accountUuid"]);
+  if (!accountUuid) return null;
+  const email = text(oauth["emailAddress"]);
+  const orgType = text(oauth["organizationType"]);
+  const orgSeat = orgType !== null && ORG_SEAT_TYPES.has(orgType);
+  const orgUuid = orgSeat ? text(oauth["organizationUuid"]) : null;
+  const orgName = orgSeat ? text(oauth["organizationName"]) : null;
+  return {
+    id: orgUuid ? `${accountUuid}__${orgUuid}` : accountUuid,
+    label: orgName ? (email ? `${email} · ${orgName}` : orgName) : email,
+    // null: a personal plan, matched by email. "": a Team seat whose organization is unknown, so no shared pool.
+    workspace: orgSeat ? (orgUuid ?? "") : null,
+  };
 }
 
 /**
@@ -111,7 +124,16 @@ export const claude: UsageProvider = {
   id: "claude",
   recorded: [ompRecorded],
   async signIns(ctx) {
-    return (await Promise.all(claudeHomes(ctx).map((home) => claudeFound(ctx, home)))).flat();
+    const found = (await Promise.all(claudeHomes(ctx).map((home) => claudeFound(ctx, home)))).flat();
+    const ids = new Set(found.flatMap((signIn) => signIn.account?.id ? [signIn.account.id] : []));
+    return found.map((signIn) => {
+      const id = signIn.account?.id;
+      if (!id?.includes("__") || !signIn.account) return signIn;
+      const bare = id.slice(0, id.indexOf("__"));
+      // The bare id is safe to carry only when no personal sign-in still uses it.
+      if (ids.has(bare)) return signIn;
+      return { ...signIn, account: { ...signIn.account, legacyId: bare } };
+    });
   },
   readLocal(ctx, signIn) {
     const local = readStatusline(ctx.home, ctx.now());

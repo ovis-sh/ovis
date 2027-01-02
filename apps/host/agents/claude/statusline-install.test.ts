@@ -163,6 +163,14 @@ describe("status-line switch and capture", () => {
     expect(again.exitCode).toBe(0);
     expect(again.stdout.toString()).toStartWith("already installed");
     expect(draw("{}", link)).toBe("orig");
+    const capturePath = join(real, "herdr-statusline", "statusline-capture.ts");
+    writeFileSync(capturePath, `${readFileSync(capturePath, "utf8")}\n// stale helper\n`);
+    expect(run([], real).stdout.toString()).toStartWith("already installed");
+    expect(readFileSync(capturePath, "utf8")).not.toContain("stale helper");
+    expect(readFileSync(capturePath, "utf8")).toContain("organizationUuid");
+    writeFileSync(capturePath, "// user helper\n");
+    expect(run([], real).stdout.toString()).toStartWith("already installed");
+    expect(readFileSync(capturePath, "utf8")).toBe("// user helper\n");
     writeFileSync(settings(real), JSON.stringify({ statusLine: { type: "command", command: `sh ${settingsCommand(real)}` } }));
     const wrapped = readFileSync(settings(real), "utf8");
     expect(run([], real).exitCode).toBe(1);
@@ -406,6 +414,30 @@ describe("status-line switch and capture", () => {
     expect(result.exitCode).toBe(0);
     writeFileSync(join(configDir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "other" } }));
     expect(readStatusline(home)?.account).toEqual({ id: "work", label: "work@example.com" });
+  });
+
+  it("scopes the captured account id and label by organization for Team and Enterprise seats, keeping personal plans plain", () => {
+    install();
+    const teamDir = join(home, ".claude-team");
+    const entDir = join(home, ".claude-ent");
+    mkdirSync(teamDir);
+    mkdirSync(entDir);
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({
+      oauthAccount: { accountUuid: "uuid-1", emailAddress: "me@example.com", organizationUuid: "org-personal", organizationType: "claude_max", organizationName: "Personal" },
+    }));
+    writeFileSync(join(teamDir, ".claude.json"), JSON.stringify({
+      oauthAccount: { accountUuid: "uuid-1", emailAddress: "me@example.com", organizationUuid: "org-team", organizationType: "claude_team", organizationName: "Acme" },
+    }));
+    writeFileSync(join(entDir, ".claude.json"), JSON.stringify({
+      oauthAccount: { accountUuid: "uuid-1", emailAddress: "me@example.com", organizationUuid: "org-ent", organizationType: "claude_enterprise", organizationName: "BigCo" },
+    }));
+    const body = Buffer.from(JSON.stringify({ rate_limits: { five_hour: { used_percentage: 15 } } }));
+    expect(Bun.spawnSync(finished(tee()), { env: env(), stdin: body, timeout: 10_000 }).exitCode).toBe(0);
+    expect(readStatusline(home)?.account).toEqual({ id: "uuid-1", label: "me@example.com" });
+    expect(Bun.spawnSync(finished(tee()), { env: env(teamDir), stdin: body, timeout: 10_000 }).exitCode).toBe(0);
+    expect(readStatusline(home)?.account).toEqual({ id: "uuid-1__org-team", label: "me@example.com · Acme" });
+    expect(Bun.spawnSync(finished(tee()), { env: env(entDir), stdin: body, timeout: 10_000 }).exitCode).toBe(0);
+    expect(readStatusline(home)?.account).toEqual({ id: "uuid-1__org-ent", label: "me@example.com · BigCo" });
   });
 
   it("still renders the original status line when the payload cannot be captured, keeping the last capture", () => {

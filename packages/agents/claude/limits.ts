@@ -4,9 +4,32 @@ import { join } from "node:path";
 import * as z from "zod/mini";
 import type { Limit } from "../../wire/v1.ts";
 import type { Account, Limits } from "../agent.ts";
-import { fromKeychain, homedir, homesOf, placeOf, readJson } from "../homes.ts";
+import { fromKeychain, homedir, homesOf, named, placeOf, readJson } from "../homes.ts";
 
-const Owner = z.object({ oauthAccount: z.object({ accountUuid: z.string(), emailAddress: z.string() }) });
+const Owner = z.object({
+  oauthAccount: z.object({
+    accountUuid: z.string(),
+    emailAddress: z.string(),
+    organizationUuid: z.nullish(z.string()),
+    organizationType: z.nullish(z.string()),
+    organizationName: z.nullish(z.string()),
+  }),
+});
+type OAuthOwner = z.infer<typeof Owner>["oauthAccount"];
+
+function seatOf(owner: OAuthOwner): { id: string; name: string; workspace: string | null } {
+  const accountUuid = owner.accountUuid.trim();
+  const orgType = named(owner.organizationType);
+  const orgSeat = orgType === "claude_team" || orgType === "claude_enterprise";
+  const orgUuid = orgSeat ? named(owner.organizationUuid) : null;
+  const orgName = orgSeat ? named(owner.organizationName) : null;
+  const email = owner.emailAddress.trim();
+  return {
+    id: orgUuid ? `${accountUuid}__${orgUuid}` : accountUuid,
+    name: orgName ? (email ? `${email} · ${orgName}` : orgName) : owner.emailAddress,
+    workspace: orgUuid,
+  };
+}
 const Keys = z.object({ claudeAiOauth: z.object({ accessToken: z.string(), expiresAt: z.nullish(z.number()), subscriptionType: z.nullish(z.string()), rateLimitTier: z.nullish(z.string()) }) });
 const Line = z.nullish(z.object({ used_percentage: z.number(), resets_at: z.nullish(z.number()) }));
 /** What Claude Code gives the status line that Ovis puts in for it, which keeps it with whose it is. */
@@ -43,13 +66,15 @@ export const limits: Limits = {
       const owner = await signedIn();
       // a folder without a key is of nobody; the keychain is not asked for that
       if (!owner || process.platform !== "darwin" && !await readJson(join(home, ".credentials.json"), Keys)) return null;
-      const ids = [`claude:${owner.accountUuid}`, ...Bun.file(path).size > MOST ? [placeOf("claude", home === usual() ? "default" : home)] : []];
+      const seat = seatOf(owner);
+      const ids = [`claude:${seat.id}`, ...Bun.file(path).size > MOST ? [placeOf("claude", home === usual() ? "default" : home)] : []];
       return {
-        ids, renew: ids.at(-1)!, name: owner.emailAddress, workspace: null,
+        ids, renew: ids.at(-1)!, name: seat.name, workspace: seat.workspace, ...(seat.workspace ? { group: seat.id } : {}),
         async key(): ReturnType<Account["key"]> {
           const [item, file] = await Promise.all([fromKeychain(itemOf(home), Keys), readJson(join(home, ".credentials.json"), Keys)]);
           // somebody else may have signed in since
-          if ((await signedIn())?.accountUuid !== owner.accountUuid) return { none: "signed_out" };
+          const now = await signedIn();
+          if (!now || seatOf(now).id !== seat.id) return { none: "signed_out" };
           // where Claude cannot write the keychain it renews the file alone
           const keys = [item, file].flatMap((own) => own && own !== "locked" ? [own.claudeAiOauth] : []);
           const live = keys.filter(({ expiresAt }) => !ended(expiresAt)).sort((a, b) => (b.expiresAt ?? Infinity) - (a.expiresAt ?? Infinity) || 0)[0];
@@ -58,7 +83,7 @@ export const limits: Limits = {
         },
         async shown() {
           const path = join(homedir(), ".herdr", "statusline-last.json"), read = await stat(path).then(({ mtimeMs }) => mtimeMs, () => 0), told = Date.now() - read < OLD_MS ? await readJson(path, Shown) : null;
-          if (told?._herdr.account.id !== owner.accountUuid) return null;
+          if (told?._herdr.account.id !== seat.id) return null;
           const windows = ([["session", told.rate_limits.five_hour], ["week", told.rate_limits.seven_day]] as const).flatMap(([span, part]) => {
             const resets = part?.resets_at ? part.resets_at * 1000 : null;
             return part && (resets === null || resets > Date.now()) ? [{ span, of: null, used: part.used_percentage / 100, resets }] : [];
@@ -67,7 +92,16 @@ export const limits: Limits = {
         },
       };
     }));
-    return found.flatMap((account) => account ?? []);
+    const accounts = found.flatMap((account) => account ?? []);
+    const ids = new Set(accounts.flatMap((account) => account.ids));
+    return accounts.map((account) => {
+      const scoped = account.ids[0]?.startsWith("claude:") ? account.ids[0].slice("claude:".length) : "";
+      const split = scoped.indexOf("__");
+      if (split < 0) return account;
+      const legacy = `claude:${scoped.slice(0, split)}`;
+      // Carry the old hide key only when no personal sign-in still uses that bare id.
+      return ids.has(legacy) ? account : { ...account, ids: [...account.ids, legacy] };
+    });
   },
 
   async read(ask) {
