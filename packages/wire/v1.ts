@@ -712,7 +712,8 @@ export type BrowserWord = z.infer<typeof BrowserWord>;
  *   text      as it was written with one, or pasted
  *   copy      asks for the text that is marked there, by a number `n` of its own. What is done after it waits for that: it is
  *             read before it is cut
- *   size      the room there is now
+ *   size      the room there is now. `asked`: somebody has just chosen how large the page is shown, so it gets this room as
+ *             with a press, and nobody's turn changes. An older PC gives it once they do something there
  *   seen      how many pictures of this connection it is done with. As many are on their way at a time as the line takes, two
  *             at first, and the next one is the newest there is by then. `stood`: the last of them waited behind another one
  *             here for longer than the window takes to draw, so it came too early
@@ -734,7 +735,7 @@ export const BrowserInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("wheel"), x: part, y: part, across: far, down: far, held, front }),
   z.object({ type: z.literal("key"), do: z.enum(["down", "up"]), key: named, code: z.string().check(z.maxLength(32)), number: z.int().check(z.gte(0), z.lte(255)), held, mac: z.optional(z.literal(true)), again: z.optional(z.literal(true)), front }),
   z.object({ type: z.enum(["text", "composing"]), text: z.string().check(z.maxLength(100_000)), front }),
-  z.object({ type: z.literal("size"), width: side, height: side, sharpness }),
+  z.object({ type: z.literal("size"), width: side, height: side, sharpness, asked: z.optional(z.literal(true)) }),
   z.object({ type: z.literal("visibility"), hidden: z.boolean() }),
   z.object({ type: z.literal("seen"), frames: z.int(), stood: z.optional(z.literal(true)) }),
   z.object({ type: z.literal("there") }),

@@ -69,6 +69,9 @@ it("sends an address that was asked for before the PC was there once it is, and 
   // the same room is no news
   line.size({ width: 500, height: 700, sharpness: 2 });
   expect(last().heard.length).toBe(2);
+  // but where somebody has chosen it: another window may have been used since
+  line.size({ width: 500, height: 700, sharpness: 2 }, true);
+  expect(last().heard.at(-1)).toEqual({ type: "size", width: 500, height: 700, sharpness: 2, asked: true });
 });
 
 it("does what they do in the page whoever has it, says so before only where the PC cannot see that, and has an older one take the page for them first", () => {

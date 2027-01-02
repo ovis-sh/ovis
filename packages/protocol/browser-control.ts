@@ -165,7 +165,7 @@ export interface BrowserControl {
   runs_in: "pc";
   profile: "agent" | "fresh" | "own";
   agent: ControlAgent;
-  /** the page the control drives, or the window of it in front (a CDP target) */
+  /** the page the control drives, or the window of it in front (a CDP target). To its agent, while a person holds the page: the one that was in front as they got it */
   target_id: string;
   /** whether a window stands in front of the page; absent from an Ovis that shows none, and to an agent while a person holds the page */
   window?: boolean;

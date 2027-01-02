@@ -57,7 +57,7 @@ export const CONTROLS = {
   folder: ["copy_path", "find", "hidden", "home", "new_file", "new_folder", "open_file", "reload", "turn", "up"],
   changes: ["add_note", "base", "between", "copy_patch", "copy_path", "file", "find", "fold", "fold_around", "layout", "note", "open_file", "reload", "scope", "tests", "viewed"],
   web: ["in_browser", "open_alone", "reload"],
-  browser: ["address", "asks", "back", "close_page", "close_tab", "close_window", "dialog", "file_from_device", "file_from_pc", "forward", "give", "keyboard", "new_tab", "pick", "reload", "settings", "tab", "which"],
+  browser: ["address", "asks", "back", "close_page", "close_tab", "close_window", "dialog", "file_from_device", "file_from_pc", "forward", "give", "keyboard", "new_tab", "pick", "reload", "settings", "size", "tab", "which"],
   link: ["local_tab", "local_panel", "copy", "open", "share"],
   // new work, pull requests and the plan's limits
   new: ["browse", "browse_find", "browse_folder", "browse_hidden", "browse_use", "effort", "first_message", "folder", "git", "git_address", "git_into", "git_only", "git_settings", "group", "make_folder", "model", "name", "pc", "permissions", "recent_folder", "resume_filter", "resume_pick", "start", "tree_make", "tree_none", "tree_open", "worktree_field", "worktree_pick"],

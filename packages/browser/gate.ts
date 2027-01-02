@@ -13,7 +13,7 @@
  */
 import * as z from "zod/mini";
 import { accessiblePage } from "./accessibility.ts";
-import { aside, begins, type Cdp, type CdpEvent, type CdpReply, inTime, type Message, onceDropped } from "./cdp.ts";
+import { aside, begins, type Cdp, type CdpEvent, type CdpReply, inTime, keepsPasskeysOut, type Message, onceDropped } from "./cdp.ts";
 import { isScript, WORLD } from "./page-scripts.ts";
 import { isKept, KEPT, type Sites } from "./sites.ts";
 
@@ -454,6 +454,8 @@ export class Gate {
 
   /** Has Chrome ask here before it fetches a document for that tab or frame, and hold each new frame of another site until that is so there too. */
   private async holds(session: Session): Promise<void> {
+    // for all that stands in the tab, before a script of it asks for a passkey (cdp.ts)
+    if (session === session.tab) void keepsPasskeysOut((method, params) => this.chrome.call(method, params, session.real));
     await Promise.all(([
       // first of all what is on its way there has a name
       ["Page.enable", {}],

@@ -17,7 +17,7 @@ import { type Barred, siteOf } from "../../../../packages/browser/gate.ts";
 import { onAccessibleNode, readAccessibility } from "./page-accessibility.ts";
 import { drawsScript, overScript, type Script, turnScript, whereScript, WORLD } from "../../../../packages/browser/page-scripts.ts";
 import { CONTROL_VIEWPORT, type ControlFrame, type PageDialog, type PageFile } from "../../../../packages/protocol/browser-control.ts";
-import { AGENT_CALL_WAIT_MS, CALL_WAIT_MS, type Cdp, type CdpEvent, type CdpReply, inTime } from "./chrome-cdp.ts";
+import { AGENT_CALL_WAIT_MS, CALL_WAIT_MS, type Cdp, type CdpEvent, type CdpReply, inTime, keepsPasskeysOut } from "./chrome-cdp.ts";
 import { DialogOpen, Dialogs, WindowDialogs } from "./page-dialogs.ts";
 import type { Downloads, Saves } from "./page-downloads.ts";
 import { Composing } from "./page-composing.ts";
@@ -818,6 +818,8 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, windowed, isLo
   if (drags) offs.push(cdp.on("Input.dragIntercepted", ({ data }) => { drags.begins(data); }, sessionId));
   // all of it before it runs, for which whoever opened it stands still: it has its size and is heard from its first script on
   const begins = [call("Emulation.setFocusEmulationEnabled", { enabled: true })];
+  // the gate does that for a Chrome of the person's own
+  if (!far) void keepsPasskeysOut(call);
   setView();
   if (windowed) begins.push(call("Input.setInterceptDrags", { enabled: true }));
   const cast = casts(false);

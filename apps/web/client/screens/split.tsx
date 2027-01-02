@@ -1,8 +1,8 @@
 import { type CSSProperties, type ReactNode, useRef, useState } from "react";
 import { panesIn, shareAt } from "../../../../packages/wire/shape.ts";
 import type { Pane, Shape, Tab } from "../../../../packages/wire/v1.ts";
-import { BOX_SIZE, boxWidth } from "../box/open.ts";
-import { useSize } from "../edge.tsx";
+import { boxWidth } from "../box/open.ts";
+import { useWidth } from "../box/widths.ts";
 import { go } from "../go.ts";
 import { asksMenu } from "../keys.ts";
 import { later } from "../later.ts";
@@ -34,8 +34,8 @@ export function Panes({ pc, tab, shown, inTab, layout, head, face, beside, aroun
   const out = place(now(around.shape)), { panes, dividers } = place(alone ? { pane: shown.id } : now(tab.shape), out.panes.find(({ id }) => id === TAB)!.area);
   // in one order whatever the shape: an element that is moved loses the place of what scrolls in it, and a page begins anew
   for (const those of [panes, out.panes]) those.sort((a, b) => a.id < b.id ? -1 : 1);
-  const [size, resize] = useSize(BOX_SIZE);
   const by = beside && beside.from.length > 0 && (beside.from.findLast((id) => panes.some((one) => one.id === id)) ?? (panes.find(({ id }) => paneOf(pc, id)?.agent) ?? panes[0])!.id), room = panes.find(({ id }) => id === by)?.area;
+  const [size, resize] = useWidth(`${pc.address}|${tab?.id ?? shown.id}`, room !== undefined);
   const lines = [...layout.may && !tab?.fixed ? dividers.map((line) => ({ line, own: true })) : [], ...out.dividers.map((line) => ({ line, own: false }))], handle = useHandle(lines.length > 0);
   const share = async (path: boolean[], share: number): Promise<void> => {
     const mine = { of: tab!.shape, path, share };

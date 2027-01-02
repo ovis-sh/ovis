@@ -30,7 +30,7 @@ export const zh: Words = {
   },
   ovisBrowser: "Ovis 浏览器", whichBrowser: "用哪个浏览器打开", opensIn: "打开此页面的浏览器", awayNow: (pc) => `${pc} · 没有响应`, connectChrome: "连接我的浏览器…", chromeSettings: "我的浏览器的设置…",
   ownChrome: "我的 Chrome", inOwnChrome: (pc) => `这是你在 ${pc} 上自己的 Chrome，直接使用你已登录的状态`, chromeAway: (pc) => `${pc} 没有响应，可能正在睡眠。恢复后会继续。`,
-  keyboard: "键盘",
+  keyboard: "键盘", pageSize: "页面大小", smallerShowsMore: "缩小后可看到更多页面内容",
   terminalClosed: "打开此页面的终端已关闭",
   ended: {
     there: (pc) => `${pc} 上的 Chrome 中，标签页被关闭或有人点了“取消”，所以这个页面已结束。那里留下的 Ovis 标签页可以关闭。`, closed: (pc) => `${pc} 上的 Chrome 已关闭，这个页面也随之关闭。`,

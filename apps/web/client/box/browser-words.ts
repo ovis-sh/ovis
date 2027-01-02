@@ -37,7 +37,7 @@ const en = {
       : kind === "press" ? name ? `Press ${name}` : "Press a key" : kind === "scroll" ? Math.abs(across) > Math.abs(down) ? "Scroll sideways" : down < 0 ? "Scroll up" : "Scroll down" : kind === "navigate" ? name ? `Go to ${name}` : "Load the page" : kind === "close-window" ? "Close the window" : kind === "answer-dialog" ? "Answer the page" : kind === "give-files" ? what ? `Attach ${what}` : "Attach a file" : what ? `Press ${what}` : "Press here";
     return ends === "failed" ? `${does}: ${why === "missing" ? "not on the page" : why === "hidden" ? "not shown" : why === "covered" ? "something covers it" : why === "unloaded" ? "did not load" : why === "dialog" ? "the page asks something first" : "did not work"}` : ends === "stopped" ? `${does}: stopped` : does;
   },
-  keyboard: "Keyboard",
+  keyboard: "Keyboard", pageSize: "Size of the page", smallerShowsMore: "Smaller shows more of the page",
   ovisBrowser: "Ovis browser", whichBrowser: "Which browser", opensIn: "Open this page in", awayNow: (pc: string) => `${pc} · does not answer`, connectChrome: "Connect my browser…", chromeSettings: "Settings of my browsers…",
   ownChrome: "My Chrome", inOwnChrome: (pc: string) => `In your own Chrome on ${pc}, as you are signed in there`, chromeAway: (pc: string) => `${pc} does not answer. It may be asleep. The page goes on once it is back.`,
   terminalClosed: "The terminal it was opened from is closed",
@@ -91,7 +91,7 @@ const ko: Words = {
       : kind === "press" ? name ? `${name} 키 누르기` : "키 누르기" : kind === "scroll" ? Math.abs(across) > Math.abs(down) ? "옆으로 스크롤" : down < 0 ? "위로 스크롤" : "아래로 스크롤" : kind === "navigate" ? name ? `${name} 열기` : "페이지 불러오기" : kind === "close-window" ? "창 닫기" : kind === "answer-dialog" ? "페이지의 질문에 답하기" : kind === "give-files" ? what ? `${what} 첨부하기` : "파일 첨부하기" : what ? `${what} 누르기` : "여기 누르기";
     return ends === "failed" ? `${does}: ${why === "missing" ? "페이지에 없어요" : why === "hidden" ? "보이지 않아요" : why === "covered" ? "다른 것에 가려져 있어요" : why === "unloaded" ? "불러오지 못했어요" : why === "dialog" ? "페이지가 먼저 답을 기다려요" : "하지 못했어요"}` : ends === "stopped" ? `${does}: 멈춤` : does;
   },
-  keyboard: "키보드",
+  keyboard: "키보드", pageSize: "페이지 크기", smallerShowsMore: "줄이면 페이지가 더 많이 보여요",
   ovisBrowser: "Ovis 브라우저", whichBrowser: "어느 브라우저에서 열지", opensIn: "이 페이지를 열 브라우저", awayNow: (pc) => `${pc} · 대답 없음`, connectChrome: "내 브라우저 연결…", chromeSettings: "내 브라우저 설정…",
   ownChrome: "내 Chrome", inOwnChrome: (pc) => `${pc}에 있는 내 Chrome이에요. 로그인해 둔 그대로 써요`, chromeAway: (pc) => `${pc}에서 대답이 없어요. 잠자는 중일 수 있어요. 돌아오면 이어서 해요.`,
   terminalClosed: "이 페이지를 연 터미널은 닫혔어요",

@@ -2,13 +2,14 @@
 // real gate. What an agent has a page do is asked for as the host does.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { does, type Doing } from "../apps/host/services/browser/agent-does.ts";
 import type { ControlledPage } from "../apps/host/services/browser/controlled-page.ts";
 import { AgentBrowser } from "../apps/host/services/browser/headless-page.ts";
 import { ownBrowser } from "../apps/host/services/browser/own-browser.ts";
+import { type VirtualScreen, virtualScreen } from "../apps/host/services/browser/virtual-screen.ts";
 import { Cdp } from "../packages/browser/cdp.ts";
 import { Gate } from "../packages/browser/gate.ts";
 import type { ActionResult, AgentAction } from "../packages/protocol/browser-control.ts";
@@ -32,13 +33,22 @@ export function agentOf(page: ControlledPage, own: boolean, more: Partial<Doing>
   return (action) => does(action, its);
 }
 
-/** Has it `goes` through a page of the person's own browser, and then one of Ovis's: or only of the one that is named. */
-export async function inBrowsers(goes: (browser: string, page: ControlledPage, own: boolean) => Promise<void>, only = process.argv[2]): Promise<void> {
+/** A browser without its screen would be headless, and a check that needs windows would pass for nothing. */
+async function shows(profile: string): Promise<VirtualScreen> {
+  const screen = await virtualScreen(profile);
+  assert(screen, "a browser with windows needs Xvfb");
+  return screen;
+}
+
+/** Has it `goes` through a page of the person's own browser, and then one of Ovis's: or only of the one that is named. `windowed`: they have windows, on a screen that nobody sees, as a headless one shows none of its own boxes. */
+export async function inBrowsers(goes: (browser: string, page: ControlledPage, own: boolean) => Promise<void>, only = process.argv[2], windowed = false): Promise<void> {
   process.env["OVIS_CHROME_PATH"] ||= chromePath();
   process.env["OVIS_BROWSER_NO_SANDBOX"] ||= "1";
   const dir = mkdtempSync(join(tmpdir(), "live-")), port = join(dir, "own", "DevToolsActivePort");
+  if (windowed) mkdirSync(join(dir, "own"));
+  const screen = windowed && only !== "ovis" ? await shows(join(dir, "own")) : null;
   // the password store of a desktop asks somebody to open it, and Chrome asks no site for anything before that
-  const chrome = only === "ovis" ? undefined : spawn(chromePath(), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${join(dir, "own")}`, "--no-first-run", "--no-sandbox", "--password-store=basic", "about:blank"], { stdio: "ignore" });
+  const chrome = only === "ovis" ? undefined : spawn(chromePath(), [...screen ? ["--ozone-platform=x11"] : ["--headless=new"], "--remote-debugging-port=0", `--user-data-dir=${join(dir, "own")}`, "--no-first-run", "--no-sandbox", "--password-store=basic", "about:blank"], { stdio: "ignore", env: { ...process.env, ...screen?.env } });
   try {
     if (chrome) {
       await until("Chrome is there", () => existsSync(port) && readFileSync(port, "utf8").includes("/devtools/"));
@@ -60,7 +70,7 @@ export async function inBrowsers(goes: (browser: string, page: ControlledPage, o
       socket.close();
     }
     if (only !== "own") {
-      const page = await new AgentBrowser(join(dir, "agent")).openPage({ onFrame: () => undefined, onExit: () => undefined });
+      const page = await new AgentBrowser(join(dir, "agent"), undefined, undefined, undefined, null, windowed ? shows : null).openPage({ onFrame: () => undefined, onExit: () => undefined });
       try { await goes("Ovis's", page, false); } finally { page.close(); }
     }
   } finally {
@@ -68,6 +78,7 @@ export async function inBrowsers(goes: (browser: string, page: ControlledPage, o
       chrome.kill();
       await new Promise((resolve) => { if (chrome.exitCode !== null || chrome.signalCode !== null) resolve(null); else chrome.once("exit", resolve); });
     }
+    screen?.close();
     // it writes its profile as it closes
     await until("the browser of Ovis is closed", () => !lstatSync(join(dir, "agent", "SingletonLock"), { throwIfNoEntry: false }));
     rmSync(dir, { recursive: true, force: true });

@@ -31,13 +31,11 @@ export function agentAt(at: string): { address: string; pane: string } | undefin
   return end < 0 ? undefined : { address: key.slice(0, end), pane: key.slice(end + 1) };
 }
 
-/** The saved width of the pane beside its boxes, and the boxes of each workspace, on this device: the one that was changed last is last. */
-export const BOX_SIZE = "ovis:next-beside-boxes";
 /** How wide the boxes are in the `room` they share with their pane, where that one was given `size` pixels: as much as it, until somebody draws the line between them. */
 export const boxWidth = (size: number | null, room = "100%"): string => size === null ? `calc(${room} / 2)` : `clamp(${room} / 4, ${room} - ${size}px, ${room} * .75)`;
 /** In the place of a workspace: what is only shown around the tab, whichever that is. Each window has its own, and a new one begins with what was written last. */
 export const SHOWN = "";
-/** It is written down by itself: an older page in another window takes it for something else, and would write the boxes down without it. That keeps its own there by workspace, and leaves this alone. */
+/** The boxes of each workspace, on this device: the one that was changed last is last. What is only shown is written down by itself: an older page in another window takes it for something else, and would write the boxes down without it. That keeps its own there by workspace, and leaves this alone. */
 export const KEPT = "ovis:next-boxes", KEPT_SHOWN = "ovis:next-boxes-agents";
 const NONE: readonly Open[] = [];
 const changed = new Set<() => void>();

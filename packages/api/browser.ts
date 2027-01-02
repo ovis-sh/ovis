@@ -244,8 +244,10 @@ export class Browsers {
     }
     if (!word || word.type === "there" || word.type === "seen" || !viewer.uses) return;
     if (word.type === "size") {
-      const { type: _, ...room } = word;
+      const { type: _, asked, ...room } = word;
       viewer.room = room;
+      // as one that is used
+      if (asked) { this.#viewers.delete(key); this.#viewers.set(key, viewer); }
       return this.#size();
     }
     // a mouse on its way over it has not done anything there yet

@@ -30,7 +30,7 @@ export const ja: Words = {
   },
   ovisBrowser: "Ovis のブラウザー", whichBrowser: "どのブラウザーで開くか", opensIn: "このページを開くブラウザー", awayNow: (pc) => `${pc} · 応答なし`, connectChrome: "自分のブラウザーを接続…", chromeSettings: "自分のブラウザーの設定…",
   ownChrome: "自分の Chrome", inOwnChrome: (pc) => `${pc} にある自分の Chrome です。サインイン済みの状態のまま使います`, chromeAway: (pc) => `${pc} が応答しません。スリープ中かもしれません。戻ると続きから使えます。`,
-  keyboard: "キーボード",
+  keyboard: "キーボード", pageSize: "ページの大きさ", smallerShowsMore: "小さくするとページが広く見えます",
   terminalClosed: "このページを開いたターミナルは閉じています",
   ended: {
     there: (pc) => `${pc} の Chrome でタブが閉じられたか、「キャンセル」が押されたため、このページは終了しました。残っている Ovis のタブは閉じてかまいません。`, closed: (pc) => `${pc} の Chrome が閉じられたため、このページも閉じました。`,
