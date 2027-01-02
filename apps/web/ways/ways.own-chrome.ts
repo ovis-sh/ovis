@@ -459,8 +459,8 @@ export const OWN_CHROME_WAYS: Ways = {
     await finds.fill("waiting extension");
     await see(button(own, "Go on"));
     equal(await button(own, "Connect").count(), 0);
-    await finds.fill("connect");
-    await see(button(own, "Go on"));
+    // by words that no other page has: what comes late of those would move the button under the press
+    await finds.fill("my browser");
     await button(own, "Connect").click();
     await see(window(page, "Connect my browser"));
   } },
