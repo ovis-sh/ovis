@@ -289,6 +289,8 @@ export interface Account {
   name: string;
   /** Whose allowance it uses, where one person has more than one. */
   workspace: string | null;
+  /** Stable identity for grouping homes, when the display name can differ between them. */
+  group?: string;
   /** The name does not say whose it is: another PC may have the same for somebody else. */
   here?: true;
   /** The key the program has now, with the plan it notes beside it, or why there is none: it has ended, and only the program makes a new one; or the keychain does not give it. `as`: how the maker wants it, where that is not `Bearer`. */

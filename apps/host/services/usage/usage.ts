@@ -359,7 +359,8 @@ export class UsageService {
       const legacy = legacyKeyOf(provider.id, signIn);
       if (legacy !== null && own !== legacy) this.aliases.set(own, legacy);
       if (signIn.account && !signIn.account.localOnly) {
-        if (this.lastSkipped.has(own)) return { key: own, account: signIn.account.label };
+        const carried = signIn.account.legacyId ? `${provider.id}:${signIn.account.legacyId}` : undefined;
+        if (this.isSkippedKey(own, carried, this.lastSkipped, this.lastExempt)) return { key: own, account: signIn.account.label, ...(carried ? { legacyKey: carried } : {}) };
       } else if (legacy !== null && this.isSkippedKey(own, legacy, this.lastSkipped, this.lastExempt)) {
         return { key: own, account: signIn.account?.label ?? null, legacyKey: legacy };
       }
@@ -392,7 +393,7 @@ export class UsageService {
       // a hidden account with no reading kept (evicted, or never read by this server) is listed unread, never read
       const as = hiddenAs(signIn);
       if (as !== undefined) {
-        const sameAccount = sameAccountTag(provider.id, as.account, "locked" in signIn ? null : signIn.chatgptAccount ?? null);
+        const sameAccount = sameAccountTag(provider.id, as.account, quotaPool(provider.id, signIn));
         return [source, { usage: { id: provider.id, key: as.key, account: as.account, plan: "locked" in signIn ? null : signIn.plan ?? null, windows: [], problem: null, checked_at: null }, readAt: now, nextAt: now, holder: holderOf(signIn), askedAt: null, ...(as.legacyKey ? { legacyKey: as.legacyKey } : {}), ...(sameAccount ? { sameAccount } : {}) }];
       }
       // Drop prior identity and numbers when the credential holder changed (e.g. a different token in an unnamed home like Kimi),
@@ -448,7 +449,7 @@ export class UsageService {
     const kept = previous !== null && (!found.account || previous.key === identity(null).key) ? previous : null;
     let askedAt = kept ? previousAskedAt : null;
     const settle = (usage: ProviderUsage | null, wait: number): Entry => {
-      const sameAccount = sameAccountTag(provider.id, usage?.account ?? found.account?.label, "locked" in found ? null : found.chatgptAccount ?? null) ?? lockedSameAccount;
+      const sameAccount = sameAccountTag(provider.id, usage?.account ?? found.account?.label, quotaPool(provider.id, found)) ?? lockedSameAccount;
       return { usage, readAt: now, nextAt: now + wait, holder: lockedHolder ?? holderOf(found), askedAt, ...(sameAccount ? { sameAccount } : {}) };
     };
     const keep = (problem: UsageProblem, plan: string | null, wait: number, more: Pick<ProviderUsage, "failure" | "statusline_offer"> = {}) => settle({
@@ -608,16 +609,25 @@ function accountKey(id: UsageProviderId, account: Account | null | undefined, so
  */
 export function sameAccountTag(id: UsageProviderId, email: string | null | undefined, workspace: string | null | undefined = null): string | null {
   const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
-  if (!normalizedEmail || !normalizedEmail.includes("@")) return null;
+  const address = normalizedEmail.includes(" · ") ? normalizedEmail.slice(0, normalizedEmail.indexOf(" · ")) : normalizedEmail;
+  if (!address || !address.includes("@")) return null;
   if (id === "codex") {
     const normalizedWorkspace = typeof workspace === "string" ? workspace.trim() : "";
     if (!normalizedWorkspace) return null;
-    return createHash("sha256").update(`codex\0${normalizedEmail}\0${normalizedWorkspace}`).digest("hex").slice(0, 16);
+    return createHash("sha256").update(`codex\0${address}\0${normalizedWorkspace}`).digest("hex").slice(0, 16);
   }
   if (id === "claude") {
-    return createHash("sha256").update(`claude\0${normalizedEmail}`).digest("hex").slice(0, 16);
+    // "" means a Team seat whose organization is unknown: do not join it to a personal plan by email.
+    if (workspace === "") return null;
+    const normalizedWorkspace = typeof workspace === "string" ? workspace.trim() : "";
+    return createHash("sha256").update(normalizedWorkspace ? `claude\0${address}\0${normalizedWorkspace}` : `claude\0${address}`).digest("hex").slice(0, 16);
   }
   return null;
+}
+
+function quotaPool(id: UsageProviderId, found: Found): string | null {
+  if (id === "claude") return found.account?.workspace ?? null;
+  return "locked" in found ? null : found.chatgptAccount ?? null;
 }
 
 /** Pre-upgrade key for a credential that switched to a local place key (`grok:<slot>` or `codex:<workspace|user|email>`). */

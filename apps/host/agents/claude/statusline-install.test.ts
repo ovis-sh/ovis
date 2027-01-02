@@ -163,6 +163,14 @@ describe("status-line switch and capture", () => {
     expect(again.exitCode).toBe(0);
     expect(again.stdout.toString()).toStartWith("already installed");
     expect(draw("{}", link)).toBe("orig");
+    const capturePath = join(real, "herdr-statusline", "statusline-capture.ts");
+    writeFileSync(capturePath, `${readFileSync(capturePath, "utf8")}\n// stale helper\n`);
+    expect(run([], real).stdout.toString()).toStartWith("already installed");
+    expect(readFileSync(capturePath, "utf8")).not.toContain("stale helper");
+    expect(readFileSync(capturePath, "utf8")).toContain("organizationUuid");
+    writeFileSync(capturePath, "// user helper\n");
+    expect(run([], real).stdout.toString()).toStartWith("already installed");
+    expect(readFileSync(capturePath, "utf8")).toBe("// user helper\n");
     writeFileSync(settings(real), JSON.stringify({ statusLine: { type: "command", command: `sh ${settingsCommand(real)}` } }));
     const wrapped = readFileSync(settings(real), "utf8");
     expect(run([], real).exitCode).toBe(1);

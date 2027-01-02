@@ -153,6 +153,8 @@ there("Claude and Codex: by every name they may have been hidden by", async () =
   await write(".herdr/statusline-last.json", { rate_limits: { five_hour: { used_percentage: 25 } }, _herdr: { account: { id: "me__org-team" } } });
   expect(await claudeAccounts[0]!.shown!()).toBeNull();
   expect(await claudeAccounts[1]!.shown!()).toMatchObject({ windows: [{ span: "session", of: null, used: 0.25 }] });
+  await write(".claude.json", { oauthAccount: { accountUuid: "solo", emailAddress: "solo@example.com", organizationUuid: "org-solo", organizationType: "claude_team", organizationName: "Acme" } });
+  expect((await claude.accounts()).find(({ workspace }) => workspace === "org-solo")?.ids).toEqual(["claude:solo__org-solo", "claude:solo"]);
   const tokens = { access_token: token({ "https://api.openai.com/auth": { chatgpt_user_id: "u", chatgpt_account_id: "w" } }), account_id: "" };
   await write(".codex/auth.json", { tokens });
   await write(".codex-two/auth.json", { tokens: { access_token: "same", account_id: "w" } });

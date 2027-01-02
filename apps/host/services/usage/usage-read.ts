@@ -29,6 +29,8 @@ export interface UsageAccount {
   label: string | null;
   /** Previous identifier for matching hidden/removed preferences after an identity becomes issuer-scoped. */
   legacyId?: string;
+  /** Claude: organization id for a Team seat, "" when that seat names none, null for a personal plan. */
+  workspace?: string | null;
   /** When true, key by credential place (`id@hash`) so workspace-only or ambiguous claims stay local. */
   localOnly?: true;
   /** With `localOnly`: the id or the label says which person it is, and not only a workspace or what somebody called the row. */

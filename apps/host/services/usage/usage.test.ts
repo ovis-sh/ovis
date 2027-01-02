@@ -943,6 +943,7 @@ describe("providers", () => {
       ["claude:uuid-1__org-team", "me@example.com · Acme", "team", 7],
       ["claude:uuid-1__org-ent", "me@example.com · BigCo", "enterprise", 11],
     ]);
+    expect(report.providers.map((usage) => usage.same_account)).toEqual([undefined, undefined, undefined]);
 
     // statusline local fallback matches only the Team seat when captured under its org-scoped id
     const path = join(home, ".herdr", "statusline-last.json");
@@ -955,6 +956,18 @@ describe("providers", () => {
       ["claude:uuid-1__org-team", null, 29],
       ["claude:uuid-1__org-ent", "failed", undefined],
     ]);
+  });
+
+  it("keeps a Team seat hidden when only its pre-upgrade account id was hidden", async () => {
+    write(join(home, ".claude", ".credentials.json"), { claudeAiOauth: { accessToken: "team", expiresAt: NOW + HOUR, subscriptionType: "team" } });
+    write(join(home, ".claude.json"), {
+      oauthAccount: { accountUuid: "uuid-1", emailAddress: "me@example.com", organizationUuid: "org-team", organizationType: "claude_team", organizationName: "Acme" },
+    });
+    const service = new UsageService(context(), only("claude"));
+    service.skipAccounts(() => new Set(["claude:uuid-1"]));
+    const report = await service.report();
+    expect(report.providers.map((usage) => usage.key)).toEqual(["claude:uuid-1__org-team"]);
+    expect(requests.filter((request) => request.url === CLAUDE_USAGE)).toEqual([]);
   });
 
   it("finds a second Claude account in a ~/.claude-* config dir, named by its .claude.json", async () => {
@@ -2648,6 +2661,8 @@ describe("accounts across reads (review fixes)", () => {
     expect(sameAccountTag("codex", "me@example.com", "acct-1")).not.toBe(sameAccountTag("codex", "me@example.com", "acct-2"));
     expect(sameAccountTag("codex", "me@example.com", null)).toBeNull();
     expect(sameAccountTag("claude", "Me@Example.com")).toBe(sameAccountTag("claude", "me@example.com"));
+    expect(sameAccountTag("claude", "me@example.com · Acme", "org-team")).not.toBe(sameAccountTag("claude", "me@example.com"));
+    expect(sameAccountTag("claude", "me@example.com", "")).toBeNull();
     expect(sameAccountTag("claude", "not-an-email")).toBeNull();
     expect(sameAccountTag("grok", "me@example.com")).toBeNull();
 

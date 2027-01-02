@@ -25,6 +25,8 @@ export function claudeAccount(path: string): Account | null {
   return {
     id: orgUuid ? `${accountUuid}__${orgUuid}` : accountUuid,
     label: orgName ? (email ? `${email} · ${orgName}` : orgName) : email,
+    // null: a personal plan, matched by email. "": a Team seat whose organization is unknown, so no shared pool.
+    workspace: orgSeat ? (orgUuid ?? "") : null,
   };
 }
 
@@ -122,7 +124,16 @@ export const claude: UsageProvider = {
   id: "claude",
   recorded: [ompRecorded],
   async signIns(ctx) {
-    return (await Promise.all(claudeHomes(ctx).map((home) => claudeFound(ctx, home)))).flat();
+    const found = (await Promise.all(claudeHomes(ctx).map((home) => claudeFound(ctx, home)))).flat();
+    const ids = new Set(found.flatMap((signIn) => signIn.account?.id ? [signIn.account.id] : []));
+    return found.map((signIn) => {
+      const id = signIn.account?.id;
+      if (!id?.includes("__") || !signIn.account) return signIn;
+      const bare = id.slice(0, id.indexOf("__"));
+      // The bare id is safe to carry only when no personal sign-in still uses it.
+      if (ids.has(bare)) return signIn;
+      return { ...signIn, account: { ...signIn.account, legacyId: bare } };
+    });
   },
   readLocal(ctx, signIn) {
     const local = readStatusline(ctx.home, ctx.now());

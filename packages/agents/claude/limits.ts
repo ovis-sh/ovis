@@ -69,7 +69,7 @@ export const limits: Limits = {
       const seat = seatOf(owner);
       const ids = [`claude:${seat.id}`, ...Bun.file(path).size > MOST ? [placeOf("claude", home === usual() ? "default" : home)] : []];
       return {
-        ids, renew: ids.at(-1)!, name: seat.name, workspace: seat.workspace,
+        ids, renew: ids.at(-1)!, name: seat.name, workspace: seat.workspace, ...(seat.workspace ? { group: seat.id } : {}),
         async key(): ReturnType<Account["key"]> {
           const [item, file] = await Promise.all([fromKeychain(itemOf(home), Keys), readJson(join(home, ".credentials.json"), Keys)]);
           // somebody else may have signed in since
@@ -92,7 +92,16 @@ export const limits: Limits = {
         },
       };
     }));
-    return found.flatMap((account) => account ?? []);
+    const accounts = found.flatMap((account) => account ?? []);
+    const ids = new Set(accounts.flatMap((account) => account.ids));
+    return accounts.map((account) => {
+      const scoped = account.ids[0]?.startsWith("claude:") ? account.ids[0].slice("claude:".length) : "";
+      const split = scoped.indexOf("__");
+      if (split < 0) return account;
+      const legacy = `claude:${scoped.slice(0, split)}`;
+      // Carry the old hide key only when no personal sign-in still uses that bare id.
+      return ids.has(legacy) ? account : { ...account, ids: [...account.ids, legacy] };
+    });
   },
 
   async read(ask) {
