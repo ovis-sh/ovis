@@ -1482,6 +1482,49 @@ export const BROWSER_WAYS: Ways = {
     await see(page.getByRole("region", { name: "Apply for the job" }));
   } },
 
+  "a web page beside a chat: each tab keeps the width that it was given there, and one that shows something for the first time begins with the last (#9036)": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    browses(pc);
+    for (const pane of ["pay", "export", "retry"]) pc.browser(pane).put({ url: SITE, title: `The page of ${pane}` });
+    const edge = page.getByRole("separator", { name: /^Width of the boxes/ }), box = boxes(page).filter({ visible: true });
+    const goes = async (pane: string): Promise<void> => { await page.locator(`[data-tab="${pane}-tab"] a`).first().click(); await see(page.locator(`[data-pane="${pane}"]`)); };
+    const shows = async (pane: string): Promise<void> => { await page.getByRole("button", { name: "More", exact: true }).first().click(); await page.getByRole("menuitem", { name: "Web page" }).click(); await see(page.getByRole("region", { name: `The page of ${pane}` })); };
+    const wide = async (): Promise<number> => Math.round((await box.boundingBox())!.width);
+    const draws = async (by: number): Promise<number> => {
+      const { x } = (await edge.boundingBox())!, before = await wide();
+      await page.mouse.move(x, 500);
+      await page.mouse.down();
+      await page.mouse.move(x - by, 500, { steps: 3 });
+      await page.mouse.up();
+      await until(async () => Math.abs(await wide() - before - by) <= 1);
+      return wide();
+    };
+    await open("/pane/pay");
+    await shows("pay");
+    const half = await wide(), first = await draws(-100);
+    ok(first < half);
+    // the next one begins with that, and is drawn aside on its own
+    await goes("export");
+    await shows("export");
+    equal(await wide(), first);
+    const second = await draws(180);
+    for (const [pane, width] of [["pay", first], ["export", second]] as const) { await goes(pane); equal(await wide(), width); }
+    // once the window is loaded again as well
+    await page.reload();
+    await see(page.getByRole("region", { name: "The page of export" }));
+    equal(await wide(), second);
+    await goes("pay");
+    equal(await wide(), first);
+    await goes("retry");
+    await shows("retry");
+    equal(await wide(), second);
+    // put back where it was, and none of the others with it
+    await page.mouse.dblclick((await edge.boundingBox())!.x, 500);
+    await until(async () => await wide() === half);
+    await goes("export");
+    equal(await wide(), second);
+  } },
+
   "a web page beside a chat: one that an agent of another tab begins to use changes nothing in sight, and stands there once that is open, until somebody closes it": { ...PC, async walk({ page, pc, pcs, open }) {
     const title = "Apply for the job", its = page.getByRole("region", { name: title }), goes = async (name: string, pane: string): Promise<void> => { await page.locator(".agents").getByRole("link", { name }).click(); await see(page.locator(`[data-pane="${pane}"]`)); };
     const mini = pcs.get("mini")!;
