@@ -417,8 +417,8 @@ function AlertsPage({ w, own, pcs }: { w: SettingsWords; own: PcView; pcs: reado
   const on = now !== "off" || !alertsOff(), sought = useSought();
   const turn = async (to: boolean): Promise<void> => {
     used("preference_alerts");
-    // without a push there is the open page alone to turn on and off, for which it needs nobody's leave
-    if (!supported || (denied && to !== on)) return setAlerts(to);
+    // where no push is on, or may be without a question, there is the open page alone to turn on and off: that needs nobody's leave, and no waiting
+    if (!supported || to !== on && (to ? may !== "granted" : now === "off")) return setAlerts(to);
     setBusy(true); setMsg(null); setTried(null);
     try { if (!to) await turnOff(); else if (!await turnOn()) setMsg(permission() === "denied" ? refusal : t.alertsFailed); }
     catch { setMsg(t.alertsFailed); } finally { setBusy(false); }

@@ -20656,7 +20656,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/settings/agents");
     const main = page.getByRole("dialog", { name: "Settings", exact: true }), again = main.getByRole("button", { name: "Try again" });
     await see(again);
-    equal(await main.getByText("Loading…").count(), 0);
+    // the accounts under it are asked for apart
+    await until(async () => await main.getByText("Loading…").count() === 0);
     pc.catalogFail = pc.integrationsFail = false;
     await again.click();
     await see(main.getByText("Claude Code"));
