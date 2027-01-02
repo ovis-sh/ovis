@@ -91,10 +91,10 @@ export const words: SettingsWords = {
     haptics: "キー操作時に振動", attachButton: "ファイル添付ボタン", clipboard: "ペインからクリップボードへ", images: "ターミナルに画像を表示", codexDrag: "Codex のペイン: 選択とスクロールを Codex に任せる",
   },
   alerts: {
-    device: "通知を受け取る", turnOn: "通知をオンにする", httpsOnly: "プッシュ通知には HTTPS または localhost が必要です。iPhone ではホーム画面に追加したアプリを使ってください。",
+    device: "通知を受け取る", httpsOnly: "プッシュ通知には HTTPS または localhost が必要です。iPhone ではホーム画面に追加したアプリを使ってください。",
     denied: "ブラウザーの設定で通知を許可してから、もう一度お試しください。", deniedPhone: "スマートフォンの設定で Ovis の通知を許可してから、もう一度お試しください。", updateApp: "通知を受け取るには、Ovis アプリを更新してください。", when: "通知するとき", question: "質問が来たとき", permission: "許可が必要なとき",
     done: "作業が終わったとき", which: { off: "オフ", long: "1 分を超えたものだけ", always: "すべて" }, workers: "ほかのエージェントのタスク完了", error: "エラーで止まったとき", sound: "通知音を鳴らす", fromPc: (name) => `${name} からの通知`,
-    closed: "Ovis を閉じていても受け取る", doneWhich: "終了を知らせる作業", says: { alertInput: "返事を待っています", alertPermission: "許可を待っています", alertError: "エラーで止まりました", alertDone: "作業が終わりました" },
+    allow: "通知を許可", doneWhich: "終了を知らせる作業", says: { alertInput: "返事を待っています", alertPermission: "許可を待っています", alertError: "エラーで止まりました", alertDone: "作業が終わりました" },
   },
   shortcuts: {
     none: "なし",

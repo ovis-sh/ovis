@@ -91,10 +91,10 @@ export const words: SettingsWords = {
     haptics: "按键时振动", attachButton: "附加文件按钮", clipboard: "从窗格写入剪贴板", images: "在终端显示图片", codexDrag: "Codex 窗格：由 Codex 选择和滚动",
   },
   alerts: {
-    device: "接收提醒", turnOn: "开启提醒", httpsOnly: "推送提醒需要 HTTPS 或 localhost。在 iPhone 上请使用添加到主屏幕的应用。",
+    device: "接收提醒", httpsOnly: "推送提醒需要 HTTPS 或 localhost。在 iPhone 上请使用添加到主屏幕的应用。",
     denied: "请在浏览器设置中允许通知，然后重试。", deniedPhone: "请在手机的设置中允许 Ovis 的通知，然后重试。", updateApp: "要接收提醒，请更新 Ovis 应用。", when: "何时提醒我", question: "收到提问时", permission: "需要许可时",
     done: "任务完成时", which: { off: "关闭", long: "仅超过 1 分钟的", always: "全部" }, workers: "其他 Agent 委托的任务完成", error: "因错误停止时", sound: "播放提示音", fromPc: (name) => `来自 ${name} 的提醒`,
-    closed: "关闭 Ovis 后也接收", doneWhich: "完成时提醒的任务", says: { alertInput: "正在等你回答", alertPermission: "正在等你许可", alertError: "因错误停止了", alertDone: "任务已完成" },
+    allow: "允许通知", doneWhich: "完成时提醒的任务", says: { alertInput: "正在等你回答", alertPermission: "正在等你许可", alertError: "因错误停止了", alertDone: "任务已完成" },
   },
   shortcuts: {
     none: "无",

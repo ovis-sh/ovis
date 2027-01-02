@@ -418,10 +418,10 @@ function AlertsPage({ w, own, pcs }: { w: SettingsWords; own: PcView; pcs: reado
   const on = now !== "off" || !alertsOff(), sought = useSought();
   const turn = async (to: boolean): Promise<void> => {
     used("preference_alerts");
-    // where no push is on, or may be without a question, there is the open page alone to turn on and off: that needs nobody's leave, and no waiting
-    if (!supported || to !== on && (to ? may !== "granted" : now === "off")) return setAlerts(to);
+    // the open page alone is turned on and off where no push can be, and off at once where none is on
+    if (!supported || (to ? may === "denied" && !on : now === "off" && !busy)) return setAlerts(to);
     setBusy(true); setMsg(null); setTried(null);
-    try { if (!to) await turnOff(); else if (!await turnOn()) setMsg(permission() === "denied" ? refusal : t.alertsFailed); }
+    try { if (!to) await turnOff(); else if (!await turnOn() && !alertsOff()) setMsg(permission() === "denied" ? refusal : t.alertsFailed); }
     catch { setMsg(t.alertsFailed); } finally { setBusy(false); }
   };
   const sendOne = async (): Promise<void> => {
@@ -441,7 +441,11 @@ function AlertsPage({ w, own, pcs }: { w: SettingsWords; own: PcView; pcs: reado
   const keep = (row: keyof typeof ALERT_ROWS, name: SettingName, value: unknown): void => { used(ALERT_ROWS[row][0]); save(name, value, own); };
   return <>
     <Card>
-    <Row {...alertRow("alertsOn")} label={w.alerts.device} keywords={w.alerts.turnOn} help={about || undefined}><Toggle label={w.alerts.device} checked={on} disabled={busy || !turnsHere} onChange={(to) => void turn(to)} /></Row>
+    {/* what comes while Ovis is closed needs the leave of the device: turning them on asks for it, and where they are on without it, this does. The switch does not wait for that answer */}
+    <Row {...alertRow("alertsOn")} label={w.alerts.device} keywords={w.alerts.allow} help={about || undefined} state={now === "off" && msg && <span role="status">{msg}</span>}>
+      {on && now === "off" && supported && <button type="button" {...use("settings_alerts_on")} className={BTN} disabled={busy} onClick={() => void turn(true)}>{w.alerts.allow}</button>}
+      <Toggle label={w.alerts.device} checked={on} disabled={busy && !on || !turnsHere} onChange={(to) => void turn(to)} />
+    </Row>
     {(on || sought) && <>
       <Found text={[w.alerts.when, w.alerts.question, w.alerts.permission, w.alerts.error, w.alerts.done, ...Object.values(w.alerts.which)]}><div className="flex gap-4 px-4 pt-4 sheet:flex-col">
         <AlertPicture w={w} kind={kind} comes={{ alertInput: alertsOf.question, alertPermission: alertsOf.permission, alertError: alertsOf.error, alertDone: alertsOf.done !== "off" }[kind]} sounds={settings.sound} />
@@ -453,7 +457,6 @@ function AlertsPage({ w, own, pcs }: { w: SettingsWords; own: PcView; pcs: reado
         </div>
       </div></Found>
       <SwitchRow {...alertRow("alertSound")} label={w.alerts.sound} help={w.help.alertSound} usual={false} checked={settings.sound} onChange={(v) => keep("alertSound", "alertSound", v)} />
-      {now === "off" && supported && <Row mark={<Smartphone size={16} className="text-dim" />} label={w.alerts.closed} state={msg && <span role="status">{msg}</span>}><button type="button" {...use("settings_alerts_on")} className={BTN} disabled={busy} onClick={() => void turn(true)}>{w.alerts.turnOn}</button></Row>}
       {now !== "off" && <Row mark={<BellRing size={16} className="text-dim" />} label={w.rows.testAlert.label} help={w.rows.testAlert.help} state={(came ?? msg) && <span className="flex flex-wrap items-center gap-x-3 gap-y-2"><span role="status">{came ?? msg}</span>{lost && <button type="button" {...use("settings_alerts_anew")} className={BTN_PRIMARY} disabled={busy} onClick={() => void anew()}>{w.old.onAgain}</button>}</span>}><button type="button" {...use("settings_alerts_test")} className={BTN} disabled={busy || tried === "watch"} onClick={() => void sendOne()}>{tried === "tries" ? w.old.sending : w.old.sendTest}</button></Row>}
     </>}
     </Card>

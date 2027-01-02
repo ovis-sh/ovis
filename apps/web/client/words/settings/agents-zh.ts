@@ -4,7 +4,6 @@ export const agentsWords: AgentsSettingsWords = {
   loading: "正在加载…", tryAgain: "重试", cancel: "取消", apply: "应用", copy: "复制", copied: "已复制",
   default: "默认", reset: "重置", off: "关闭", offline: "离线",
   pcOffline: (pc) => `无法连接 ${pc}。此电脑离线期间无法保存更改。`,
-  scopeNewSessions: "对所有设备生效，从 Ovis 新启动的会话开始应用；正在运行的 Agent 不会改变。",
   scopeAllDevices: (pc) => `保存在 ${pc} 上，对所有设备生效。`,
   agents: {
     onThisPc: "此电脑", pcPicker: "电脑", checkAgain: "重新检查", checking: "正在检查…",
@@ -36,16 +35,16 @@ export const agentsWords: AgentsSettingsWords = {
     label: "权限",
     skipAll: "跳过所有权限确认",
     skipAllBody: "Ovis 启动的所有 Agent 都会不经询问直接执行命令。关闭后全部恢复默认。", skipTyped: "之后在 Ovis 中打开的终端里自己输入 codex 或 agy 启动时也一样。",
-    agentDefault: "Agent 默认", runWithoutAsking: "不询问直接运行",
-    claude: { default: "Agent 默认", acceptEdits: "自动接受编辑", auto: "自动", plan: "计划", dontAsk: "不询问", bypassPermissions: "跳过权限检查" },
-    codex: { default: "Agent 默认", readOnly: "只读", auto: "自动", fullAccess: "完全访问" },
+    agentDefault: "默认权限", runWithoutAsking: "不询问直接运行",
+    claude: { default: "默认权限", acceptEdits: "自动接受编辑", auto: "自动", plan: "计划", dontAsk: "不询问", bypassPermissions: "跳过权限检查" },
+    codex: { default: "默认权限", readOnly: "只读", auto: "自动", fullAccess: "完全访问" },
   },
   browser: {
     pages: "网页", pressLast: "最后一个按钮由我来按", pressLastNote: "这是告诉 Agent 的规则，并不会强制阻止。",
     pressLastDesc: "开启后，在付款、提交申请、发布或删除的最后一步之前，Agent 会把页面交给你。关闭时，如果你交代的正是这件事，它会自己按下最后一个按钮。更改从 Agent 下次接手页面时起生效。登录和验证码仍由你来完成，除非你另有指示。",
   },
   models: {
-    both: "模型和推理强度",
+    usual: "默认模型", both: "模型和推理强度",
     agent: "Agent", model: "模型", effort: "推理强度", unavailable: "不可用",
     invalidModel: "请填写一个不含空格的模型名称。", notInstalled: "未安装", signedOut: (agent) => `登录 ${agent} 后可查看其模型`,
   },

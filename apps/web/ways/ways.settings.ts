@@ -416,6 +416,23 @@ export const SETTINGS_WAYS: Ways = {
     equal(await page.evaluate(() => localStorage.getItem("ovis:count-device")), null);
   } },
 
+  "what becomes of the settings is told once, also where the page tells again before the PC has answered": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(telling);
+    await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ chatWidth: "wide" })); });
+    await open("/pane/pay");
+    // the PC says that it counts, and has heard of no setting yet
+    await until(async () => pc.told.length > 0 && await page.evaluate(() => (globalThis as unknown as { telling: number }).telling === 0));
+    equal(pc.told.flatMap(({ settings }) => settings ?? []).length, 0);
+    await page.evaluate(async () => {
+      const on = globalThis as unknown as { telling: number };
+      for (let i = 0; i < 3; i++) document.dispatchEvent(new Event("visibilitychange"));
+      while (on.telling > 0) await new Promise((done) => { setTimeout(done, 20); });
+    });
+    await leaves(page, pc);
+    equal(pc.told.flatMap(({ settings }) => settings ?? []).length, 1);
+  } },
+
   "each button, menu, shortcut, field and page is told by its name, and of the settings which ones were changed, but nothing that somebody wrote": { ...DESKTOP, async walk({ page, pc, open }) {
     const shown = (): Set<string> => new Set(pc.told.flatMap(({ shown }) => shown ?? [])), settingsTold = () => pc.told.flatMap(({ settings }) => settings ?? []);
     pc.gone("question:q1");

@@ -5,7 +5,6 @@ export const agentsWords: AgentsSettingsWords = {
   loading: "불러오는 중…", tryAgain: "다시 시도", cancel: "취소", apply: "적용", copy: "복사", copied: "복사됨",
   default: "기본값", reset: "재설정", off: "끄기", offline: "오프라인",
   pcOffline: (pc) => `${pc}에 연결할 수 없습니다. 이 PC가 오프라인인 동안에는 변경을 저장할 수 없습니다.`,
-  scopeNewSessions: "모든 기기에서, Ovis로 새로 시작하는 세션부터 적용됩니다. 실행 중인 에이전트는 바뀌지 않습니다.",
   scopeAllDevices: (pc) => `${pc}에 저장되어 모든 기기에 적용됩니다.`,
   agents: {
     onThisPc: "이 PC", pcPicker: "PC", checkAgain: "다시 확인", checking: "확인 중…",
@@ -37,16 +36,16 @@ export const agentsWords: AgentsSettingsWords = {
     label: "권한",
     skipAll: "모든 권한 건너뛰기",
     skipAllBody: "Ovis에서 시작하는 모든 에이전트가 묻지 않고 명령을 실행합니다. 끄면 모두 기본값으로 돌아갑니다.", skipTyped: "앞으로 Ovis에서 여는 터미널에 codex나 agy를 직접 입력해 실행할 때도 마찬가지입니다.",
-    agentDefault: "에이전트 기본값", runWithoutAsking: "묻지 않고 실행",
-    claude: { default: "에이전트 기본값", acceptEdits: "편집 자동 허용", auto: "자동", plan: "계획", dontAsk: "묻지 않기", bypassPermissions: "권한 확인 건너뛰기" },
-    codex: { default: "에이전트 기본값", readOnly: "읽기 전용", auto: "자동", fullAccess: "전체 권한" },
+    agentDefault: "기본 권한", runWithoutAsking: "묻지 않고 실행",
+    claude: { default: "기본 권한", acceptEdits: "편집 자동 허용", auto: "자동", plan: "계획", dontAsk: "묻지 않기", bypassPermissions: "권한 확인 건너뛰기" },
+    codex: { default: "기본 권한", readOnly: "읽기 전용", auto: "자동", fullAccess: "전체 권한" },
   },
   browser: {
     pages: "웹 페이지", pressLast: "마지막 버튼은 내가 누르기", pressLastNote: "에이전트에게 알려 주는 규칙이며, 누르지 못하게 막는 장치는 아닙니다.",
     pressLastDesc: "켜면 결제·지원·게시·삭제의 마지막 버튼 앞에서 에이전트가 화면을 나에게 넘깁니다. 끄면 내가 바로 그 일을 시켰을 때 에이전트가 마지막 버튼까지 직접 누릅니다. 바꾼 설정은 에이전트가 다음에 페이지를 맡을 때부터 적용됩니다. 로그인과 인증 코드는 따로 맡기지 않으면 그대로 내가 합니다.",
   },
   models: {
-    both: "모델과 추론 강도",
+    usual: "기본 모델", both: "모델과 추론 강도",
     agent: "에이전트", model: "모델", effort: "추론 강도", unavailable: "사용 불가",
     invalidModel: "띄어쓰기 없는 모델 이름 하나를 적으세요.", notInstalled: "설치되지 않음", signedOut: (agent) => `${agent}에 로그인하면 모델 목록이 보여요`,
   },

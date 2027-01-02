@@ -91,10 +91,10 @@ export const words: SettingsWords = {
     haptics: "키를 누를 때 진동", attachButton: "파일 첨부 버튼", clipboard: "패널에서 클립보드로 복사", images: "터미널에 그림 표시", codexDrag: "Codex에서 드래그로 기록 선택",
   },
   alerts: {
-    device: "알림 받기", turnOn: "알림 켜기", httpsOnly: "푸시 알림은 HTTPS 또는 localhost가 필요하고, iPhone에서는 홈 화면 앱이어야 합니다.",
+    device: "알림 받기", httpsOnly: "푸시 알림은 HTTPS 또는 localhost가 필요하고, iPhone에서는 홈 화면 앱이어야 합니다.",
     denied: "브라우저 설정에서 알림을 허용한 뒤 다시 시도하세요.", deniedPhone: "휴대폰 설정에서 Ovis 알림을 허용한 뒤 다시 시도하세요.", updateApp: "알림을 받으려면 Ovis 앱을 업데이트하세요.", when: "이럴 때 알림", question: "질문이 왔을 때", permission: "허락이 필요할 때",
     done: "작업이 끝났을 때", which: { off: "끄기", long: "1분 넘게 걸린 것만", always: "모두" }, workers: "다른 에이전트가 맡긴 일이 끝났을 때", error: "오류로 멈췄을 때", sound: "소리", fromPc: (name) => `${name}의 알림 받기`,
-    closed: "Ovis를 닫아도 받기", doneWhich: "끝났을 때 알릴 작업", says: { alertInput: "답을 기다려요", alertPermission: "허락을 기다려요", alertError: "오류로 멈췄어요", alertDone: "작업이 끝났어요" },
+    allow: "기기 알림 허용", doneWhich: "끝났을 때 알릴 작업", says: { alertInput: "답을 기다려요", alertPermission: "허락을 기다려요", alertError: "오류로 멈췄어요", alertDone: "작업이 끝났어요" },
   },
   shortcuts: {
     none: "없음",

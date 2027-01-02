@@ -132,11 +132,11 @@ export const InstallTile = (given: ComponentProps<typeof InstallButton>) => <div
 </div>;
 
 /** The terminal that the PC opened for `agent`, also for another window: the last tab that it named so (apps/host/panes/agent-catalog-install.ts). */
-const terminalOf = ({ entities }: PcView, { name }: AgentCatalogRow): string | undefined => [...entities.values()].flatMap((one) => one.kind === "tab" && (one.name === `Install ${name}` || one.name === `Uninstall ${name}`) ? panesIn(one.shape) : []).at(-1);
+const terminalOf = ({ entities }: PcView, { name }: AgentCatalogRow, removes = false): string | undefined => [...entities.values()].flatMap((one) => one.kind === "tab" && one.name === `${removes ? "Uninstall" : "Install"} ${name}` ? panesIn(one.shape) : []).at(-1);
 /** Why they did not come, for each that somebody tried, and where to look. */
 export const NotInstalled = ({ pc, agents, of, w }: Given & { agents: readonly AgentCatalogRow[]; of: (agent: string) => Install | undefined }) => agents.map((agent) => {
   const on = of(agent.id);
   if (on?.is !== "failed" && on?.is !== "unsure") return null;
-  const pane = on.pane !== null && paneOf(pc, on.pane) ? on.pane : on.is === "unsure" ? terminalOf(pc, agent) : undefined;
+  const pane = on.pane !== null && paneOf(pc, on.pane) ? on.pane : on.is === "unsure" ? terminalOf(pc, agent, on.removes) : undefined;
   return <p key={agent.id} className="mt-2 text-xs text-blocked" role="alert">{(on.removes ? on.is === "failed" ? w.agents.notRemoved : w.agents.unsureRemoved : on.is === "failed" ? w.agents.notCome : w.agents.unsure)(agent.name, on.why(w))}{pane !== undefined && <>{" "}<button type="button" {...use("agent_install")} className="inline-flex min-h-6 items-center text-accent underline touch:min-h-11" onClick={() => go(linkTo(pc, pane, "terminal"))}>{w.agents.openTerminal}</button></>}</p>;
 });

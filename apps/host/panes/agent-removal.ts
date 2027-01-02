@@ -8,14 +8,14 @@
  */
 import { accessSync, closeSync, constants, existsSync, lstatSync, openSync, readFileSync, readlinkSync, readSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { AgentCatalogEntry, CatalogPlatform } from "../../../packages/protocol/agent-catalog.ts";
 import { quote } from "../platform/shell-quote.ts";
 import type { AgentDetector } from "./agent-catalog-detect.ts";
 
 const NPM_NAME = "((?:@[a-z0-9][\\w.-]*/)?[a-z0-9][\\w.-]*)";
 const NPM = new RegExp(`^(.+)/lib/node_modules/${NPM_NAME}/`), BUN = new RegExp(`^(.+)/install/global/node_modules/${NPM_NAME}/`);
-const BREW = /\/(Cellar|Caskroom)\/([^/]+)\//, UV = /\/uv\/tools\/([^/]+)\//, PIPX = /\/pipx\/venvs\/([^/]+)\//;
+const BREW = /^(.+)\/(Cellar|Caskroom)\/([^/]+)\//, UV = /\/uv\/tools\/([^/]+)\//, PIPX = /\/pipx\/venvs\/([^/]+)\//;
 /** What an executable that needs no other file begins with: ELF, and Mach-O for one processor or several. */
 const COMPILED = new Set(["7f454c46", "cffaedfe", "cafebabe"]);
 
@@ -53,12 +53,13 @@ function folderOf(id: string, file: string, home: string): string | null {
 }
 
 /** The command that takes `executable` off this PC, for a POSIX shell. */
-export function removalOf(entry: Pick<AgentCatalogEntry, "id" | "packages">, executable: string, platform: CatalogPlatform | null, homeFolder = homedir()): string | null {
+export function removalOf(entry: Pick<AgentCatalogEntry, "id" | "packages" | "detect">, executable: string, platform: CatalogPlatform | null, homeFolder = homedir()): string | null {
   if (platform !== "linux" && platform !== "macos") return null;
   try {
     const home = realpathSync(homeFolder), file = realpathSync(executable), ours = (manager: string, name: string): boolean => entry.packages.some((one) => one.startsWith(`${manager}:`) && one.slice(manager.length + 1).split("/").at(-1) === name.replace(/@latest$/, ""));
-    const [, cellar, formula] = BREW.exec(file) ?? [];
-    if (formula && ours("brew", formula)) return `brew uninstall ${cellar === "Caskroom" ? "--cask " : ""}${quote(formula)}`;
+    const [, brewed = "", cellar, formula] = BREW.exec(file) ?? [], brew = join(brewed, "bin/brew");
+    // of two Homebrews the one that has it
+    if (formula && ours("brew", formula)) return !existsSync(brew) ? null : `${quote(brew)} uninstall ${cellar === "Caskroom" ? "--cask " : ""}${quote(formula)}`;
     const [, tool] = UV.exec(file) ?? [], [, venv] = PIPX.exec(file) ?? [];
     if (tool) return ours("uv", tool) ? `uv tool uninstall ${quote(tool)}` : null;
     if (venv) return ours("pipx", venv) ? `pipx uninstall ${quote(venv)}` : null;
@@ -74,7 +75,9 @@ export function removalOf(entry: Pick<AgentCatalogEntry, "id" | "packages">, exe
     if (file.includes("/node_modules/")) return null;
     const chain = chainOf(executable), folder = folderOf(entry.id, file, home);
     // one of several versions leaves a folder behind that an installer may take for a whole one
-    if (chain === null || (folder === null && (!isCompiled(file) || /\/_?versions\//.test(file)))) return null;
+    // a version manager leads the names of all its tools to one file of its own
+    const isIts = entry.detect.binaries.some((name) => basename(file) === name || basename(file).startsWith(`${name}-`));
+    if (chain === null || (folder === null && (!isIts || !isCompiled(file) || /\/_?versions\//.test(file)))) return null;
     const files = chain.filter((one) => folder === null || !one.startsWith(`${folder}/`)), places = [...files, ...folder === null ? [] : [folder]];
     if (!places.every((one) => realpathSync(dirname(one)).startsWith(`${home}/`) && writable(dirname(one)))) return null;
     return [`rm -f -- ${files.map(quote).join(" ")}`, ...folder === null ? [] : [`rm -rf -- ${quote(folder)}`]].join(" && ");

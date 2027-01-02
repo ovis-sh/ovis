@@ -76,10 +76,10 @@ export const words = {
     haptics: "Vibrate on key press", attachButton: "Attach files button", clipboard: "Clipboard from a pane", images: "Show pictures in the terminal", codexDrag: "Codex panes: let Codex select and scroll",
   },
   alerts: {
-    device: "Get alerts", turnOn: "Turn on alerts", httpsOnly: "Push alerts need HTTPS or localhost, and on iPhone the home-screen app.",
+    device: "Get alerts", httpsOnly: "Push alerts need HTTPS or localhost, and on iPhone the home-screen app.",
     denied: "Allow notifications in your browser settings, then try again.", deniedPhone: "Allow notifications for Ovis in the phone's Settings, then try again.", updateApp: "Update the Ovis app to get alerts.", when: "Alert me when", question: "Asks you something", permission: "Asks for permission",
     done: "Turn finished", which: { off: "Off", long: "Over a minute", always: "Every turn" }, workers: "Task for another agent finished", error: "Stops on an error", sound: "Play sounds", fromPc: (name: string) => `Alerts from ${name}`,
-    closed: "Also while Ovis is closed", doneWhich: "Turns that count as finished", says: { alertInput: "Waiting for your answer", alertPermission: "Waiting for your permission", alertError: "Stopped on an error", alertDone: "Finished" },
+    allow: "Allow notifications", doneWhich: "Turns that count as finished", says: { alertInput: "Waiting for your answer", alertPermission: "Waiting for your permission", alertError: "Stopped on an error", alertDone: "Finished" },
   },
   shortcuts: {
     none: "None",

@@ -18470,14 +18470,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/settings/alerts");
     // the open page tells of them by itself, and for a push the phone is asked
     await are(true);
-    await button("Turn on alerts").tap();
+    await button("Allow notifications").tap();
     await see(alerts.getByText("Allow notifications for Ovis in the phone's Settings, then try again."));
     equal(await did(), "phone");
     // allowed there, and back
     await page.evaluate("sessionStorage.setItem('says', 'granted'); sessionStorage.setItem('may', 'default')");
     await page.reload();
-    await button("Turn on alerts").tap();
-    await gone(button("Turn on alerts"));
+    await button("Allow notifications").tap();
+    await gone(button("Allow notifications"));
     await are(true);
     await button("Send test").tap();
     await see(alerts.getByText("Test notification sent."));
@@ -18523,7 +18523,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // none reaches this device yet, and the open page tells of them all the same
     await see(alerts.getByText("On in the app", { exact: true }));
     equal(await alerts.getByText("Push alerts need HTTPS").count(), 0);
-    await button("Turn on alerts").click();
+    await button("Allow notifications").click();
     await see(button("Send test"));
     equal(await did(), "on");
     // somebody takes the permission away in the browser's settings, and gives it back
@@ -20513,7 +20513,6 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
     // Permissions: unknown values are shown verbatim and preserved when editing another agent
     await open("/settings/permissions");
-    await see(page.getByTitle(/Applies to new sessions started from Ovis/));
     const claudeSelect = page.getByRole("combobox", { name: "Claude Code · Permissions" });
     await see(claudeSelect);
     equal((await claudeSelect.textContent())?.trim(), "futureMode");
@@ -20528,7 +20527,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.getByRole("option", { name: "Full access" }).click();
     const alert = page.getByRole("alert");
     await see(alert);
-    equal((await codexSelect.textContent())?.trim(), "Agent default");
+    equal((await codexSelect.textContent())?.trim(), "Default permission");
     equal(await page.evaluate(() => JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").codexLaunchMode), undefined);
     pc.preferencesFail = false;
     await alert.getByRole("button", { name: "Retry" }).click();
@@ -20572,9 +20571,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const pi = { name: "pi · Permissions", exact: true }, says = async (): Promise<string | undefined> => (await other.getByRole("combobox", pi).textContent())?.trim();
     equal(await says(), "Run without asking");
     await page.getByRole("combobox", pi).click();
-    await page.getByRole("option", { name: "Agent default" }).click();
+    await page.getByRole("option", { name: "Default permission" }).click();
     await until(() => pc.preferences["piApprovals"] === true);
-    await until(async () => await says() === "Agent default");
+    await until(async () => await says() === "Default permission");
     await other.close();
 
     // unknown model/effort shown as-is, why an agent lists none, validation rejects spaces, valid save works
@@ -20622,14 +20621,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/settings/permissions");
     const claude = page.getByRole("combobox", { name: "Claude Code · Permissions" }), codex = page.getByRole("combobox", { name: "Codex · Permissions" }), says = async (): Promise<(string | undefined)[]> => [(await claude.textContent())?.trim(), (await codex.textContent())?.trim()];
     await see(claude);
-    deepEqual(await says(), ["Agent default", "Agent default"]);
+    deepEqual(await says(), ["Default permission", "Default permission"]);
     // what is chosen here is the PC's from then on, and the next agent starts so
     await codex.click();
     await page.getByRole("option", { name: "Read only" }).click();
     await until(() => pc.preferences["codexLaunchMode"] === "readOnly");
     // the switch for all of them goes off with it, also where this window had not heard that another turned it on
     deepEqual(pc.preferences, { theme: "light", codexLaunchMode: "readOnly", skipPermissionsInTerminals: false });
-    deepEqual(await says(), ["Agent default", "Read only"]);
+    deepEqual(await says(), ["Default permission", "Read only"]);
   } },
 
   "a device that was refused a change of the settings makes one again once the PC lets it, without the connection ever having gone": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {

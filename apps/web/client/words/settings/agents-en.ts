@@ -3,7 +3,6 @@ export const agentsWords = {
   loading: "Loading…", tryAgain: "Try again", cancel: "Cancel", apply: "Apply", copy: "Copy", copied: "Copied",
   default: "Default", reset: "Reset", off: "Off", offline: "Offline",
   pcOffline: (pc: string) => `Cannot reach ${pc}. Changes cannot be saved while this PC is offline.`,
-  scopeNewSessions: "Applies to new sessions started from Ovis, on every device; a running agent is not changed.",
   scopeAllDevices: (pc: string) => `Saved on ${pc} for all devices.`,
   agents: {
     onThisPc: "On this PC", pcPicker: "PC", checkAgain: "Check again", checking: "Checking…",
@@ -35,16 +34,16 @@ export const agentsWords = {
     label: "Permissions",
     skipAll: "Skip every permission",
     skipAllBody: "Every agent that Ovis starts runs commands without asking. Turning it off puts all of them back to their defaults.", skipTyped: "So does one you type yourself in a terminal you open in Ovis from now on, such as codex or agy.",
-    agentDefault: "Agent default", runWithoutAsking: "Run without asking",
-    claude: { default: "Agent default", acceptEdits: "Accept edits", auto: "Auto", plan: "Plan", dontAsk: "Don't ask", bypassPermissions: "Bypass permissions" } as Record<string, string>,
-    codex: { default: "Agent default", readOnly: "Read only", auto: "Auto", fullAccess: "Full access" } as Record<string, string>,
+    agentDefault: "Default permission", runWithoutAsking: "Run without asking",
+    claude: { default: "Default permission", acceptEdits: "Accept edits", auto: "Auto", plan: "Plan", dontAsk: "Don't ask", bypassPermissions: "Bypass permissions" } as Record<string, string>,
+    codex: { default: "Default permission", readOnly: "Read only", auto: "Auto", fullAccess: "Full access" } as Record<string, string>,
   },
   browser: {
     pages: "Web pages", pressLast: "I press the last button myself", pressLastNote: "This is a rule the agents are told, not a lock.",
     pressLastDesc: "On: for the last press that pays, sends an application, posts or deletes, an agent hands the page to you. Off: it presses that itself where you asked for just that. A change holds from the next time an agent takes on a page. Sign-ins and codes stay yours unless you tell it otherwise.",
   },
   models: {
-    both: "Model and effort",
+    usual: "Default model", both: "Model and effort",
     agent: "Agent", model: "Model", effort: "Effort", unavailable: "Unavailable",
     invalidModel: "One model name, without spaces.", notInstalled: "Not installed", signedOut: (agent: string) => `Sign in to ${agent} to see its models`,
   },

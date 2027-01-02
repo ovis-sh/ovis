@@ -4,7 +4,6 @@ export const agentsWords: AgentsSettingsWords = {
   loading: "読み込み中…", tryAgain: "再試行", cancel: "キャンセル", apply: "適用", copy: "コピー", copied: "コピーしました",
   default: "既定", reset: "リセット", off: "オフ", offline: "オフライン",
   pcOffline: (pc) => `${pc} に接続できません。この PC がオフラインの間は、変更を保存できません。`,
-  scopeNewSessions: "すべてのデバイスで、Ovis から新しく始めるセッションに適用されます。実行中のエージェントは変わりません。",
   scopeAllDevices: (pc) => `${pc} に保存され、すべてのデバイスに反映されます。`,
   agents: {
     onThisPc: "この PC", pcPicker: "PC", checkAgain: "もう一度確認", checking: "確認中…",
@@ -36,16 +35,16 @@ export const agentsWords: AgentsSettingsWords = {
     label: "権限",
     skipAll: "すべての権限確認を省略",
     skipAllBody: "Ovis が起動するすべてのエージェントが、確認なしでコマンドを実行します。オフにすると、すべて既定に戻ります。", skipTyped: "これから Ovis で開くターミナルで codex や agy を自分で入力して起動したときも同じです。",
-    agentDefault: "エージェントの既定", runWithoutAsking: "確認せずに実行",
-    claude: { default: "エージェントの既定", acceptEdits: "編集を自動で許可", auto: "自動", plan: "計画", dontAsk: "確認しない", bypassPermissions: "権限確認をスキップ" },
-    codex: { default: "エージェントの既定", readOnly: "読み取り専用", auto: "自動", fullAccess: "フルアクセス" },
+    agentDefault: "既定の権限", runWithoutAsking: "確認せずに実行",
+    claude: { default: "既定の権限", acceptEdits: "編集を自動で許可", auto: "自動", plan: "計画", dontAsk: "確認しない", bypassPermissions: "権限確認をスキップ" },
+    codex: { default: "既定の権限", readOnly: "読み取り専用", auto: "自動", fullAccess: "フルアクセス" },
   },
   browser: {
     pages: "ウェブページ", pressLast: "最後のボタンは自分で押す", pressLastNote: "エージェントに伝えるルールで、押せないようにするものではありません。",
     pressLastDesc: "オンにすると、支払い、応募、投稿、削除を確定する最後のボタンの手前で、エージェントがページをあなたに渡します。オフのときは、あなたがまさにそれを頼んだ場合に、エージェントが最後のボタンまで自分で押します。変更は、エージェントが次にページを受け持つときから適用されます。サインインと確認コードは、任せると伝えないかぎり、あなたが行います。",
   },
   models: {
-    both: "モデルと推論の強さ",
+    usual: "既定のモデル", both: "モデルと推論の強さ",
     agent: "エージェント", model: "モデル", effort: "推論レベル", unavailable: "利用不可",
     invalidModel: "空白を含まないモデル名を 1 つ入力してください。", notInstalled: "未インストール", signedOut: (agent) => `${agent} にサインインするとモデルが表示されます`,
   },

@@ -50,12 +50,21 @@ describe.skipIf(process.platform === "win32")("how an agent is taken off this PC
     expect(says("codex", "node/lib/node_modules/@openai/codex/bin/codex.js")).toBe(`${q("node/bin/npm")} uninstall -g --prefix ${q("node")} '@openai/codex'`);
     its.put(".bun/bin/bun");
     expect(says("codex", ".bun/install/global/node_modules/@openai/codex/bin/codex.js")).toBe(`${q(".bun/bin/bun")} remove -g '@openai/codex'`);
-    expect(says("claude", "brew/Caskroom/claude-code@latest/2.1/claude")).toBe("brew uninstall --cask 'claude-code@latest'");
-    expect(says("gemini", "brew/Cellar/gemini-cli/1/libexec/lib/node_modules/@google/gemini-cli/a.js")).toBe("brew uninstall 'gemini-cli'");
+    expect(says("claude", "other/Caskroom/claude-code/2.1/claude")).toBeNull();
+    its.put("brew/bin/brew");
+    expect(says("claude", "brew/Caskroom/claude-code@latest/2.1/claude")).toBe(`${q("brew/bin/brew")} uninstall --cask 'claude-code@latest'`);
+    expect(says("gemini", "brew/Cellar/gemini-cli/1/libexec/lib/node_modules/@google/gemini-cli/a.js")).toBe(`${q("brew/bin/brew")} uninstall 'gemini-cli'`);
     expect(says("letta", ".local/share/uv/tools/letta/bin/letta")).toBe("uv tool uninstall 'letta'");
     // what Homebrew's node holds is no formula of the agent's: node itself stays
     its.put("brew/Cellar/node/22/lib/node_modules/@openai/codex/package.json", "{}"); mkdirSync(join(its.at, "brew/Cellar/node/22/bin"));
     expect(says("codex", "brew/Cellar/node/22/lib/node_modules/@openai/codex/a.js")).toBe(`npm uninstall -g --prefix ${q("brew/Cellar/node/22")} '@openai/codex'`);
+  });
+
+  it("leaves the one file by which a version manager starts all of its tools", () => {
+    const its = home();
+    its.put(".volta/bin/volta-shim"); its.put(".local/bin/mise");
+    expect(removalOf(of("codex"), its.link(".volta/bin/codex", "volta-shim"), "linux", its.at)).toBeNull();
+    expect(removalOf(of("codex"), its.link(".local/share/mise/shims/codex", join(its.at, ".local/bin/mise")), "linux", its.at)).toBeNull();
   });
 
   it("knows nothing of what it was not shown to be: a script of the person's, one of several versions, another's file, Windows", () => {
