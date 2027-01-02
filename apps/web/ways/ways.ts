@@ -11324,7 +11324,7 @@ export const WAYS: Ways = {
   "a link of the old client to a group of the settings stands at it, also in a part that is folded away": { size: { width: 1200, height: 500 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     for (const [asks, group] of [
-      ["appearance&section=typography", "typography"], ["appearance&section=interface", "interface"], ["appearance&section=sidebar", "sidebar-more"], ["appearance&section=sidebar-more", "sidebar-more"], ["appearance&section=typography-more", "typography"],
+      ["appearance&section=typography", "typography"], ["appearance&section=interface", "interface"], ["appearance&section=sidebar", "sidebar-more"], ["appearance&section=sidebar-more", "sidebar-more"], ["appearance&section=typography-more", "file-viewer"],
       ["appearance&section=chat-more", "conversation-more"], ["chat&section=composer", "composer"], ["chat&section=quick-replies", "composer"], ["chat&section=links", "file-viewer"], ["alerts&section=alert-pcs", "alert-pcs"],
     ] as const) { await open(`/?settings=${asks}`); await standsAt(page, group); }
   } },
@@ -20326,6 +20326,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const rests = async (): Promise<void> => { await page.mouse.move(5, 5); await page.mouse.move(...await name(), { steps: 4 }); await see(tip); };
     await open("/settings/chat");
     await see(widths);
+    // the address leads down to a group, and what still comes above it moves the rows from under a mouse
+    await standsAt(page, "conversation-more");
+    let stood = "";
+    await until(async () => { const before = stood; await Bun.sleep(300); return (stood = (await name()).join()) === before; });
     // whoever only chooses is told nothing, and nothing lies over the row above
     await widths.hover();
     await Bun.sleep(700);
@@ -20623,7 +20627,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await codex.click();
     await page.getByRole("option", { name: "Read only" }).click();
     await until(() => pc.preferences["codexLaunchMode"] === "readOnly");
-    deepEqual(pc.preferences, { theme: "light", codexLaunchMode: "readOnly" });
+    // the switch for all of them goes off with it, also where this window had not heard that another turned it on
+    deepEqual(pc.preferences, { theme: "light", codexLaunchMode: "readOnly", skipPermissionsInTerminals: false });
     deepEqual(await says(), ["Agent default", "Read only"]);
   } },
 
