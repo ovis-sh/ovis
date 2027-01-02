@@ -84,7 +84,9 @@ when dropping support for an older core.
 Blocks tagged `from-zero` run in order, as written, on a fresh runner every night
 ([.github/workflows/from-zero.yml](.github/workflows/from-zero.yml)): keep them working from a clean clone.
 
-`bun test` runs the unit and integration suites together. Changes to how Chat sends to a terminal agent
+`bun run test` runs the unit and integration suites together, each file apart from what the others leave behind
+(`--isolate`) and with CI's time limit. Give a `bun test` of several files `--isolate` too: without it some tests of the
+screens fail or never end after certain others. Changes to how Chat sends to a terminal agent
 also have `bun run test:send`: it sends generated messages through Chat to the real Claude Code, Codex,
 Pi and OpenCode CLIs in the `ovis-test` session, against a local model stub, so it needs those four CLIs installed but no login. Its options are at
 the top of [scripts/send-conformance.ts](scripts/send-conformance.ts). Native Windows pane-fit QA has its steps at the top of
