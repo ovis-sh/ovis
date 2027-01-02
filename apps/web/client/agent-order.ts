@@ -1,22 +1,24 @@
 import { recall, remember } from "./remember.ts";
 import type { Place } from "./screens/rows.tsx";
-import { saved } from "./settings.ts";
+import { all, said, saved } from "./settings.ts";
 
 /** How the agents of the list stand: in groups by how they do or by their workspace, or in one row by who waits, what changed or their names. */
 export interface Order { by: "state" | "workspace" | "waiting" | "activity" | "name"; /** Within a state: what changed last or waits longest first, or by name. */ within: "recent" | "wait" | "name"; /** Names from Z to A, or the oldest change first. */ reverse: boolean }
+export type SharedOrder = "waiting" | "workspace" | "activity";
+export const isSharedOrder = (value: unknown): value is SharedOrder => value === "waiting" || value === "workspace" || value === "activity";
 
 const KEPT = "ovis:next-agent-order";
 const fields = (key: string): Record<string, unknown> => { const kept = saved(key); return typeof kept === "object" && kept !== null ? kept as Record<string, unknown> : {}; };
 
-/** What somebody chose here, and until then what they had in today's Ovis. That says "waiting" also for whoever never chose, so it counts as no choice. */
+/** What somebody chose here, and until then what they had in 0.5 (locally or shared from their PC). */
 export function orderNow(): Order {
   if (recall(KEPT) !== null) {
     const { by, within, reverse } = fields(KEPT);
     return { by: by === "workspace" || by === "waiting" || by === "activity" || by === "name" ? by : "state", within: within === "wait" || within === "name" ? within : "recent", reverse: reverse === true };
   }
-  const groups = saved("ovis:agent-groups") === true, sort = fields("ovis:agent-sort"), order = fields("ovis:settings")["agentOrder"], within = saved("ovis:agent-group-sort");
+  const groups = saved("ovis:agent-groups") === true, sort = fields("ovis:agent-sort"), order = fields("ovis:settings")["agentOrder"] ?? all["agentOrder"] ?? said.byPc["agentOrder"], within = saved("ovis:agent-group-sort");
   return {
-    by: groups ? "state" : sort["by"] === "name" ? "name" : order === "workspace" || order === "activity" ? order : "state",
+    by: groups ? "state" : sort["by"] === "name" ? "name" : isSharedOrder(order) ? order : "state",
     // grouped there, whoever never chose had the longest wait first
     within: !groups || within === "recent" ? "recent" : within === "name" ? within : "wait",
     reverse: sort["reverse"] === true,
@@ -26,6 +28,12 @@ export function orderNow(): Order {
 /** null is what they had in today's Ovis. */
 export const keepOrder = (order: Order | null): void => remember(KEPT, order && JSON.stringify(order));
 export const isOrdered = (): boolean => recall(KEPT) !== null;
+/** Carries a shared order change from another device into this device's saved order, leaving device-only choices (Priority, Name) alone. */
+export function syncSharedOrder(order: unknown): void {
+  if (!isSharedOrder(order) || recall(KEPT) === null) return;
+  const current = orderNow();
+  if (isSharedOrder(current.by) && current.by !== order) keepOrder({ ...current, by: order });
+}
 
 /** One agent as its order sees it: what it is called, since when it stands as it does, and whether it waits for somebody. */
 export interface Ranked { title: string; since: number | undefined; asks: boolean }

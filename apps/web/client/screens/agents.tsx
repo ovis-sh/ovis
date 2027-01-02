@@ -1,8 +1,8 @@
 import { ChevronDown, ChevronRight, Clock } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import type { Status } from "../../../../packages/wire/v1.ts";
-import { familiesIn, inOrder, keepOrder, type Order, orderNow } from "../agent-order.ts";
-import { settings, settingsVersion, subscribeSettings } from "../settings.ts";
+import { familiesIn, inOrder, isSharedOrder, keepOrder, type Order, orderNow } from "../agent-order.ts";
+import { all, set, settings, settingsVersion, subscribeSettings } from "../settings.ts";
 import { FOLDED, foldedGroups, groupNameOf, groupsNow, REGROUPED } from "../groups.ts";
 import { later } from "../later.ts";
 import { More } from "../more.tsx";
@@ -38,11 +38,11 @@ interface Stood { part: string; at: number; seen: boolean }
 interface Held { at: Map<string, Stood>; /** Whoever comes stands behind all of those. */ next: number; /** The heads there were. */ heads: ReadonlySet<string>; known: ReadonlySet<string>; asking: ReadonlySet<string>; chosen: string | undefined }
 
 /** Every agent, by how it stands or as somebody chose, each with its helpers under it. `searching`: what is looked for shows also where it was folded away. */
-export function Agents({ places, pinned, statusOf, chosen, searching, sent, open: shown, turn, isOpen, fold, menuOf, asks }: {
-  places: readonly Place[]; /** By their keys, in their order. */ pinned: readonly string[]; statusOf: (place: Place) => Status; chosen: string | undefined; searching: boolean; sent: readonly Sent[];
+export function Agents({ own, places, pinned, statusOf, chosen, searching, sent, open: shown, turn, isOpen, fold, menuOf, asks }: {
+  own?: { address: string; watch: boolean } | undefined; places: readonly Place[]; /** By their keys, in their order. */ pinned: readonly string[]; statusOf: (place: Place) => Status; chosen: string | undefined; searching: boolean; sent: readonly Sent[];
   open: boolean; turn: () => void; isOpen: (key: string, usual?: boolean) => boolean; fold: (key: string, open: boolean) => void; menuOf: (place: Place) => string | undefined; /** That menu is here. */ asks: boolean;
 }) {
-  const rows = useRows({ statusOf, chosen, sent, menuOf, asks }), [order, reorder] = useOrder(), herdr = useSigns() === "herdr";
+  const rows = useRows({ statusOf, chosen, sent, menuOf, asks }), [order, reorder] = useOrder(own), herdr = useSigns() === "herdr";
   const [groups] = useOfSettings(groupsNow), [folded, setFolded] = useOfSettings(foldedGroups);
   const foldGroup = (name: string, open: boolean): void => { const next = [...foldedGroups().filter((one) => one !== name), ...open ? [] : [name]]; remember(FOLDED, JSON.stringify(next)); setFolded(next); };
   // whoever puts one into another group sees it go at once
@@ -148,10 +148,15 @@ function useOfSettings<T>(read: () => T): [is: T, put: (is: T) => void] {
   return [now.is, (is) => keep({ version: settingsVersion(), is })];
 }
 /** The order somebody chose for the agents, and what changes it. */
-export function useOrder(): [order: Order, reorder: (change: Partial<Order>) => void] {
+export function useOrder(own?: { address: string; watch: boolean }): [order: Order, reorder: (change: Partial<Order>) => void] {
   // the settings lie over the list, and have the same choice
   const [order, setOrder] = useOfSettings(orderNow);
-  return [order, (change) => { const next = { ...order, ...change }; setOrder(next); keepOrder(next); }];
+  return [order, (change) => {
+    const next = { ...order, ...change };
+    setOrder(next);
+    keepOrder(next);
+    if (own && !own.watch && isSharedOrder(next.by) && next.by !== all["agentOrder"]) set("agentOrder", next.by, own);
+  }];
 }
 /** The clock at the head of the agents: how they stand, and what there is to say more of the order that holds. */
 export function Arrange({ order, arrange }: { order: Order; arrange: (change: Partial<Order>) => void }) {

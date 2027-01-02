@@ -210,6 +210,24 @@ export const SETTINGS_WAYS: Ways = {
     }
   } },
 
+  "upgrading from 0.5 keeps waiting-first agent order, whole-page files and new-tab local links until changed": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "done" });
+    pc.chats.set("pay", talk({ type: "text", text: "[Local](http://localhost:5173/path)" }));
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ palette: "amber", agentOrder: "waiting", fileOpen: "popup" }))`);
+    await open("/pane/pay/chat");
+    const agents = page.locator(".agents");
+    await see(agents.getByRole("button", { name: "Sort agents: Waiting first" }));
+    const local = page.getByRole("log").getByRole("link", { name: "Local" });
+    await see(local);
+    equal(await local.getAttribute("target"), "_blank");
+    // Changing to another shared order syncs agentOrder to the PC
+    await agents.getByRole("button", { name: "Sort agents: Waiting first" }).click();
+    await page.getByRole("menuitem", { name: "Grouped by workspace" }).click();
+    await see(agents.getByRole("button", { name: "Sort agents: Grouped by workspace" }));
+    await until(() => pc.preferences["agentOrder"] === "workspace");
+  } },
+
   "restored settings send one touch key at a time without sending the draft and count the row": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await page.addInitScript(telling);

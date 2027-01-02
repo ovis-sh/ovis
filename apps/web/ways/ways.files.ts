@@ -232,9 +232,18 @@ export const FILE_WAYS: Ways = {
     await see(box.getByRole("heading", { name: "Guide" }));
     // others work in that folder too: it is the one that was in front before
     ok(path().startsWith("/pane/pay"), path());
-    // what the old client wrote for everybody is no choice, its own key is
+    // 0.5's fileOpen carries over until an explicit choice is saved in ovis:file-open
     await page.evaluate(() => { localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"), fileOpen: "popup" })); });
     await page.reload();
+    await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/docs/a.md`)}`);
+    await until(() => path() === `/file/${SHOP}/docs/a.md`);
+    await page.getByRole("link", { name: "the next one" }).click();
+    await until(() => path().startsWith(`/file/${SHOP}/docs/b.md`));
+    await open("/settings/chat?at=file-viewer");
+    await page.getByRole("radio", { name: "Beside the pane" }).or(page.getByRole("button", { name: "Beside the pane" })).first().click();
+    equal(await page.evaluate(() => localStorage.getItem("ovis:file-open")), '"split"');
+    await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/docs/a.md`)}`);
+    await see(box.getByRole("heading", { name: "Guide" }));
     await box.getByRole("link", { name: "the next one" }).click();
     await see(box.getByRole("heading", { name: "Second" }));
     await open("/settings/chat?at=file-viewer");
