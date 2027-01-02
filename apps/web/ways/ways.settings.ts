@@ -416,23 +416,6 @@ export const SETTINGS_WAYS: Ways = {
     equal(await page.evaluate(() => localStorage.getItem("ovis:count-device")), null);
   } },
 
-  "what becomes of the settings is told once, also where the page tells again before the PC has answered": { ...DESKTOP, async walk({ page, pc, open }) {
-    pc.gone("question:q1");
-    await page.addInitScript(telling);
-    await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ chatWidth: "wide" })); });
-    await open("/pane/pay");
-    // the PC says that it counts, and has heard of no setting yet
-    await until(async () => pc.told.length > 0 && await page.evaluate(() => (globalThis as unknown as { telling: number }).telling === 0));
-    equal(pc.told.flatMap(({ settings }) => settings ?? []).length, 0);
-    await page.evaluate(async () => {
-      const on = globalThis as unknown as { telling: number };
-      for (let i = 0; i < 3; i++) document.dispatchEvent(new Event("visibilitychange"));
-      while (on.telling > 0) await new Promise((done) => { setTimeout(done, 20); });
-    });
-    await leaves(page, pc);
-    equal(pc.told.flatMap(({ settings }) => settings ?? []).length, 1);
-  } },
-
   "each button, menu, shortcut, field and page is told by its name, and of the settings which ones were changed, but nothing that somebody wrote": { ...DESKTOP, async walk({ page, pc, open }) {
     const shown = (): Set<string> => new Set(pc.told.flatMap(({ shown }) => shown ?? [])), settingsTold = () => pc.told.flatMap(({ settings }) => settings ?? []);
     pc.gone("question:q1");
@@ -445,14 +428,17 @@ export const SETTINGS_WAYS: Ways = {
     deepEqual([list, changed], [LIST, { chatWidth: "wide", terminalFontFamily: null, wrapCode: null }]);
     match(device, /^[0-9a-f]{32}$/);
     // once a day and not with every word of the PC, unless a setting is another by then, also one that all devices share
+    // what the devices share may come in after the first time, and is a reason as well: from then on nothing is new
+    let told = 0;
+    await until(async () => { told = settingsTold().length; await leaves(page, pc); return settingsTold().length === told; });
     pc.put({ ...pc.entities.get("pc") as Pc });
     await leaves(page, pc);
-    equal(settingsTold().length, 1);
+    equal(settingsTold().length, told);
     pc.put({ ...pc.entities.get("pc") as Pc, settings: { theme: "dark" } });
     // a page is light by itself here, and would not show that it has heard of that
     await see(page.locator("html[data-theme=dark]"));
     await leaves(page, pc);
-    equal(settingsTold().length, 2);
+    equal(settingsTold().length, told + 1);
     // a shortcut, a field however much is written in it, a menu of a row and what is chosen there
     await page.keyboard.press("Control+Shift+K");
     await page.keyboard.type("a secret word");

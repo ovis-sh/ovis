@@ -20332,6 +20332,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(async () => { const before = stood; await Bun.sleep(300); return (stood = (await name()).join()) === before; });
     // whoever only chooses is told nothing, and nothing lies over the row above
     await widths.hover();
+    // that may have scrolled, as no person does: whoever turns the wheel is led to the group no more
+    await page.mouse.wheel(0, 1);
     await Bun.sleep(700);
     equal(await tip.count(), 0);
     await rests();
@@ -20527,7 +20529,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.getByRole("option", { name: "Full access" }).click();
     const alert = page.getByRole("alert");
     await see(alert);
-    equal((await codexSelect.textContent())?.trim(), "Default permission");
+    equal((await codexSelect.textContent())?.trim(), "Default mode");
     equal(await page.evaluate(() => JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").codexLaunchMode), undefined);
     pc.preferencesFail = false;
     await alert.getByRole("button", { name: "Retry" }).click();
@@ -20571,9 +20573,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const pi = { name: "pi · Permissions", exact: true }, says = async (): Promise<string | undefined> => (await other.getByRole("combobox", pi).textContent())?.trim();
     equal(await says(), "Run without asking");
     await page.getByRole("combobox", pi).click();
-    await page.getByRole("option", { name: "Default permission" }).click();
+    await page.getByRole("option", { name: "Default mode" }).click();
     await until(() => pc.preferences["piApprovals"] === true);
-    await until(async () => await says() === "Default permission");
+    await until(async () => await says() === "Default mode");
     await other.close();
 
     // unknown model/effort shown as-is, why an agent lists none, validation rejects spaces, valid save works
@@ -20621,14 +20623,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/settings/permissions");
     const claude = page.getByRole("combobox", { name: "Claude Code · Permissions" }), codex = page.getByRole("combobox", { name: "Codex · Permissions" }), says = async (): Promise<(string | undefined)[]> => [(await claude.textContent())?.trim(), (await codex.textContent())?.trim()];
     await see(claude);
-    deepEqual(await says(), ["Default permission", "Default permission"]);
+    deepEqual(await says(), ["Default mode", "Default mode"]);
     // what is chosen here is the PC's from then on, and the next agent starts so
     await codex.click();
     await page.getByRole("option", { name: "Read only" }).click();
     await until(() => pc.preferences["codexLaunchMode"] === "readOnly");
     // the switch for all of them goes off with it, also where this window had not heard that another turned it on
     deepEqual(pc.preferences, { theme: "light", codexLaunchMode: "readOnly", skipPermissionsInTerminals: false });
-    deepEqual(await says(), ["Default permission", "Read only"]);
+    deepEqual(await says(), ["Default mode", "Read only"]);
   } },
 
   "a device that was refused a change of the settings makes one again once the PC lets it, without the connection ever having gone": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {

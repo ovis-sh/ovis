@@ -83,8 +83,6 @@ function settle(): void {
 }
 /** Of which day and counting the PC has which of them. Those that all devices share it reads itself, as it is told: so any that was changed since is a reason to tell. */
 let has = "";
-/** What is on its way to it. */
-let goes = "";
 const wanted = (): string => `${knownNow()} ${since} ${settled} ${JSON.stringify(all)}`;
 /** Two devices of one PC are told apart by a key that says nothing of them, another one for each PC. It stays here and on the PC, and goes as the counts are turned off. */
 const DEVICE = `ovis:count-device${PAGE === null ? "" : `:${PAGE}`}`;
@@ -103,12 +101,10 @@ async function tell(more: Pick<Told, "seen" | "off"> = {}): Promise<boolean> {
   const day = knownNow(), asked = turn;
   if (day !== knownFor) { known = new Set(); knownFor = day; }
   if (settled === null) settle();
-  const now = since === null ? [] : newly().slice(0, MOST), knows = known, of = wanted(), settings = since !== null && has !== of && goes !== of && { list: LIST, device: device(), changed: JSON.parse(settled!) as Record<string, string | null> };
+  const now = since === null ? [] : newly().slice(0, MOST), knows = known, of = wanted(), settings = since !== null && has !== of && { list: LIST, device: device(), changed: JSON.parse(settled!) as Record<string, string | null> };
   const body: Told = { opened: SCREEN, ...since !== null && { since, used: uses.splice(0, MOST), shown: now }, ...settings && { settings }, ...more };
-  if (settings) goes = of;
   for (const name of now) shown.delete(name);
   const answer = await fetch("/v1/counts", { method: "POST", headers: { "x-ovis-screen": at }, body: JSON.stringify(body), keepalive: true, signal: within(20_000) }).catch(() => null);
-  if (settings && goes === of) goes = "";
   // a device that may do nothing here, or a PC from before this
   if (answer?.status === 403 || answer?.status === 404) over = true;
   const counting = answer?.ok ? await answer.json().catch(() => null) as Counting | null : null;

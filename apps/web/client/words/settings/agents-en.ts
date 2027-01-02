@@ -34,9 +34,9 @@ export const agentsWords = {
     label: "Permissions",
     skipAll: "Skip every permission",
     skipAllBody: "Every agent that Ovis starts runs commands without asking. Turning it off puts all of them back to their defaults.", skipTyped: "So does one you type yourself in a terminal you open in Ovis from now on, such as codex or agy.",
-    agentDefault: "Default permission", runWithoutAsking: "Run without asking",
-    claude: { default: "Default permission", acceptEdits: "Accept edits", auto: "Auto", plan: "Plan", dontAsk: "Don't ask", bypassPermissions: "Bypass permissions" } as Record<string, string>,
-    codex: { default: "Default permission", readOnly: "Read only", auto: "Auto", fullAccess: "Full access" } as Record<string, string>,
+    agentDefault: "Default mode", runWithoutAsking: "Run without asking",
+    claude: { default: "Default mode", acceptEdits: "Accept edits", auto: "Auto", plan: "Plan", dontAsk: "Don't ask", bypassPermissions: "Bypass permissions" } as Record<string, string>,
+    codex: { default: "Default mode", readOnly: "Read only", auto: "Auto", fullAccess: "Full access" } as Record<string, string>,
   },
   browser: {
     pages: "Web pages", pressLast: "I press the last button myself", pressLastNote: "This is a rule the agents are told, not a lock.",
