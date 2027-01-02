@@ -75,7 +75,11 @@ it("calls a workspace on herdr-core that nobody renamed as the project all its t
     const { change, goes, shown } = desk();
     const first = (await change({ do: "new_workspace", folder: at(began) }))!, { id: workspace } = await shown();
     let home = began, terminals = [{ id: first, began, now: began }], given: string | null = null;
-    const works = (): Place => { const [to, ...others] = terminals.map(({ now }) => went(home, now)); return to && others.every((other) => other === to) ? to : home; };
+    const works = (): Place => {
+      const all = terminals.map(({ now }) => went(home, now));
+      // somebody who is further down than the others is with them
+      return all.includes(null) ? home : all.find((to) => all.every((other) => other === to || went(to!, other!) === null)) ?? home;
+    };
     for (const step of steps) {
       if ("goes" in step) { const one = terminals[step.goes % terminals.length]!; one.now = step.to; goes(one.id, at(step.to)); }
       if ("allGo" in step) for (const one of terminals) { one.now = step.allGo; goes(one.id, at(step.allGo)); }
@@ -92,6 +96,8 @@ it("calls a workspace on herdr-core that nobody renamed as the project all its t
     ["daily", [{ goes: 0, to: "horcrux" }, { tab: true }, { closes: 0 }, { allGo: "other" }]],
     // one of two is not all of them
     ["daily", [{ tab: true }, { goes: 1, to: "horcrux" }, { closes: 0 }]],
+    // one goes on to a folder below the other one's, and to a project of its own
+    ["other", [{ tab: true }, { allGo: "daily" }, { goes: 0, to: "daily/notes" }, { goes: 1, to: "horcrux" }]],
     // the home folder has every project in it
     [".", [{ goes: 0, to: "horcrux/src" }, { goes: 0, to: "daily" }]],
     // about the same as before
@@ -126,4 +132,24 @@ it("does not hold up the list for a disk that does not answer, nor asks it again
   await Bun.sleep(0);
   expect(await Promise.race([look(), Bun.sleep(100).then(() => asked[1]!.resolve(at("horcrux"))).then(look)])).toMatchObject({ folder: at("horcrux"), name: "horcrux" });
   for (const one of asked) one.resolve(at("horcrux"));
+});
+
+it("asks once for all that look at the same time, and takes no answer about a folder that the terminals have left since (#9025)", async () => {
+  const asked: { to: string; answer: PromiseWithResolvers<string | null> }[] = [];
+  const works = new WorksAt((_, to) => { const answer = Promise.withResolvers<string | null>(); asked.push({ to, answer }); return answer.promise; }), look = (now: Place) => alone(at("daily"), at(now), { "ovis.workspace": "daily" }, works);
+  const both = [look("horcrux"), look("horcrux")];
+  await Bun.sleep(0);
+  expect(asked.map(({ to }) => to)).toEqual([at("horcrux")]);
+  const next = look("other"), back = look("daily");
+  asked[0]!.answer.resolve(at("horcrux"));
+  expect((await Promise.all([...both, back])).map(({ name }) => name)).toEqual(["daily", "daily", "daily"]);
+  for (const end = Date.now() + 400; asked.length < 2 && Date.now() < end;) await Bun.sleep(1);
+  expect(asked.map(({ to }) => to)).toEqual([at("horcrux"), at("other")]);
+  // it is where it began by now
+  asked[1]!.answer.resolve(at("other"));
+  expect((await next).name).toBe("daily");
+  const now = look("other");
+  await Bun.sleep(0);
+  asked[2]!.answer.resolve(at("other"));
+  expect((await now).name).toBe("other");
 });

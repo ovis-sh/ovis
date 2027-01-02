@@ -227,7 +227,7 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
     const layout = appLayout(app!.value, (terminal) => shown.has(terminal));
     const seen = { ...arrange(terminals, layout, ownLayout(own!.value), first, places, untolds), terminals, byApp: layout !== null, document: own! };
     // the app says itself where its workspaces work, and the folders of another machine are not on this disk
-    return layout || machine ? seen : { ...seen, workspaces: await works.of(seen.workspaces, seen.panes, seen.unnamed) };
+    return layout || machine ? { ...seen, unnamed: new Set() } : { ...seen, workspaces: await works.of(seen.workspaces, seen.panes, seen.unnamed) };
   };
   const single = async (terminal: string) => Single.parse(await ask("terminal.get", { terminal }));
   const attached = async (pane: string, write?: Parameters<typeof attach>[2]) => attach(socket, { ...await single(pane), address: placeOf(pane) }, write);
