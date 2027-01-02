@@ -88,8 +88,17 @@ export function captureStatusline(text: string, on: () => boolean): void {
     try {
       const config = JSON.parse(readFileSync(configDir ? join(configDir, ".claude.json") : join(home, ".claude.json"), "utf8"));
       const oauth = config.oauthAccount;
-      if (typeof oauth?.accountUuid === "string" && oauth.accountUuid.trim()) {
-        account = { id: oauth.accountUuid.trim(), label: typeof oauth.emailAddress === "string" ? oauth.emailAddress : null };
+      const accountUuid = typeof oauth?.accountUuid === "string" ? oauth.accountUuid.trim() : "";
+      if (accountUuid) {
+        const email = typeof oauth.emailAddress === "string" && oauth.emailAddress.trim() ? oauth.emailAddress.trim() : null;
+        const orgType = typeof oauth.organizationType === "string" ? oauth.organizationType.trim() : "";
+        const orgSeat = orgType === "claude_team" || orgType === "claude_enterprise";
+        const orgUuid = orgSeat && typeof oauth.organizationUuid === "string" ? oauth.organizationUuid.trim() : "";
+        const orgName = orgSeat && typeof oauth.organizationName === "string" ? oauth.organizationName.trim() : "";
+        account = {
+          id: orgUuid ? `${accountUuid}__${orgUuid}` : accountUuid,
+          label: orgName ? (email ? `${email} · ${orgName}` : orgName) : email,
+        };
       }
     } catch { /* An unknown account is never attributed to a sign-in by the reader. */ }
     mkdirSync(dir, { recursive: true, mode: 0o700 });

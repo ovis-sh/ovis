@@ -114,6 +114,34 @@ describe("the usage key of a Claude config directory", () => {
     }
   });
 
+  it("includes organizationUuid for Team and Enterprise seats while keeping personal plans plain", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-usage-key-"));
+    try {
+      mkdirSync(join(root, ".claude"));
+      mkdirSync(join(root, ".claude-team"));
+      mkdirSync(join(root, ".claude-ent"));
+      mkdirSync(join(root, ".claude-bad"));
+      writeFileSync(join(root, ".claude.json"), JSON.stringify({
+        oauthAccount: { accountUuid: "uuid-1", organizationUuid: "org-personal", organizationType: "claude_max" },
+      }));
+      writeFileSync(join(root, ".claude-team", ".claude.json"), JSON.stringify({
+        oauthAccount: { accountUuid: "uuid-1", organizationUuid: "org-team", organizationType: "claude_team" },
+      }));
+      writeFileSync(join(root, ".claude-ent", ".claude.json"), JSON.stringify({
+        oauthAccount: { accountUuid: "uuid-1", organizationUuid: "org-ent", organizationType: "claude_enterprise" },
+      }));
+      writeFileSync(join(root, ".claude-bad", ".claude.json"), JSON.stringify({
+        oauthAccount: { accountUuid: "uuid-1", organizationUuid: "/bad/path", organizationType: "claude_team" },
+      }));
+      expect(claudeUsageKey(join(root, ".claude"))).toBe("claude:uuid-1");
+      expect(claudeUsageKey(join(root, ".claude-team"))).toBe("claude:uuid-1__org-team");
+      expect(claudeUsageKey(join(root, ".claude-ent"))).toBe("claude:uuid-1__org-ent");
+      expect(claudeUsageKey(join(root, ".claude-bad"))).toBeNull();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("takes no older account from around a ~/.claude that is signed out inside, in the server's own home too", () => {
     const root = mkdtempSync(join(tmpdir(), "ovis-usage-key-"));
     const home = process.env["HOME"];

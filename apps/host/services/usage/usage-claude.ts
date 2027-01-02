@@ -10,11 +10,22 @@ import { FRESH_MS, USER_AGENT, type UsageContext, type Account, type SignIn, typ
 const FIVE_HOURS = 5 * 3600;
 const SEVEN_DAYS = 7 * 86400;
 
+const ORG_SEAT_TYPES = new Set(["claude_team", "claude_enterprise"]);
+
 /** the account a Claude Code config file says is signed in: `oauthAccount` in .claude.json */
 export function claudeAccount(path: string): Account | null {
   const oauth = record(record(parseJson(readText(path)))["oauthAccount"]);
-  const id = text(oauth["accountUuid"]);
-  return id ? { id, label: text(oauth["emailAddress"]) } : null;
+  const accountUuid = text(oauth["accountUuid"]);
+  if (!accountUuid) return null;
+  const email = text(oauth["emailAddress"]);
+  const orgType = text(oauth["organizationType"]);
+  const orgSeat = orgType !== null && ORG_SEAT_TYPES.has(orgType);
+  const orgUuid = orgSeat ? text(oauth["organizationUuid"]) : null;
+  const orgName = orgSeat ? text(oauth["organizationName"]) : null;
+  return {
+    id: orgUuid ? `${accountUuid}__${orgUuid}` : accountUuid,
+    label: orgName ? (email ? `${email} · ${orgName}` : orgName) : email,
+  };
 }
 
 /**

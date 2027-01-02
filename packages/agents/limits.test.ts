@@ -141,6 +141,18 @@ there("Claude and Codex: by every name they may have been hidden by", async () =
   expect(await claude.accounts()).toEqual([]);
   await write(".claude/.credentials.json", { claudeAiOauth: { accessToken: "key" } });
   expect((await claude.accounts()).map(({ ids, renew }) => [ids, renew])).toEqual([[["claude:me", placeOf("claude", "default")], placeOf("claude", "default")]]);
+  // a Team or Enterprise seat with the same accountUuid stays distinct from a personal plan
+  await write(".claude.json", { oauthAccount: { accountUuid: "me", emailAddress: "me@example.com", organizationUuid: "org-personal", organizationType: "claude_max", organizationName: "Personal" } });
+  await write(".claude-work/.claude.json", { oauthAccount: { accountUuid: "me", emailAddress: "me@example.com", organizationUuid: "org-team", organizationType: "claude_team", organizationName: "Acme" } });
+  await write(".claude-work/.credentials.json", { claudeAiOauth: { accessToken: "team-key" } });
+  const claudeAccounts = await claude.accounts();
+  expect(claudeAccounts.map(({ ids, name, workspace }) => [ids, name, workspace])).toEqual([
+    [["claude:me"], "me@example.com", null],
+    [["claude:me__org-team"], "me@example.com · Acme", "org-team"],
+  ]);
+  await write(".herdr/statusline-last.json", { rate_limits: { five_hour: { used_percentage: 25 } }, _herdr: { account: { id: "me__org-team" } } });
+  expect(await claudeAccounts[0]!.shown!()).toBeNull();
+  expect(await claudeAccounts[1]!.shown!()).toMatchObject({ windows: [{ span: "session", of: null, used: 0.25 }] });
   const tokens = { access_token: token({ "https://api.openai.com/auth": { chatgpt_user_id: "u", chatgpt_account_id: "w" } }), account_id: "" };
   await write(".codex/auth.json", { tokens });
   await write(".codex-two/auth.json", { tokens: { access_token: "same", account_id: "w" } });

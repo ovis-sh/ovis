@@ -915,6 +915,48 @@ describe("providers", () => {
     expect(unlocked).toMatchObject({ key: "codex:user-2__acct-1", account: "bob@example.com", problem: null, windows: [{ used_percent: 9 }] });
   });
 
+  it("distinguishes a personal Claude plan from Team and Enterprise seats sharing the same accountUuid", async () => {
+    write(join(home, ".claude", ".credentials.json"), { claudeAiOauth: { accessToken: "personal", expiresAt: NOW + HOUR, subscriptionType: "max" } });
+    write(join(home, ".claude.json"), {
+      oauthAccount: { accountUuid: "uuid-1", emailAddress: "me@example.com", organizationUuid: "org-personal", organizationType: "claude_max", organizationName: "Personal" },
+    });
+    write(join(home, ".claude-team", ".credentials.json"), { claudeAiOauth: { accessToken: "team", expiresAt: NOW + HOUR, subscriptionType: "team" } });
+    write(join(home, ".claude-team", ".claude.json"), {
+      oauthAccount: { accountUuid: "uuid-1", emailAddress: "me@example.com", organizationUuid: "org-team", organizationType: "claude_team", organizationName: "Acme" },
+    });
+    write(join(home, ".claude-work", ".credentials.json"), { claudeAiOauth: { accessToken: "enterprise", expiresAt: NOW + HOUR, subscriptionType: "enterprise" } });
+    write(join(home, ".claude-work", ".claude.json"), {
+      oauthAccount: { accountUuid: "uuid-1", emailAddress: "me@example.com", organizationUuid: "org-ent", organizationType: "claude_enterprise", organizationName: "BigCo" },
+    });
+    const byToken: Record<string, number> = { "Bearer personal": 3, "Bearer team": 7, "Bearer enterprise": 11 };
+    const ctx: UsageContext = {
+      ...context(),
+      async fetch(url, init) {
+        requests.push({ url, init });
+        const auth = (init.headers as Record<string, string>)["authorization"] ?? "";
+        return new Response(JSON.stringify({ five_hour: { utilization: byToken[auth] ?? 0, resets_at: null } }), { status: 200 });
+      },
+    };
+    const report = await new UsageService(ctx, only("claude")).report();
+    expect(report.providers.map((usage) => [usage.key, usage.account, usage.plan, usage.windows[0]?.used_percent])).toEqual([
+      ["claude:uuid-1", "me@example.com", "max", 3],
+      ["claude:uuid-1__org-team", "me@example.com · Acme", "team", 7],
+      ["claude:uuid-1__org-ent", "me@example.com · BigCo", "enterprise", 11],
+    ]);
+
+    // statusline local fallback matches only the Team seat when captured under its org-scoped id
+    const path = join(home, ".herdr", "statusline-last.json");
+    write(path, { _herdr: { account: { id: "uuid-1__org-team", label: "me@example.com · Acme" } }, rate_limits: { five_hour: { used_percentage: 29 } } });
+    utimesSync(path, new Date(NOW), new Date(NOW));
+    replies.set(CLAUDE_USAGE, { status: 403, body: { error: { message: "Request not allowed" } } });
+    const fallback = await new UsageService(context(), only("claude")).report();
+    expect(fallback.providers.map((usage) => [usage.key, usage.problem, usage.windows[0]?.used_percent])).toEqual([
+      ["claude:uuid-1", "failed", undefined],
+      ["claude:uuid-1__org-team", null, 29],
+      ["claude:uuid-1__org-ent", "failed", undefined],
+    ]);
+  });
+
   it("finds a second Claude account in a ~/.claude-* config dir, named by its .claude.json", async () => {
     const credentials = (token: string) => JSON.stringify({ claudeAiOauth: { accessToken: token, expiresAt: NOW + HOUR } });
     const dir = join(home, ".claude-work");
