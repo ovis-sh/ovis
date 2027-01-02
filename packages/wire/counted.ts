@@ -82,7 +82,7 @@ export const CONTROLS = {
     "input_mode", "display_mode", "herdr_window", "wheel_speed", "password_field", "clipboard", "images", "bar_layout",
     "alerts", "alert_sound", "alert_input", "alert_permission", "alert_error", "alert_done", "alert_workers", "alert_pcs", "permission", "model",
     "usage", "usage_limit", "usage_count", "usage_source", "usage_sort", "go_on", "skip_all"],
-  settings: ["font_browse", "font_pick", "font_search", "agent_sign_in", "agents_check", "agents_pc", "alerts_anew", "alerts_test", "copy_command", "found", "github", "links", "record_key", "reload", "restore", "runtime", "search", "skills_remove", "theme_docs", "unfold", "update", "update_herdr", "what_is_sent"],
+  settings: ["font_browse", "font_pick", "font_search", "agent_sign_in", "agents_check", "agents_pc", "alerts_anew", "alerts_on", "alerts_test", "copy_command", "found", "github", "links", "record_key", "reload", "restore", "runtime", "search", "skills_remove", "theme_docs", "unfold", "update", "update_herdr", "what_is_sent"],
   account: ["add_pc", "add_way", "erase", "how", "remove", "sign_in", "sign_out"],
   accounts: ["add", "hide", "hub", "move", "remove", "restore", "sign_in"],
   devices: ["account", "add_pc", "check", "connect", "copy_address", "reconnect", "remove", "rename", "reset_relay", "revoke_all", "show_pc", "sign_out", "tailscale"],

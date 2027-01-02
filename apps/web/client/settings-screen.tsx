@@ -413,12 +413,14 @@ function AlertsPage({ w, own, pcs }: { w: SettingsWords; own: PcView; pcs: reado
   const [busy, setBusy] = useState(false), [tried, setTried] = useState<Tried | "tries" | null>(null), [msg, setMsg] = useState<string | null>(null), [kind, look] = useState<Kind>("alertInput");
   const now = useSyncExternalStore(hearAlerts, alertsNow), may = useSyncExternalStore(hearAlerts, () => canAlert() ? permission() : null);
   const supported = canAlert(), denied = supported && may === "denied", refusal = byPhone ? w.alerts.deniedPhone : w.alerts.denied;
-  /** No push can reach this device, and the open page alone tells of them. */
-  const inApp = !supported || denied, on = inApp ? !alertsOff() : now !== "off", sought = useSought();
-  const togglePush = async (): Promise<void> => {
-    if (inApp) return setAlerts(!on);
+  /** They come as long as nobody turned them off: to the open page by itself, and by a push once that is on (`now`). */
+  const on = now !== "off" || !alertsOff(), sought = useSought();
+  const turn = async (to: boolean): Promise<void> => {
+    used("preference_alerts");
+    // without a push there is the open page alone to turn on and off, for which it needs nobody's leave
+    if (!supported || (denied && to !== on)) return setAlerts(to);
     setBusy(true); setMsg(null); setTried(null);
-    try { if (on) { await turnOff(); setMsg(t.alertsOff); } else { const ok = await turnOn(); setMsg(ok ? t.alertsOn : permission() === "denied" ? refusal : t.alertsFailed); } }
+    try { if (!to) await turnOff(); else if (!await turnOn()) setMsg(permission() === "denied" ? refusal : t.alertsFailed); }
     catch { setMsg(t.alertsFailed); } finally { setBusy(false); }
   };
   const sendOne = async (): Promise<void> => {
@@ -438,7 +440,7 @@ function AlertsPage({ w, own, pcs }: { w: SettingsWords; own: PcView; pcs: reado
   const keep = (row: keyof typeof ALERT_ROWS, name: SettingName, value: unknown): void => { used(ALERT_ROWS[row][0]); save(name, value, own); };
   return <>
     <Card>
-    <Row {...alertRow("alertsOn")} label={w.alerts.device} keywords={w.alerts.turnOn} help={about || undefined} state={msg && msg !== t.alertsOn && msg !== t.alertsOff && <span role="status">{msg}</span>}><Toggle label={w.alerts.device} checked={on} disabled={busy || !turnsHere} onChange={() => { used("preference_alerts"); void togglePush(); }} /></Row>
+    <Row {...alertRow("alertsOn")} label={w.alerts.device} keywords={w.alerts.turnOn} help={about || undefined}><Toggle label={w.alerts.device} checked={on} disabled={busy || !turnsHere} onChange={(to) => void turn(to)} /></Row>
     {(on || sought) && <>
       <Found text={[w.alerts.when, w.alerts.question, w.alerts.permission, w.alerts.error, w.alerts.done, ...Object.values(w.alerts.which)]}><div className="flex gap-4 px-4 pt-4 sheet:flex-col">
         <AlertPicture w={w} kind={kind} comes={{ alertInput: alertsOf.question, alertPermission: alertsOf.permission, alertError: alertsOf.error, alertDone: alertsOf.done !== "off" }[kind]} sounds={settings.sound} />
@@ -450,6 +452,7 @@ function AlertsPage({ w, own, pcs }: { w: SettingsWords; own: PcView; pcs: reado
         </div>
       </div></Found>
       <SwitchRow {...alertRow("alertSound")} label={w.alerts.sound} help={w.help.alertSound} usual={false} checked={settings.sound} onChange={(v) => keep("alertSound", "alertSound", v)} />
+      {now === "off" && supported && <Row mark={<Smartphone size={16} className="text-dim" />} label={w.alerts.closed} state={msg && <span role="status">{msg}</span>}><button type="button" {...use("settings_alerts_on")} className={BTN} disabled={busy} onClick={() => void turn(true)}>{w.alerts.turnOn}</button></Row>}
       {now !== "off" && <Row mark={<BellRing size={16} className="text-dim" />} label={w.rows.testAlert.label} help={w.rows.testAlert.help} state={(came ?? msg) && <span className="flex flex-wrap items-center gap-x-3 gap-y-2"><span role="status">{came ?? msg}</span>{lost && <button type="button" {...use("settings_alerts_anew")} className={BTN_PRIMARY} disabled={busy} onClick={() => void anew()}>{w.old.onAgain}</button>}</span>}><button type="button" {...use("settings_alerts_test")} className={BTN} disabled={busy || tried === "watch"} onClick={() => void sendOne()}>{tried === "tries" ? w.old.sending : w.old.sendTest}</button></Row>}
     </>}
     </Card>
