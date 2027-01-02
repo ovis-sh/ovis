@@ -11,7 +11,7 @@ import { pane, pc } from "./roster.test-helpers.ts";
 const SITE = "https://example.com/", steps = fc.array(fc.constantFrom("opens", "closes", "press", "hands over", "gives back"), { minLength: 1, maxLength: 16 });
 type Step = "opens" | "closes" | "press" | "hands over" | "gives back";
 
-it("has whatever a person does go to the window in front, and tells the agent that handed it over of the one that stood there then, until the page is its again", async () => {
+it("has whatever a person does go to the window in front, and tells the agent that handed it over of the one that stood there then, until the page is its again (#9037)", async () => {
   await fc.assert(fc.asyncProperty(steps, async (all: readonly Step[]) => withTempDir("ovis-windows-", async (dir) => {
     const machines = [pc([{ ...pane("w1:p1", "w1:t1", "term-a"), agent: "claude", agent_status: "working" }])], panels = new BrowserPanels({ stateDir: dir, machines: () => machines });
     const got: string[] = [], windows: ControlledPage[] = [];
