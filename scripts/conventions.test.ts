@@ -110,6 +110,8 @@ describe("imports", () => {
   });
 
   it("finds the specifiers and the line each is on", () => {
+    // words on the screen that only look like one
+    expect(specifiersIn("export const words = {\n  readFrom: \"Read usage from\", why: \"Combine PCs\",\n};")).toEqual([]);
     expect(specifiersIn("import { a } from \"./a.ts\";\nimport type {\n  B,\n} from '../b';\nimport \"./side.css\";\nconst c = await import(\"./c.tsx\");\nexport * from \"./d.ts\";"))
       .toEqual([{ specifier: "./a.ts", line: 1 }, { specifier: "../b", line: 4 }, { specifier: "./side.css", line: 5 }, { specifier: "./c.tsx", line: 6 }, { specifier: "./d.ts", line: 7 }]);
   });

@@ -9,7 +9,7 @@ import { pending, settings, settingsVersion, subscribeSettings } from "./setting
 import { use } from "./used.ts";
 import { percent, since } from "./times.ts";
 
-const TEXT = { high: "text-blocked", warn: "text-notice", ok: "text-text" }, BAR = { high: "bg-blocked", warn: "bg-notice", ok: "bg-dim" };
+export const TEXT = { high: "text-blocked", warn: "text-notice", ok: "text-text" }, BAR = { high: "bg-blocked", warn: "bg-notice", ok: "bg-dim" };
 
 /** What is left of the accounts, at the foot of the list: one entry for each service, as many as have room. A press opens all there is to know. */
 export function Usage({ pcs }: { pcs: readonly PcView[] }) {

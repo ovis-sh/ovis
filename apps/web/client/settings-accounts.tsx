@@ -1,10 +1,12 @@
-import { ArrowDown, ArrowUp, Bot, Eye, EyeOff, Network, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Eye, EyeOff, Network, Plus, Trash2 } from "lucide-react";
 import { type ComponentProps, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ACCOUNT_NAME, type Hub, isOfHub, SEVERAL, type UsageAccount, type UsageReport } from "../../../packages/wire/usage.ts";
-import { serviceOf } from "./allowance.ts";
+import { accountsOf, choice, glanceAt, glanceOf, isOver, percentOf, serviceOf, sourcesOf, toneOf } from "./allowance.ts";
+import { percent } from "./times.ts";
+import { BAR, TEXT } from "./usage.tsx";
 import { within } from "./outbox.ts";
-import { Mark, TOOL } from "./parts.tsx";
+import { Mark, TOOL, useNow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { cw } from "./settings-accounts-words.ts";
 import { AlertBox, AT_ROW, BTN, BTN_GHOST, BTN_PRIMARY, Fold, INPUT, Part, readError, Row, Segmented } from "./settings-parts.tsx";
@@ -58,7 +60,7 @@ function sureOf(address: string, sure: boolean): void {
 
 type Doing = { at: "add"; agent?: Several; through?: boolean } | { at: "through"; agent: Several; tab: Window | null } | { at: "sign"; agent: string; whose: Whose } | { at: "remove"; one: UsageAccount } | { at: "hub"; then?: Several } | { at: "unhub"; url: string };
 /** The subscriptions of this PC: one more, one again, one off the list, and the hub that lends it others. `lists`: the limits of the plans are shown; else nobody asks the vendors for them. */
-export function Accounts({ own: { address, connection }, watchOnly, lists, more, title, rest, into, children }: { /** Where the agents stand whose limits are shown; null where none are. */ into: HTMLElement | null; /** What the rows beside the accounts are of. */ title: string; children: ReactNode; own: PcView; watchOnly: boolean; lists: boolean; /** What the fold is called, and what stands in it over the hub. */ more: string; rest: ReactNode }) {
+export function Accounts({ own: { address, connection }, watchOnly, lists, more, title, rest, into, pcs, children }: { pcs: readonly PcView[]; /** Where the agents stand whose limits are shown; null where none are. */ into: HTMLElement | null; /** What the rows beside the accounts are of. */ title: string; children: ReactNode; own: PcView; watchOnly: boolean; lists: boolean; /** What the fold is called, and what stands in it over the hub. */ more: string; rest: ReactNode }) {
   const off = connection !== "live", { told: report, failed: unlisted, read } = useTold<UsageReport>(lists ? `${address}/api/usage` : null, !off), { told: hub, failed: unread, read: readHub, change: changeHub } = useTold<Hub>(`${address}/api/cliproxy`, !off);
   const [doing, setDoing] = useState<Doing | null>(null), [busy, setBusy] = useState(false), [failed, setFailed] = useState<string | null>(null);
   const unsure = useSyncExternalStore(watchUnsure, () => unsureOf.has(address));
@@ -79,6 +81,11 @@ export function Accounts({ own: { address, connection }, watchOnly, lists, more,
   // those of one service stand together, as in the usage card, and each keeps the place it was given among them
   const services = [...new Set(report?.providers.map(({ id }) => id))], shown = services.flatMap((id) => report!.providers.filter((one) => one.id === id).sort((a, b) => rank(a) - rank(b)));
   const pc = { address, watch: watchOnly };
+  /** What the strip beside the gear says of each agent by now: these are the same numbers, in the way that is chosen here. */
+  const now = useNow(30_000), chosen = choice(), glance = glanceAt(), meters = new Map(accountsOf(sourcesOf(pcs, chosen.source), chosen.sort, glance, now).map(([agent, [first]]) => {
+    const window = first && glanceOf(first, glance);
+    return [agent, window && !isOver(window, now) ? { part: percentOf(window.used, chosen.count), tone: toneOf(window.used) } : { part: undefined, tone: "ok" as const }] as const;
+  }));
   const move = (one: UsageAccount, by: 1 | -1): void => {
     const keys = shown.map(({ key }) => key), at = keys.indexOf(one.key);
     [keys[at], keys[at + by]] = [keys[at + by]!, keys[at]!];
@@ -86,10 +93,13 @@ export function Accounts({ own: { address, connection }, watchOnly, lists, more,
   };
   const face = (one: UsageAccount) => ({ mark: <Mark agent={{ id: agentOf(one.id), name: serviceNow(one) }} size={16} />, label: one.account ?? serviceNow(one) });
   return <>
-    {into && services.length > 0 && createPortal(<Row mark={<Bot size={16} className="text-dim" />} label={cw.which} wide><span data-whole="" role="group" aria-label={cw.which} className="flex flex-wrap justify-end gap-1.5 sheet:justify-start">{services.map((id) => {
-      const its = shown.filter((one) => one.id === id), keys = its.map(({ key }) => key), on = keys.some((key) => !away.includes(key)), name = serviceNow(its[0]!);
-      return <button key={id} type="button" {...use("accounts_hide")} aria-pressed={on} disabled={watchOnly || idle} onClick={() => set("usageHidden", on ? [...new Set([...away, ...keys])] : away.filter((key) => !keys.includes(key)), pc)} className={`inline-flex min-h-8.5 items-center gap-2 rounded-md border px-2.5 text-sm touch:min-h-11 ${on ? "border-line bg-raised font-medium text-strong" : "border-dashed border-line text-dim"}`}><span className={`flex ${on ? "" : "opacity-40 grayscale"}`}><Mark agent={{ id: agentOf(id), name }} size={16} /></span>{name}</button>;
-    })}</span></Row>, into)}
+    {into && services.length > 0 && createPortal(<div role="group" aria-label={cw.which} className="grid grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] gap-2">{services.map((id) => {
+      const its = shown.filter((one) => one.id === id), keys = its.map(({ key }) => key), on = keys.some((key) => !away.includes(key)), name = serviceNow(its[0]!), meter = on ? meters.get(agentOf(id)) : undefined;
+      return <button key={id} type="button" {...use("accounts_hide")} aria-pressed={on} aria-label={name} title={meter?.part === undefined ? name : `${name} · ${percent(meter.part)}`} disabled={watchOnly || idle} onClick={() => set("usageHidden", on ? [...new Set([...away, ...keys])] : away.filter((key) => !keys.includes(key)), pc)} className={`flex min-w-0 flex-col justify-center gap-2 rounded-md border px-3 py-2.5 text-sm hover:bg-hover ${on ? "border-line bg-raised font-medium text-strong" : "border-dashed border-line text-dim"}`}>
+        <span className="flex min-w-0 items-center gap-2"><span className={`flex flex-none ${on ? "" : "opacity-40 grayscale"}`}><Mark agent={{ id: agentOf(id), name }} size={16} /></span><span className="min-w-0 flex-1 truncate text-left">{name}</span><span className={`flex-none text-xs tabular-nums ${meter?.part === undefined ? "text-dim" : TEXT[meter.tone]}`}>{!on ? null : meter?.part === undefined ? "—" : percent(meter.part)}</span></span>
+        <i className={`block h-1 overflow-hidden rounded-full ${on ? "bg-line" : "bg-transparent"}`} aria-hidden="true"><i className={`block h-full rounded-full transition-[width] ${BAR[meter?.tone ?? "ok"]}`} style={{ width: `${meter?.part ?? 0}%` }} /></i>
+      </button>;
+    })}</div>, into)}
     <Fold title={more}><div className="flex flex-col gap-2">
       {(failed || unsure) && <div key={failed} ref={failed ? intoSight : undefined} className="px-4 py-3"><AlertBox message={failed ?? cw.keyUnsure} /></div>}
     <Part group="accounts" title={cw.accounts}>

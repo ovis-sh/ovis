@@ -1,5 +1,5 @@
 import { Popover } from "@base-ui/react/popover";
-import { ArrowDownWideNarrow, Check, ChevronsUpDown, Gauge, Monitor, Percent, RotateCw, ShieldOff, SquareTerminal, Timer, Trash2 } from "lucide-react";
+import { ArrowDownWideNarrow, Check, ChevronsUpDown, Gauge, Monitor, RotateCw, ShieldOff, SquareTerminal, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { UPDATE_HEADER } from "../../../packages/wire/preferences.ts";
 import type { MovePlanResponse } from "../../../packages/wire/runtime-move.ts";
@@ -361,15 +361,19 @@ function Usage({ pcs, own, watchOnly, said, w, children }: { children: ReactNode
   </>;
   return <>
     <Card group="usage">
-    <SwitchRow measure="preference_usage" mark={<Gauge size={16} className="text-dim" />} label={w.usage.planLimits} help={<>{w.usage.planLimitsDesc} {scope} {usageOn && said.reloadUsage}</>} checked={usageOn} disabled={disabled} onChange={(v) => keep("preference_usage", "showUsage", v)} />
+    <SwitchRow measure="preference_usage" mark={<Gauge size={16} className="text-dim" />} label={w.usage.planLimits} help={<>{w.usage.planLimitsDesc} {w.usage.limitShownDesc} {scope} {usageOn && said.reloadUsage}</>} checked={usageOn} disabled={disabled} onChange={(v) => keep("preference_usage", "showUsage", v)} />
     {usageOn && <>
-      {/* the agents whose limits are shown, once what knows them is here */}
+      {/* the agents as the strip shows them, once what knows them is here, and under them how it does */}
+      <Found text={[w.usage.limitShown, w.usage.weekly, w.usage.session, w.usage.counts, w.usage.remaining, w.usage.used]}><div className="flex flex-col gap-3 px-4 py-3.5">
         <div ref={setSlot} className="empty:hidden" />
-      <Row measure="preference_usage_limit" mark={<Timer size={16} className="text-dim" />} label={w.usage.limitShown} help={<>{w.usage.limitShownDesc} {scope}</>} wide undo={glance === "week" && !disabled && (() => keep("preference_usage_limit", "usageGlance", "session"))}><Segmented label={w.usage.limitShown} value={glance} disabled={disabled} onChange={(v) => keep("preference_usage_limit", "usageGlance", v)} options={[{ value: "week", label: w.usage.weekly }, { value: "session", label: w.usage.session }]} /></Row>
-      <Row measure="preference_usage_count" mark={<Percent size={16} className="text-dim" />} label={w.usage.counts} wide undo={count !== "left" && !disabled && (() => keep("preference_usage_count", "usageCount", "left"))}><Segmented label={w.usage.counts} value={count} disabled={disabled} onChange={(v) => keep("preference_usage_count", "usageCount", v)} options={[{ value: "left", label: w.usage.remaining }, { value: "used", label: w.usage.used }]} /></Row>
+        <div className="flex flex-wrap justify-between gap-2 sheet:grid sheet:grid-cols-2">
+          <span {...shows("preference_usage_limit")} className="flex min-w-0 sheet:*:w-full"><Segmented label={w.usage.limitShown} value={glance} disabled={disabled} onChange={(v) => keep("preference_usage_limit", "usageGlance", v)} options={[{ value: "session", label: w.usage.session }, { value: "week", label: w.usage.weekly }]} /></span>
+          <span {...shows("preference_usage_count")} className="flex min-w-0 sheet:*:w-full"><Segmented label={w.usage.counts} value={count} disabled={disabled} onChange={(v) => keep("preference_usage_count", "usageCount", v)} options={[{ value: "left", label: w.usage.remaining }, { value: "used", label: w.usage.used }]} /></span>
+        </div>
+      </div></Found>
     </>}
   </Card>
-    {accounts ? <accounts.Accounts own={own} watchOnly={watchOnly} lists={usageOn} more={said.more} title={said.groups.usage} rest={rest} into={slot}>{children}</accounts.Accounts> : <Awaited part={useAccounts} />}
+    {accounts ? <accounts.Accounts pcs={pcs} own={own} watchOnly={watchOnly} lists={usageOn} more={said.more} title={said.groups.usage} rest={rest} into={slot}>{children}</accounts.Accounts> : <Awaited part={useAccounts} />}
   </>;
 }
 
