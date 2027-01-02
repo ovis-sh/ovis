@@ -395,7 +395,7 @@ you are signed in to. What is said of Chrome here is so of Aside too. That Chrom
 is on this PC, or on another computer that this PC reaches over SSH without a password. Each of them has to
 be a Mac or run Linux.
 
-1. Open **Settings → Browser → My browsers**, press **Connect**, and choose the browser and the computer. Ovis puts nothing on it.
+1. Open **Settings → Browser**, press **Connect**, and choose the browser and the computer. Ovis puts nothing on it.
 2. The Chrome there shows its store: add **Playwright Extension**, by Microsoft. In Aside an ad for Chrome
    may cover the button **Add to Aside**: dismiss that first. Choose no tab in the window that opens next, and
    press **Allow** in it.
@@ -403,7 +403,7 @@ be a Mac or run Linux.
    itself, where a task needs your sign-ins. Ovis asks once for each conversation, or
    once for each turn where it cannot tell the agent's conversations apart. After a restart of Ovis it asks
    once more. Answer **Yes, always** and no agent asks for that browser again, also after a restart: turn on
-   **Ask me before a chat uses it** under **My browsers** to be asked again.
+   **Ask me before a chat uses it** in the **⋯** menu of that browser there to be asked again.
 
 The agent gets only the tabs that Ovis opened for it, in a window of their own: no cookies and no files. Where your
 Chrome is connected by Ovis's own extension, it also hears the titles and addresses of your open tabs, and can work

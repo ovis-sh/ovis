@@ -4,7 +4,7 @@ import type { OwnChrome, Pane, Pc } from "../../../packages/wire/v1.ts";
 import type { ScriptedPc } from "./server.ts";
 import { push } from "./shop.ts";
 import { held } from "./ways.menus.ts";
-import { box, gone, see, until, type Ways } from "./ways.ts";
+import { acts, box, gone, see, until, type Ways } from "./ways.ts";
 
 const PC = { size: { width: 1440, height: 900 }, device: { platform: "Linux x86_64", touch: 0 } } as const;
 const MAIL = "https://mail.example.com/inbox", SETTINGS = "/settings/browser", PLACE = "/pane/pay/web/-";
@@ -27,7 +27,17 @@ function works(pc: ScriptedPc, page: object = {}): ReturnType<ScriptedPc["browse
 }
 /** Ovis's own extension is for no other browser. */
 const isChrome = (page: Page): boolean => page.context().browser()?.browserType().name() === "chromium";
-const NOT_DONE = "Not done.";
+const NOT_DONE = "Not done.", CHROME = "Chrome on macbook";
+/** What its menu has to do by now. */
+async function offered(page: Page): Promise<string[]> {
+  await button(page, `Actions for ${CHROME}`).click();
+  const all = page.getByRole("menuitem");
+  await see(all);
+  const names = await all.allInnerTexts();
+  await page.keyboard.press("Escape");
+  await gone(all);
+  return names.map((name) => name.trim());
+}
 const TERMS = /^As you are signed in there, on macbook\. This conversation does not ask again\./;
 
 export const OWN_CHROME_WAYS: Ways = {
@@ -86,7 +96,7 @@ export const OWN_CHROME_WAYS: Ways = {
     chrome(pc, "away", { name: "Mina's Mac", comes: true });
     await see(page.getByText("Offline now. Reconnects automatically once that Chrome is open."));
     equal(await button(page, "Try again").count(), 0);
-    await button(page, "Disconnect").click();
+    await acts(page, "Chrome on Mina's Mac", "Disconnect");
     await see(page.getByRole("alertdialog", { name: "Disconnect the Chrome on Mina's Mac?" }).getByText(/^To use it again you connect it there once more\./));
   } },
   "a PC that reaches no other computer, as one with Windows, offers the extension alone, and says where to open Ovis for it": { ...PC, async walk({ page, pc, open }) {
@@ -314,7 +324,7 @@ export const OWN_CHROME_WAYS: Ways = {
     await see(page.getByText("Chrome on macbook"));
     await page.keyboard.press("Escape");
     late();
-    await button(page, "Disconnect").click();
+    await acts(page, CHROME, "Disconnect");
     await button(page.getByRole("alertdialog", { name: "Disconnect the Chrome on macbook?" }), "Disconnect").click();
     await gone(page.getByRole("alertdialog"));
     const begin = { do: "begin", at: "macbook" }, leave = { do: "leave", chrome: "mac" };
@@ -331,25 +341,25 @@ export const OWN_CHROME_WAYS: Ways = {
     // what came to nothing is said where it was pressed, and not of the next thing
     const failed = page.getByRole("alert").getByText(NOT_DONE);
     pc.loseNext = 1;
-    await button(page, "Take back from 결제 중복 막기").click();
+    await acts(page, CHROME, "Take back from 결제 중복 막기");
     await see(failed);
     const sure = page.getByRole("alertdialog", { name: "Disconnect the Chrome on macbook?" });
-    await button(page, "Disconnect").click();
+    await acts(page, CHROME, "Disconnect");
     await see(sure.getByText(/^The tab that an agent has open there closes\. To use it again/));
     await gone(failed);
     await page.keyboard.press("Escape");
-    await button(page, "Take back from 결제 중복 막기").click();
+    await acts(page, CHROME, "Take back from 결제 중복 막기");
     await until(() => pc.chromed.length === 2);
     pc.chromed.shift();
     equal(await failed.count(), 0);
     chrome(pc, "ready", { panes: ["export"] });
-    await gone(button(page, "Take back from 결제 중복 막기"));
+    deepEqual(await offered(page), ["Take back from 내보내기 버튼", "Disconnect"]);
     // it sleeps: that is said, and to ask whether it is back is a press
     chrome(pc, "away", { panes: ["pay"], why: "silent" });
     await see(page.getByText(/^No answer\. It may be off or asleep/));
     await button(page, "Try again").click();
     await until(() => pc.chromed.length === 2);
-    await button(page, "Disconnect").click();
+    await acts(page, CHROME, "Disconnect");
     // nothing closes there while nobody reaches it
     await see(sure.getByText(/^To use it again/));
     await button(sure, "Disconnect").click();
@@ -359,43 +369,31 @@ export const OWN_CHROME_WAYS: Ways = {
     await see(button(page, "Connect"));
   } },
 
-  "the settings say which browser an agent uses by itself and what one's own is for, where the PC has both": { ...PC, async walk({ page, pc, open }) {
-    pc.gone("question:q1");
-    chrome(pc);
-    await open(SETTINGS);
-    const guide = page.locator("[data-group=which-browser]");
-    await see(guide.getByText("Recommended for most work", { exact: true }));
-    await see(guide.getByText("Default", { exact: true }));
-    await see(guide.getByText(/when a task needs your sign-ins · asks first/i));
-    // an older PC has no other to choose
-    pc.put({ ...pc.entities.get("pc") as Pc, chromes: undefined });
-    await gone(guide);
-  } },
-
-  "whether each chat has to ask for their own Chrome is said beside it: without that nobody has to be let in, nor can one alone be kept out": { ...PC, async walk({ page, pc, open }) {
+  "whether each chat has to ask for their own Chrome is in its menu: without that nobody has to be let in, nor can one alone be kept out": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     chrome(pc, "ready", { panes: ["pay"], paused: false, always: false });
     await open(SETTINGS);
-    const own = page.locator("[data-group=own-chrome]"), asksFirst = own.getByRole("switch", { name: "Ask me before a chat uses it: Chrome on macbook", exact: true }), back = button(own, "Take back from 결제 중복 막기");
-    await see(asksFirst);
-    deepEqual([await asksFirst.getAttribute("aria-checked"), await back.count()], ["true", 1]);
-    await asksFirst.click();
+    const own = page.locator("[data-group=own-chrome]"), ASKS = "Ask me before a chat uses it", free = own.getByText("Without asking", { exact: true });
+    // it is marked while it holds
+    const turns = async (): Promise<void> => { await button(page, `Actions for ${CHROME}`).click(); await page.getByRole("menuitem", { name: new RegExp(`^${ASKS}`) }).click(); };
+    await see(own.getByText(CHROME, { exact: true }));
+    deepEqual([await offered(page), await free.count()], [[ASKS, "Take back from 결제 중복 막기", "Disconnect"], 0]);
+    await turns();
     await until(() => pc.chromed.length === 1);
     chrome(pc, "ready", { panes: ["pay"], paused: false, always: true });
-    await until(async () => await asksFirst.getAttribute("aria-checked") === "false");
-    equal(await back.count(), 0);
-    chrome(pc, "ready", { paused: false, always: true });
-    await see(own.getByText("Say “in my Chrome” in any chat. No chat asks you first."));
-    await asksFirst.click();
+    // that it asks nobody any more is seen without the menu
+    await see(free);
+    deepEqual(await offered(page), [ASKS, "Disconnect"]);
+    await turns();
     await until(() => pc.chromed.length === 2);
     deepEqual(pc.chromed, [{ do: "always", chrome: "mac" }, { do: "asks", chrome: "mac" }]);
-    // an older PC asks each time, and has no such switch
+    // an older PC asks each time, and has no such choice
     chrome(pc, "ready", { paused: false });
-    await gone(asksFirst);
-    await see(own.getByText("Say “in my Chrome” in any chat. It asks you first."));
+    await gone(free);
+    deepEqual(await offered(page), ["Disconnect"]);
   } },
 
-  "agents are kept out of their own Chrome for a while by its switch: it stays connected, and is only ended by its button": { ...PC, async walk({ page, pc, open }) {
+  "agents are kept out of their own Chrome for a while by its switch: it stays connected, and is only ended by its menu": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     chrome(pc, "ready", { panes: ["pay"], paused: false });
     await open(SETTINGS);
@@ -412,18 +410,17 @@ export const OWN_CHROME_WAYS: Ways = {
     chrome(pc, "ready", { panes: ["pay"], paused: true });
     await see(own.getByText("Paused", { exact: true }));
     await see(own.getByText(/^Agents cannot use it until you turn it on\./));
-    await see(page.locator("[data-group=which-browser]").getByText("Paused", { exact: true }));
     // nobody was asked, and whom they had let in stands there still
-    deepEqual([await isOn(), await page.getByRole("alertdialog").count(), await button(own, "Take back from 결제 중복 막기").count()], [false, 0, 1]);
+    deepEqual([await isOn(), await page.getByRole("alertdialog").count(), await offered(page)], [false, 0, ["Take back from 결제 중복 막기", "Disconnect"]]);
     await uses.click();
     await until(() => pc.chromed.length === 3);
     deepEqual(pc.chromed.map(({ do: does }) => does), ["pause", "pause", "resume"]);
     chrome(pc, "ready", { panes: ["pay"], paused: false });
-    await see(own.getByText("Connected", { exact: true }));
+    await gone(own.getByText("Paused", { exact: true }));
     // an older PC cannot do that, and has no switch
     chrome(pc, "ready", { panes: ["pay"] });
     await gone(uses);
-    await see(button(own, "Disconnect"));
+    deepEqual(await offered(page), ["Take back from 결제 중복 막기", "Disconnect"]);
   } },
 
   "a search in the settings finds a browser of their own by what it waits for, and the way to connect one more": { ...PC, async walk({ page, pc, open }) {
@@ -435,7 +432,7 @@ export const OWN_CHROME_WAYS: Ways = {
     await finds.fill("waiting extension");
     await see(button(own, "Go on"));
     equal(await button(own, "Connect").count(), 0);
-    await finds.fill("my browsers");
+    await finds.fill("which browser agents");
     await see(button(own, "Go on"));
     await button(own, "Connect").click();
     await see(window(page, "Connect my browser"));
@@ -447,8 +444,7 @@ export const OWN_CHROME_WAYS: Ways = {
     chrome(pc, "ready", { panes: ["pay"] });
     await open(SETTINGS);
     await see(page.getByText("Chrome on macbook"));
-    await see(window(page, "Settings").getByText("결제 중복 막기"));
-    deepEqual([await button(page, "Take back from 결제 중복 막기").count(), await button(page, "Disconnect").count(), await page.getByRole("switch", { name: /^Let agents use / }).count()], [0, 0, 0]);
+    deepEqual([await button(page, `Actions for ${CHROME}`).count(), await page.getByRole("switch", { name: /^Let agents use / }).count()], [0, 0]);
     chrome(pc);
     await see(page.getByText(/^Chrome or Aside, on this or another computer/));
     equal(await button(page, "Connect").count(), 0);

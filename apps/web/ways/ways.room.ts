@@ -101,7 +101,7 @@ async function lookThrough({ page, open }: Way): Promise<string[]> {
   ok(paths.length >= 10, `only ${paths.length} pages`);
   for (const path of [...paths, "/settings/key-bar"]) {
     await open(path);
-    await until(async () => (await page.locator(DIALOG).filter({ visible: true }).last().innerText()).length > 60);
+    await until(async () => await page.locator(DIALOG).filter({ visible: true }).last().locator("[data-row], summary, button:not([aria-label])").count() > 0);
     // what the PC has comes after the rest of its page
     if (path.endsWith("/agents")) await until(async () => await page.locator(`${DIALOG} [data-group^=permissions] [data-row]`).count() > 0);
     await page.locator(`${DIALOG} details`).evaluateAll((all) => { for (const one of all) (one as HTMLDetailsElement).open = true; });

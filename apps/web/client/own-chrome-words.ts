@@ -3,14 +3,7 @@ import { language, t as all } from "./words.ts";
 
 /** The words of the person's own Chrome: to connect it, what it is used for now, and its end. */
 const en = {
-  title: "My browsers", what: "Chrome or Aside, on this or another computer. An agent asks first.", which: "Browser", connect: "Connect",
-  guide: "Which browser agents use", ovis: "Ovis's browser", usual: "Default", mine: "My browser", asNeeded: "Optional",
-  ovisWho: "Recommended for most work",
-  ovisPoints: ["No setup, runs where your agents run", "Opens localhost, dev pages & web", "Keeps sign-ins, shared by all agents of that PC"] as readonly [string, string, string],
-  ovisReady: "Active by default",
-  mineWho: "Only for sites with your sign-ins",
-  minePoints: ["Uses your Chrome or Aside sign-ins", "When a task needs your sign-ins · asks first", "Any site it can reach, but not Ovis itself"] as readonly [string, string, string],
-  notConnected: "Not connected", mineReady: (ready: number, away: number) => `${ready === 1 ? "1 connected" : `${ready} connected`}${away > 0 ? ` · ${away} offline` : ""}`,
+  title: "Which browser agents use", ovis: "Ovis's browser", usual: "Default", what: "Chrome or Aside, on this or another computer. An agent asks first.", which: "Browser", connect: "Connect",
   start: "Connect your own browser", use: "Say “in my Chrome” in any chat. It asks you first.", off: "Offline", pending: "Connecting", choose: "Choose", missing: "Your computer is not here?", details: "What the extension can do",
   brief: "Chrome warns that the extension can read and change all sites. Ovis gives agents only the tabs it opens, and asks first — a rule Ovis keeps, not a lock.",
   heading: "Connect my browser", lead: "Pick the computer with your Chrome",
@@ -35,7 +28,7 @@ const en = {
     refused: "The connection was refused in that Chrome.", late: "Nobody pressed anything there for ten minutes.", other: "It did not work.",
   }),
   on: (pc: string) => `Chrome on ${pc}`, profile: (name: string) => `Profile: ${name}`,
-  asksFirst: "Ask me before a chat uses it", asksNobody: "Say “in my Chrome” in any chat. No chat asks you first.", may: "Allowed chats", forbid: "Take back", forbidOf: (talk: string) => `Take back from ${talk}`,
+  asksFirst: "Ask me before a chat uses it", free: "Without asking", more: (pc: string) => `Actions for Chrome on ${pc}`, asksNobody: "Say “in my Chrome” in any chat. No chat asks you first.", may: "Allowed chats", forbid: "Take back", forbidOf: (talk: string) => `Take back from ${talk}`,
   end: "Disconnect", agents: (pc: string) => `Let agents use Chrome on ${pc}`, paused: "Paused", pausedHow: "Agents cannot use it until you turn it on. It stays connected, and the chats you allowed stay allowed.", endTitle: (pc: string) => `Disconnect the Chrome on ${pc}?`, endText: (tabs: number) => `${tabs === 0 ? "" : tabs === 1 ? "The tab that an agent has open there closes. " : `The ${tabs} tabs that agents have open there close. `}To use it again you press “Allow” there once more. The extension stays in that Chrome until you remove it there.`,
   thisOne: "This Chrome", autoReconnect: "Auto-reconnects", thisNote: "This browser window. Connects via Ovis's extension.", connectThis: "Connect this Chrome", headingThis: "Connect this Chrome", elsewhere: "Another computer's Chrome", overSsh: "Over SSH",
   itself: (at: string) => `Or open ${at} in that Chrome and press “Connect this Chrome” there.`,
@@ -47,14 +40,7 @@ const en = {
 export type Words = typeof en;
 
 const ko: Words = {
-  title: "내 브라우저", what: "이 컴퓨터나 다른 컴퓨터의 Chrome·Aside를 연결해요. 에이전트가 쓰기 전에 먼저 물어봐요.", which: "브라우저", connect: "연결",
-  guide: "에이전트가 쓰는 브라우저", ovis: "Ovis 브라우저", usual: "기본", mine: "내 브라우저", asNeeded: "선택",
-  ovisWho: "대부분의 작업에 추천",
-  ovisPoints: ["설정 없이 에이전트가 있는 PC에서 바로 실행", "localhost·개발 화면·웹 검색 모두 가능", "로그인이 유지되고 그 PC의 에이전트가 함께 사용"],
-  ovisReady: "기본으로 사용 중",
-  mineWho: "내 로그인이 필요한 사이트만",
-  minePoints: ["내 Chrome·Aside의 로그인 그대로 사용", "내 로그인이 필요한 일에만 · 먼저 확인", "그 Chrome에서 열리는 모든 사이트 · Ovis 화면만 제외"],
-  notConnected: "연결 안 됨", mineReady: (ready, away) => `${ready}개 연결됨${away > 0 ? ` · ${away}개 오프라인` : ""}`,
+  title: "에이전트가 쓰는 브라우저", ovis: "Ovis 브라우저", usual: "기본", what: "이 컴퓨터나 다른 컴퓨터의 Chrome·Aside를 연결해요. 에이전트가 쓰기 전에 먼저 물어봐요.", which: "브라우저", connect: "연결",
   start: "내 브라우저 연결하기", use: "채팅에서 ‘내 Chrome에서 해 줘’라고 말해 보세요. 먼저 물어봐요.", off: "오프라인", pending: "연결 중", choose: "고르기", missing: "찾는 컴퓨터가 없나요?", details: "확장 프로그램이 할 수 있는 일",
   brief: "Chrome은 확장 프로그램이 모든 사이트를 읽고 바꿀 수 있다고 경고해요. Ovis는 Ovis가 연 탭만 넘기고 먼저 물어봐요. 다만 잠금장치가 아니라 Ovis가 지키는 규칙이에요.",
   heading: "내 브라우저 연결하기", lead: "Chrome이 있는 컴퓨터를 고르세요",
@@ -79,7 +65,7 @@ const ko: Words = {
     refused: "그 Chrome에서 연결을 거절했어요.", late: "10분 동안 기다렸지만 그 Chrome에서 누른 것이 없어요.", other: "연결이 되지 않았어요.",
   }),
   on: (pc) => `${pc}의 Chrome`, profile: (name) => `${name} 프로필`,
-  asksFirst: "대화마다 먼저 물어보기", asksNobody: "채팅에서 ‘내 Chrome에서 해 줘’라고 말해 보세요. 묻지 않고 바로 써요.", may: "허락한 대화", forbid: "거두기", forbidOf: (talk) => `${talk}의 허락 거두기`,
+  asksFirst: "대화마다 먼저 물어보기", free: "묻지 않음", more: (pc) => `${pc}의 Chrome 메뉴`, asksNobody: "채팅에서 ‘내 Chrome에서 해 줘’라고 말해 보세요. 묻지 않고 바로 써요.", may: "허락한 대화", forbid: "거두기", forbidOf: (talk) => `${talk}의 허락 거두기`,
   end: "연결 끊기", agents: (pc) => `에이전트가 ${pc}의 Chrome 쓰기`, paused: "잠시 꺼짐", pausedHow: "다시 켤 때까지 에이전트가 쓰지 못해요. 연결과 허락한 대화는 그대로예요.", endTitle: (pc) => `${pc}의 Chrome 연결을 끊을까요?`, endText: (tabs) => `${tabs ? `에이전트가 거기에 열어 둔 탭 ${tabs}개가 닫혀요. ` : ""}다시 쓰려면 거기서 ‘Allow’를 한 번 더 눌러야 해요. 확장 프로그램은 그 Chrome에서 직접 지울 때까지 남아 있어요.`,
   thisOne: "이 Chrome", autoReconnect: "자동 재연결", thisNote: "지금 열려 있는 브라우저예요. Ovis 확장 프로그램으로 연결해요.", connectThis: "이 Chrome 연결", headingThis: "이 Chrome 연결하기", elsewhere: "다른 컴퓨터의 Chrome", overSsh: "SSH로 연결",
   itself: (at) => `그 Chrome에서 Ovis(${at})를 열고 ‘이 Chrome 연결’을 누르면 바로 연결돼요.`,
@@ -90,14 +76,7 @@ const ko: Words = {
 };
 
 const ja: Words = {
-  title: "自分のブラウザー", what: "このコンピューターや別のコンピューターの Chrome・Aside を接続します。エージェントは使う前に確認します。", which: "ブラウザー", connect: "接続",
-  guide: "エージェントが使うブラウザー", ovis: "Ovis のブラウザー", usual: "標準", mine: "自分のブラウザー", asNeeded: "任意",
-  ovisWho: "ほとんどの作業におすすめ",
-  ovisPoints: ["設定不要・エージェントのいる PC で動作", "localhost・開発画面・検索に対応", "サインインを保持し、その PC の全エージェントで共有"],
-  ovisReady: "標準で利用中",
-  mineWho: "自分のサインインが必要なサイト向け",
-  minePoints: ["自分の Chrome・Aside のサインインを利用", "自分のサインインが必要な作業だけ・先に確認", "その Chrome で開けるすべてのサイト・Ovis の画面は除く"],
-  notConnected: "未接続", mineReady: (ready, away) => `${ready} 件接続済み${away > 0 ? ` · ${away} 件オフライン` : ""}`,
+  title: "エージェントが使うブラウザー", ovis: "Ovis のブラウザー", usual: "標準", what: "このコンピューターや別のコンピューターの Chrome・Aside を接続します。エージェントは使う前に確認します。", which: "ブラウザー", connect: "接続",
   start: "自分のブラウザーを接続", use: "チャットで「自分の Chrome でやって」と伝えてください。先に確認します。", off: "オフライン", pending: "接続中", choose: "選ぶ", missing: "コンピューターが見つかりませんか？", details: "拡張機能にできること",
   brief: "Chrome は拡張機能がすべてのサイトを読み取り・変更できると警告します。Ovis が渡すのは Ovis が開いたタブだけで、先に許可を求めます。これはロックではなく Ovis が守る決まりです。",
   heading: "自分のブラウザーを接続", lead: "Chrome があるコンピューターを選択",
@@ -122,7 +101,7 @@ const ja: Words = {
     refused: "その Chrome で接続が拒否されました。", late: "10 分待ちましたが、その Chrome で何も押されませんでした。", other: "接続できませんでした。",
   }),
   on: (pc) => `${pc} の Chrome`, profile: (name) => `プロフィール: ${name}`,
-  asksFirst: "会話ごとに先に確認する", asksNobody: "チャットで「自分の Chrome でやって」と伝えてください。確認なしで使います。", may: "許可した会話", forbid: "取り消す", forbidOf: (talk) => `${talk} の許可を取り消す`,
+  asksFirst: "会話ごとに先に確認する", free: "確認なし", more: (pc) => `${pc} の Chrome の操作`, asksNobody: "チャットで「自分の Chrome でやって」と伝えてください。確認なしで使います。", may: "許可した会話", forbid: "取り消す", forbidOf: (talk) => `${talk} の許可を取り消す`,
   end: "接続を切る", agents: (pc) => `エージェントに ${pc} の Chrome を使わせる`, paused: "一時停止中", pausedHow: "オンに戻すまで、エージェントは使えません。接続と許可した会話はそのまま残ります。", endTitle: (pc) => `${pc} の Chrome の接続を切りますか？`, endText: (tabs) => `${tabs ? `エージェントがそこで開いているタブ ${tabs} 個が閉じます。` : ""}もう一度使うには、そこで「Allow」をもう一度押します。拡張機能は、その Chrome で自分で削除するまで残ります。`,
   thisOne: "この Chrome", autoReconnect: "自動再接続", thisNote: "このページを開いているブラウザーです。Ovis 拡張機能で接続します。", connectThis: "この Chrome を接続", headingThis: "この Chrome を接続", elsewhere: "別のコンピューターの Chrome", overSsh: "SSH で接続",
   itself: (at) => `その Chrome で ${at} を開き、「この Chrome を接続」を押すと、そのまま接続できます。`,
@@ -133,14 +112,7 @@ const ja: Words = {
 };
 
 const zh: Words = {
-  title: "我的浏览器", what: "连接本机或其他电脑上的 Chrome 或 Aside。Agent 使用前会先问你。", which: "浏览器", connect: "连接",
-  guide: "Agent 使用的浏览器", ovis: "Ovis 浏览器", usual: "默认", mine: "我的浏览器", asNeeded: "可选",
-  ovisWho: "大多数工作推荐",
-  ovisPoints: ["无需设置，在 Agent 所在的电脑上运行", "支持 localhost、开发页面和网页搜索", "保留登录状态，那台电脑上的所有 Agent 共享"],
-  ovisReady: "默认启用",
-  mineWho: "仅用于需要你登录的网站",
-  minePoints: ["沿用你的 Chrome 或 Aside 登录状态", "仅用于需要你登录状态的任务 · 先询问", "那个 Chrome 能打开的所有网站 · Ovis 页面除外"],
-  notConnected: "未连接", mineReady: (ready, away) => `已连接 ${ready} 个${away > 0 ? ` · ${away} 个离线` : ""}`,
+  title: "Agent 使用的浏览器", ovis: "Ovis 浏览器", usual: "默认", what: "连接本机或其他电脑上的 Chrome 或 Aside。Agent 使用前会先问你。", which: "浏览器", connect: "连接",
   start: "连接我的浏览器", use: "对 Agent 说“在我的 Chrome 里做”。使用前会先问你。", off: "离线", pending: "正在连接", choose: "选择", missing: "没有找到你的电脑？", details: "扩展程序能做什么",
   brief: "Chrome 会警告扩展程序可以读取和更改所有网站。Ovis 只把 Ovis 打开的标签页交给 Agent，且会先问你——这不是一道锁，而是 Ovis 遵守的规则。",
   heading: "连接我的浏览器", lead: "选择装有 Chrome 的电脑",
@@ -165,7 +137,7 @@ const zh: Words = {
     refused: "连接在那个 Chrome 中被拒绝了。", late: "等了十分钟，那个 Chrome 中没有人点任何按钮。", other: "没有连接成功。",
   }),
   on: (pc) => `${pc} 上的 Chrome`, profile: (name) => `个人资料：${name}`,
-  asksFirst: "每个对话使用前先问我", asksNobody: "对 Agent 说“在我的 Chrome 里做”。它会直接使用，不再询问。", may: "获准使用的对话", forbid: "收回", forbidOf: (talk) => `收回 ${talk} 的许可`,
+  asksFirst: "每个对话使用前先问我", free: "无需询问", more: (pc) => `${pc} 上 Chrome 的操作`, asksNobody: "对 Agent 说“在我的 Chrome 里做”。它会直接使用，不再询问。", may: "获准使用的对话", forbid: "收回", forbidOf: (talk) => `收回 ${talk} 的许可`,
   end: "断开连接", agents: (pc) => `允许 Agent 使用 ${pc} 上的 Chrome`, paused: "已暂停", pausedHow: "重新打开之前，Agent 无法使用。连接和已允许的对话都会保留。", endTitle: (pc) => `要断开 ${pc} 上的 Chrome 吗？`, endText: (tabs) => `${tabs ? `Agent 在那里打开的 ${tabs} 个标签页会关闭。` : ""}要再次使用，需要在那里再点一次“Allow”。扩展程序会留在那个 Chrome 中，直到你自己在那里移除它。`,
   thisOne: "这个 Chrome", autoReconnect: "自动重连", thisNote: "就是打开此页面的浏览器，通过 Ovis 扩展程序连接。", connectThis: "连接这个 Chrome", headingThis: "连接这个 Chrome", elsewhere: "另一台电脑上的 Chrome", overSsh: "通过 SSH",
   itself: (at) => `也可以在那个 Chrome 里打开 ${at}，然后点击“连接这个 Chrome”。`,

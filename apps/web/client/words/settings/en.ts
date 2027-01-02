@@ -189,7 +189,7 @@ export const words = {
     newTab: { label: "Tab row + button",
       help: "What + at the end of the tabs does, on this device. Terminal: opens one. Choose agent: opens the form for a new tab. Last agent: starts the agent you started last on this device at once, as your settings say; the form opens where that agent is not on the PC. The New tab shortcut always opens a terminal.",
       options: { terminal: "Terminal", choose: "Choose agent", agent: "Last agent" } },
-    agentMoves: { label: "Agents on a web page",
+    agentMoves: { label: "Show an agent's moves",
       help: "What an agent does on a web page is shown over it, on this device. Full: its pointer moves, and a press is marked. Quiet: only where it is and what it does. Off: nothing over the page.",
       options: { full: "Full", quiet: "Quiet", off: "Off" } },
     statusSigns: { label: "Status indicators",

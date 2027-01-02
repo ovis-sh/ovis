@@ -1,3 +1,4 @@
+import { unfolded } from "./unfolded.ts";
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import type { BrowserInput, Pane, Pc, Workspace } from "../../../packages/wire/v1.ts";
@@ -1854,7 +1855,8 @@ export const BROWSER_WAYS: Ways = {
   } },
 
   "the last press on a web page is the agent's until its person keeps it for themselves in the settings, of a PC that shows such a page": { ...PC, async walk({ page, pc, open }) {
-    const row = page.getByRole("switch", { name: "I press the last button myself" }), here = page.getByRole("radiogroup", { name: "Agents on a web page" });
+    const row = page.getByRole("switch", { name: "I press the last button myself" }), here = page.getByRole("radiogroup", { name: "Show an agent's moves" });
+    await unfolded(page);
     pc.gone("question:q1");
     await open("/settings/browser");
     await see(here);

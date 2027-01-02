@@ -1,5 +1,5 @@
 import { Popover } from "@base-ui/react/popover";
-import { ArrowDownWideNarrow, Check, ChevronsUpDown, Gauge, Monitor, RotateCw, ShieldOff, SquareTerminal, Trash2 } from "lucide-react";
+import { ArrowDownWideNarrow, Check, ChevronsUpDown, Gauge, Hand, Monitor, MousePointer2, RotateCw, ShieldOff, SquareTerminal, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { UPDATE_HEADER } from "../../../packages/wire/preferences.ts";
 import type { MovePlanResponse } from "../../../packages/wire/runtime-move.ts";
@@ -15,7 +15,7 @@ import { within } from "./outbox.ts";
 import { Mark } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { isOn, pcOf } from "./pcs.ts";
-import { OwnChromes, WhichBrowser } from "./own-chrome.tsx";
+import { OwnChromes } from "./own-chrome.tsx";
 import { pending, set, type SettingName, settings } from "./settings.ts";
 import { BTN, BTN_GHOST, Card, Choice, Fold, Found, INPUT, Part, pcApi, Row, Segmented, stepRadio, SwitchRow, Unreached } from "./settings-parts.tsx";
 import { GroupNames } from "./settings-groups.tsx";
@@ -265,12 +265,11 @@ function BrowserPage({ own, watchOnly, said, w }: { own: PcView; watchOnly: bool
   const { agentMoves } = said.rows, p = w.browser;
   return <>
     <Unreached pc={own} gone={w.pcOffline} itself={w.runtime.itself} />
-    <WhichBrowser pc={own} />
     <OwnChromes pc={own} watchOnly={watchOnly} />
-    <Card group="web-pages" title={p.pages}>
-      {pcOf(own)?.browses && <SwitchRow label={p.pressLast} note={p.pressLastNote} help={p.pressLastDesc} usual={false} checked={sharedValue("pressLastMyself") === true} disabled={watchOnly || own.connection !== "live"} onChange={(v) => set("pressLastMyself", v, own)} />}
-      <Row label={agentMoves.label} help={agentMoves.help} wide undo={settings.agentMoves !== "full" && (() => set("agentMoves", "full", own))}><Segmented label={agentMoves.label} value={settings.agentMoves} onChange={(v) => set("agentMoves", v, own)} options={(["full", "quiet", "off"] as const).map((value) => ({ value, label: agentMoves.options[value] }))} /></Row>
-    </Card>
+    <Fold title={said.more}><Card group="web-pages">
+      {pcOf(own)?.browses && <SwitchRow mark={<Hand size={16} className="text-dim" />} label={p.pressLast} note={p.pressLastNote} help={p.pressLastDesc} usual={false} checked={sharedValue("pressLastMyself") === true} disabled={watchOnly || own.connection !== "live"} onChange={(v) => set("pressLastMyself", v, own)} />}
+      <Row mark={<MousePointer2 size={16} className="text-dim" />} label={agentMoves.label} help={agentMoves.help} wide undo={settings.agentMoves !== "full" && (() => set("agentMoves", "full", own))}><Segmented label={agentMoves.label} value={settings.agentMoves} onChange={(v) => set("agentMoves", v, own)} options={(["full", "quiet", "off"] as const).map((value) => ({ value, label: agentMoves.options[value] }))} /></Row>
+    </Card></Fold>
   </>;
 }
 
