@@ -21,6 +21,7 @@ export const SERVED: Readonly<Record<RoutePath, string>> = {
   "account/status": "GET",
   "agent-catalog": "GET",
   "agent-catalog/install": "POST",
+  "agent-catalog/uninstall": "POST",
   "agent-skills": "GET POST",
   "agent/commands": "GET",
   "agent/rename": "POST",

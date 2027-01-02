@@ -13,7 +13,7 @@ export const DONE = [
 ] as const;
 /** What only the page knows, by the names it had before these screens. */
 export const PRESSED = [
-  "agent_group", "agent_install", "agent_lock", "agent_pin", "agent_skills", "beside_open", "browser_takeover", "commit_compare", "composer_attach", "composer_long_paste", "composer_quick_reply", "composer_slash", "composer_suggestion", "conversation_search",
+  "agent_group", "agent_install", "agent_lock", "agent_pin", "agent_remove", "agent_skills", "beside_open", "browser_takeover", "commit_compare", "composer_attach", "composer_long_paste", "composer_quick_reply", "composer_slash", "composer_suggestion", "conversation_search",
   "files_by_button", "files_by_menu", "github_start", "herdr_prefix", "in_app_alert", "key_bar_own_key", "minimap_jump", "own_shortcut", "pr_merge", "pull_requests_open", "runtime_move", "sent_message_pick", "session_history_open", "settings_by_button",
   "sidebar_by_button", "sidebar_filter", "status_bar_waiting", "subagent_open", "tab_pin", "terminal_attach", "terminal_double_tap_paste", "terminal_password_field", "theme_file", "usage_open", "workspace_pin",
 ] as const;

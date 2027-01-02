@@ -6,6 +6,7 @@
 import { AGENT_CATALOG, catalogPlatform, catalogRow, type AgentCatalogResponse, type AgentInstallState, type CatalogPlatform } from "../../../packages/protocol/agent-catalog.ts";
 import { knownUsageProviders } from "../../../packages/protocol/usage.ts";
 import type { AgentDetector } from "../panes/agent-catalog-detect.ts";
+import { removalHere } from "../panes/agent-removal.ts";
 import { hcMachine } from "../herdr-core/runtime.ts";
 import { badRequest, jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
@@ -14,7 +15,10 @@ const UNKNOWN = { installed: null, binary: null, on_path: null, version: null, v
 const OTHER_MACHINE = "Ovis cannot tell what this machine has installed: install agents from a terminal on it.";
 
 export async function agentCatalogFor(platform: CatalogPlatform | null, detector: AgentDetector): Promise<AgentCatalogResponse> {
-  return catalogOf(platform, detector, await Promise.all(AGENT_CATALOG.map((entry) => detector.state(entry, platform))));
+  return catalogOf(platform, detector, await Promise.all(AGENT_CATALOG.map(async (entry) => {
+    const state = await detector.state(entry, platform);
+    return state.installed === true && await removalHere(detector, entry, platform) !== null ? { ...state, removable: true as const } : state;
+  })));
 }
 
 function catalogOf(platform: CatalogPlatform | null, detector: AgentDetector, states: readonly AgentInstallState[]): AgentCatalogResponse {

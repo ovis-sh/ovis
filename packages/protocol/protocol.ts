@@ -286,6 +286,11 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         the tab is back at its shell, the tab closes, no installer was seen within 15 s (2 min on
  *         Windows), or 30 min pass; finding the agent installed does not end it), platform_unsupported).
  *         Mutation: a watch device gets 403 read_only; another PC's goes through the PC proxy
+ *  POST   /api/agent-catalog/uninstall { agent } -> { pane_id, workspace_id, command, shell } (opens a tab and
+ *         types the command that takes the agent off this PC, chosen from the file that is installed: `state.removable`
+ *         in the catalog says whether there is one. Settings, sign-ins and conversations stay. 400 unknown_agent /
+ *         unknown_field; 409 no_uninstall_command, install_running (also while it is being removed),
+ *         platform_unsupported. Mutation: a watch device gets 403 read_only; no other PC is asked)
  *  GET    /api/integrations              -> IntegrationsResponse (herdr's `integration.list`, in
  *         herdr's order; read only: nothing here installs or removes one, Settings shows the
  *         `herdr integration install` command instead)

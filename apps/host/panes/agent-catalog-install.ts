@@ -4,10 +4,12 @@
  * never carries a command. It opens a terminal tab and types the command into its shell, so every
  * line shows and Ctrl+C stops it; nothing is run in the background. What was installed is read
  * again through GET /api/agent-catalog.
+ * POST /api/agent-catalog/uninstall takes one off this PC in the same way, with the command that the installed file calls
+ * for (agent-removal.ts). No other PC is asked for that.
  * The dispatcher in index.ts runs the access gate first: a watching device cannot reach this.
  */
 import { homedir } from "node:os";
-import { AGENT_CATALOG, catalogPlatform, commandProblems, type AgentCatalogEntry, type AgentCatalogResponse, type AgentTabStarted, type CatalogPlatform } from "../../../packages/protocol/agent-catalog.ts";
+import { AGENT_CATALOG, catalogPlatform, commandProblems, type AgentCatalogEntry, type AgentCatalogResponse, type AgentTabStarted, type CatalogPlatform, type InstallMethod } from "../../../packages/protocol/agent-catalog.ts";
 import { hcMachine } from "../herdr-core/runtime.ts";
 import { paneProcessInfo, sessionSnapshot, tabClose, tabCreate, workspaceCreate } from "../herdr/client.ts";
 import { ovisWriter, admitted, inputController } from "../terminal/input-ledger.ts";
@@ -17,7 +19,7 @@ import { paneShell } from "../agents/common/shell-agent.ts";
 import type { PaneShell } from "../platform/shell-quote.ts";
 import { descendantProcesses, windowsProcessTable, type ProcessRow } from "../platform/windows-processes.ts";
 
-export const INSTALL_PATH = "/api/agent-catalog/install";
+export const INSTALL_PATH = "/api/agent-catalog/install", UNINSTALL_PATH = "/api/agent-catalog/uninstall";
 
 async function openTab(label: string, home: string): Promise<{ paneId: string; tabId: string; workspaceId: string }> {
   const snapshot = await sessionSnapshot();
@@ -82,7 +84,7 @@ async function closeUnstarted(tabId: string): Promise<void> {
 const shellUnknown = () => conflictResponse("shell_unknown", "Ovis could not tell which shell the new tab runs, so it typed nothing there");
 
 /** The fields the route takes; any other field is refused, so a request cannot carry a command or a platform. */
-const INSTALL_FIELDS: readonly string[] = ["agent", "alternative"];
+const INSTALL_FIELDS: readonly string[] = ["agent", "alternative"], UNINSTALL_FIELDS: readonly string[] = ["agent"];
 
 /** `quietSince` records the first poll that found only the shell after the installer ran. */
 type Running = { paneId: string | null; typedAt: number | null; seenRunning: boolean; quietSince: number | null };
@@ -101,7 +103,7 @@ export class AgentInstaller {
   constructor(
     private readonly platform: CatalogPlatform | null = catalogPlatform(process.platform),
     private readonly home: string = homedir(),
-    private readonly options: { shellWaitMs?: number; startWindowMs?: number; capMs?: number; processTable?: () => Promise<ProcessRow[]>; clock?: InstallClock } = {},
+    private readonly options: { shellWaitMs?: number; startWindowMs?: number; capMs?: number; processTable?: () => Promise<ProcessRow[]>; clock?: InstallClock; removal?: (entry: AgentCatalogEntry, platform: CatalogPlatform) => Promise<string | null> } = {},
   ) {}
 
   get #clock(): InstallClock {
@@ -124,20 +126,21 @@ export class AgentInstaller {
   }
 
   async handle(request: Request, pathname: string): Promise<Response | null> {
-    if (pathname !== INSTALL_PATH) return null;
+    const removes = pathname === UNINSTALL_PATH;
+    if (pathname !== INSTALL_PATH && !removes) return null;
     setRequestRoute(pathname);
     if (request.method !== "POST") return badRequest("method_not_allowed", "use POST");
     const body = await readJsonObject(request);
     if (body instanceof Response) return body;
-    const extra = Object.keys(body).filter((field) => !INSTALL_FIELDS.includes(field));
+    const extra = Object.keys(body).filter((field) => !(removes ? UNINSTALL_FIELDS : INSTALL_FIELDS).includes(field));
     if (extra.length > 0) return badRequest("unknown_field", `This route does not take ${extra.join(", ")}`);
     const entry = AGENT_CATALOG.find((candidate) => candidate.id === body["agent"]);
     if (!entry) return badRequest("unknown_agent", "Name an agent from GET /api/agent-catalog");
     // another machine of the core: this PC's commands, paths and home folder are not that machine's
-    if (hcMachine() !== null) return conflictResponse("other_machine", "Install agents from a terminal on this machine: Ovis cannot run them there for it");
+    if (hcMachine() !== null) return conflictResponse("other_machine", removes ? "Remove agents from a terminal on this machine: Ovis cannot do that there for it" : "Install agents from a terminal on this machine: Ovis cannot run them there for it");
     if (this.platform === null) return conflictResponse("platform_unsupported", "Ovis has no install commands for this operating system");
     try {
-      return await this.#install(entry, this.platform, body);
+      return await (removes ? this.#remove(entry, this.platform) : this.#install(entry, this.platform, body));
     } catch (error) {
       return errorResponse(error);
     }
@@ -217,16 +220,27 @@ export class AgentInstaller {
     const method = index === undefined ? install.primary : install.alternatives[index as number]!;
     // the catalog's own check again, right before the text is typed: a command that fails it never runs
     if (commandProblems(entry).length > 0) return conflictResponse("command_refused", "This install command is not one of the vendor's own; it was not run");
+    return this.#typed(entry, platform, method, `Install ${entry.name}`);
+  }
+
+  async #remove(entry: AgentCatalogEntry, platform: CatalogPlatform): Promise<Response> {
+    const command = await this.options.removal?.(entry, platform) ?? null;
+    if (command === null) return conflictResponse("no_uninstall_command", `Ovis does not know how ${entry.name} was installed here. Remove it from a terminal.`);
+    return this.#typed(entry, platform, { command, shell: "posix" }, `Uninstall ${entry.name}`);
+  }
+
+  /** Types the command into a tab of its own. An agent is installed or removed by one of them at a time. */
+  async #typed(entry: AgentCatalogEntry, platform: CatalogPlatform, method: Pick<InstallMethod, "command" | "shell">, label: string): Promise<Response> {
     const held = this.#running.get(entry.id);
     // checked again after the wait: two requests that both saw an ended install do not both start one
     if (held !== undefined && (await this.#stillRunning(held, platform) || this.#running.get(entry.id) !== held)) {
-      return conflictResponse("install_running", `${entry.name} is already being installed on this PC. Wait for its tab to finish, or close it.`);
+      return conflictResponse("install_running", `${entry.name} is already being installed or removed on this PC. Wait for its tab to finish, or close it.`);
     }
     const running: Running = { paneId: null, typedAt: null, seenRunning: false, quietSince: null };
     this.#running.set(entry.id, running);
     let started = false;
     try {
-      const { paneId, tabId, workspaceId } = await openTab(`Install ${entry.name}`, this.home);
+      const { paneId, tabId, workspaceId } = await openTab(label, this.home);
       running.paneId = paneId;
       let shell: PaneShell | null = null;
       // the look at the tab's shell runs once the pane's write gate admitted the line, held until it is typed

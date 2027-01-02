@@ -51,6 +51,7 @@ import { InstalledLookup } from "./platform/installed-lookup.ts";
 import { agentCatalogFor } from "./routes/agent-catalog-routes.ts";
 import { AGENT_CATALOG, catalogPlatform } from "../../packages/protocol/agent-catalog.ts";
 import { AgentInstaller } from "./panes/agent-catalog-install.ts";
+import { removalHere } from "./panes/agent-removal.ts";
 import { herdrSocketPath, ping } from "./herdr/client.ts";
 import { coreComesUp, coreConnection, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, runtime, type RuntimeAgents, setRuntime, startCoreConfig, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
 import { typedAgentsKeeper } from "./herdr-core/typed-agents.ts";
@@ -573,7 +574,7 @@ export function createServer(
     if (kind in SHELL_AGENTS) return shellKinds.has(kind, checkProfile);
     return herdrKinds.has(entry?.detect.binaries[0] ?? kind, checkProfile);
   };
-  const agentInstaller = new AgentInstaller();
+  const agentInstaller = new AgentInstaller(undefined, undefined, { removal: (entry, platform) => removalHere(agentDetector, entry, platform) });
   const openCodeState = new OpenCodePromptState();
   const draftTimer = setInterval(() => openCodeState.prune(), 60_000);
   draftTimer.unref();

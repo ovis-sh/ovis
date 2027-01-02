@@ -1,10 +1,11 @@
 import { Popover } from "@base-ui/react/popover";
-import { ArrowDownWideNarrow, Check, ChevronsUpDown, Gauge, Monitor, Percent, RotateCw, ShieldOff, SquareTerminal, Timer } from "lucide-react";
+import { ArrowDownWideNarrow, Check, ChevronsUpDown, Gauge, Monitor, Percent, RotateCw, ShieldOff, SquareTerminal, Timer, Trash2 } from "lucide-react";
 import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { UPDATE_HEADER } from "../../../packages/wire/preferences.ts";
 import type { MovePlanResponse } from "../../../packages/wire/runtime-move.ts";
 import { AGENT_PERMISSIONS, agentDisplayName, ALL_USAGE_MACHINES, CLAUDE_LAUNCH_MODES, CODEX_LAUNCH_MODES, MIN_HC_VERSION, MODEL_ALIASES, MODEL_NAME, modelCapability, PERMISSION_ON, skipPermission, SUPPORTED_AGENT_KINDS, supportedHcVersion, type AgentCatalogResponse, type AgentCatalogRow, type AgentIntegration, type AgentModelsResponse, type AgentSkillsChange, type AgentSkillsResponse, type RuntimeHealth, type RuntimeName, type StatuslineState } from "../../../packages/wire/settings-agents.ts";
 import type { Limit } from "../../../packages/wire/v1.ts";
+import { AskedMenu, useAsked } from "./asked.tsx";
 import { Awaited } from "./awaited.tsx";
 import { chatSettings } from "./chat/settings.ts";
 import { copy } from "./copy.ts";
@@ -145,6 +146,7 @@ function AgentsPage({ pcs, own, watchOnly, said, w }: { pcs: readonly PcView[]; 
   });
   const [ints, setInts] = useState<{ addr: string; list: AgentIntegration[] } | null>(null), [intErr, setIntErr] = useState(false);
   const sought = useContext(Sought);
+  const [asked, close] = useAsked("installed"), [removes, setRemoves] = useState<AgentCatalogRow | null>(null);
   const [renew, setRenew] = useState<Limit | null>(null), signInMod = useSignIn(renew !== null);
   useEffect(() => {
     if (target.connection !== "live") return;
@@ -172,9 +174,13 @@ function AgentsPage({ pcs, own, watchOnly, said, w }: { pcs: readonly PcView[]; 
     return { provider, line, bad: probs.length > 0 || !agentRuns(a), renewable: !watchOnly ? accs.find((x) => x.problem === "signed_out" && x.renew) ?? null : null };
   };
   const face = (a: AgentCatalogRow): ReactNode => { const { line, bad } = standing(a); return <><Mark agent={{ id: a.id, name: a.name }} size={22} /><span className="flex min-w-0 flex-1 flex-col gap-0.5" title={a.state.binary ?? undefined}><span className="flex flex-wrap items-baseline gap-x-2"><span className="text-sm font-medium text-strong sheet:text-base">{a.name}</span>{a.state.version && <span className="text-sm text-dim tabular-nums">{a.state.version}</span>}</span>{a.state.meets_min_version === false && a.min_version && <span className="text-xs text-blocked">{w.agents.minVersion(a.min_version.version)}</span>}{line && <span className={`text-xs ${bad ? "text-blocked" : "text-dim"}`}>{line}</span>}</span></>; };
-  const again = (a: AgentCatalogRow): ReactNode => { const { renewable } = standing(a); return !agentRuns(a) && !watchOnly && a.install !== null ? <InstallButton pc={target} agent={a} is={installs.of(a.id)} onInstall={() => installs.begin(a.id)} w={w} /> : renewable && <button type="button" {...use("settings_agent_sign_in")} className={BTN} onClick={() => setRenew(renewable)}>{w.agents.signInAgain}</button>; };
+  const isTurning = (id: string): boolean => { const on = installs.of(id); return on?.is === "asks" || on?.is === "runs"; };
+  const again = (a: AgentCatalogRow): ReactNode => { const { renewable } = standing(a); return (!agentRuns(a) || installs.of(a.id)?.removes && isTurning(a.id)) && !watchOnly && a.install !== null ? <InstallButton pc={target} agent={a} is={installs.of(a.id)} onInstall={() => installs.begin(a.id)} w={w} /> : renewable && <button type="button" {...use("settings_agent_sign_in")} className={BTN} onClick={() => setRenew(renewable)}>{w.agents.signInAgain}</button>; };
+  /** Whether its menu has something to do: only this PC's own are taken off, and only where it knows how. */
+  const mayGo = (a: AgentCatalogRow): boolean => a.state.removable === true && !watchOnly && target.id === null && target.connection === "live" && !isTurning(a.id);
+  const over = installed.find((a) => asked?.key === `installed:${a.id}` && mayGo(a));
   /** An agent with what it is started with. One that is not here is asked for no models. */
-  const line = (id: string, name: string, its: ReactNode, here: boolean): ReactNode => { const pair = models.readPair(id), cells = here ? models.has(id) : pair.model !== "" || pair.effort !== ""; return <div className={LINE}>
+  const line = (id: string, name: string, its: ReactNode, here: boolean, menu?: string): ReactNode => { const pair = models.readPair(id), cells = here ? models.has(id) : pair.model !== "" || pair.effort !== ""; return <div className={LINE} data-menu={menu}>
     <span className="flex min-w-0 items-center gap-3 max-[954px]:col-span-full">{its}</span>
     {cells ? <ModelCell agent={id} name={name} own={own} watchOnly={watchOnly} disabled={may.disabled} rawModel={pair.model} rawEffort={pair.effort} onSave={(patch) => models.savePair(id, patch)} w={w} /> : <span className="max-[954px]:hidden" />}
     {may.pick(id, name) ?? <span className="max-[954px]:hidden" />}
@@ -198,7 +204,7 @@ function AgentsPage({ pcs, own, watchOnly, said, w }: { pcs: readonly PcView[]; 
       : catalog === null ? <Card><p className="px-4 py-3 text-xs text-dim" role="status">{w.loading}</p></Card>
       : installed.length === 0 ? <Card><p className="px-4 py-3 text-xs text-dim">{catalog.agents.length > 0 && catalog.agents.every((a) => a.state.installed === null) ? watchOnly ? w.agents.notLooked : w.agents.installsUnknown : w.agents.noneYet}</p></Card>
       : <Card group="permissions">{sought.length === 0 && heads}{installed.map((a) => <Found key={a.id} text={[a.name, a.state.version, standing(a).line, [said.groups.permissions, said.groups.models, w.permissions.label, w.models.model, w.models.effort, ...may.of(a.id)?.options.map(({ label }) => label) ?? []].join(" ")]}>
-        {line(a.id, a.name, <>{face(a)}{again(a)}</>, true)}
+        {line(a.id, a.name, <>{face(a)}{again(a)}</>, true, mayGo(a) ? `installed:${a.id}` : undefined)}
       </Found>)}<SwitchRow measure="preference_skip_all" mark={<ShieldOff size={16} className="text-dim" />} label={w.permissions.skipAll} checked={may.skips} disabled={may.disabled} onChange={(on) => { if (on) setConfirming(true); else may.skipAll(false); }} /></Card>}
     {isBare && others}
     {intErr && <p className="px-4 text-xs text-blocked" role="alert">{w.agents.integrationsFailed}</p>}
@@ -210,6 +216,8 @@ function AgentsPage({ pcs, own, watchOnly, said, w }: { pcs: readonly PcView[]; 
       {shownInts.length > 0 && <Part group="integrations" title={w.agents.sessionResume}>{shownInts.map((i) => <IntegrationRow key={i.target} integration={i} label={i.label} w={w} />)}</Part>}
       <SkillsCard own={own} watchOnly={watchOnly} w={w} />
     </Usage>
+    {asked?.open && <AskedMenu asked={asked} subject={over ? { title: over.name, bare: true, choices: [{ icon: Trash2, label: w.agents.remove, ends: true, uses: "agent_remove", act: () => setRemoves(over) }] } : null} onClose={close} />}
+    {removes && <Sure title={w.agents.removeTitle(removes.name)} text={w.agents.removeBody} yes={w.agents.remove} act={() => { installs.remove(removes.id); setRemoves(null); }} onClose={() => setRemoves(null)} />}
     {confirming && <Sure title={w.permissions.skipAll} text={`${w.permissions.skipAllBody}${pcOf(own)?.runtime === "herdr-core" ? ` ${w.permissions.skipTyped}` : ""}`} yes={w.apply} act={() => { may.skipAll(true); setConfirming(false); }} onClose={() => setConfirming(false)} />}
     {renew?.renew && signInMod && <signInMod.SignIn agent={renew.agent} whose={{ account: renew.renew }} done={() => void fetch(`${own.address}/v1/limits`, { cache: "no-store" })} close={() => setRenew(null)} />}
   </>;

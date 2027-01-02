@@ -132,6 +132,8 @@ export interface AgentInstallState {
    */
   version_error: "timeout" | "unreadable" | "failed" | null;
   meets_min_version: boolean | null;
+  /** Ovis knows how to take it off this PC (POST /api/agent-catalog/uninstall). Absent where it does not, and from an older server. */
+  removable?: true;
 }
 
 /** One catalog entry as a PC answers it: its own platform's commands only, and what it found. */
@@ -141,7 +143,7 @@ export interface AgentCatalogRow extends Omit<AgentCatalogEntry, "install" | "no
   state: AgentInstallState;
 }
 
-/** What POST /api/agent-catalog/install or /sign-in answers: the tab it opened, and the exact text typed there. */
+/** What POST /api/agent-catalog/install, /uninstall or /sign-in answers: the tab it opened, and the exact text typed there. */
 export interface AgentTabStarted {
   pane_id: string;
   workspace_id: string;
@@ -159,7 +161,7 @@ export interface AgentCatalogResponse {
    */
   path_problem?: string;
   /**
-   * Recent installs keyed by agent ID. Each entry lasts up to 30 minutes while its terminal is open.
+   * Recent installs and removals keyed by agent ID. Each entry lasts up to 30 minutes while its terminal is open.
    * Windows cannot confirm that a script running inside the shell has ended. Older servers, watch-only
    * devices, other machines of the core and unavailable runtimes omit this field.
    */

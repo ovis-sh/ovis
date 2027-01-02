@@ -7,6 +7,7 @@ import type { AgentCatalogResponse } from "../../../packages/wire/settings-agent
 import type { MovePlanResponse, MoveStatus } from "../../../packages/wire/runtime-move.ts";
 import { talk } from "./shop.ts";
 import type { Pc, Workspace } from "../../../packages/wire/v1.ts";
+import { rest } from "./ways.menus.ts";
 import type { ScriptedPc } from "./server.ts";
 import { SETTINGS_ROWS } from "./settings-rows.ts";
 import { gone, see, until, type Ways } from "./ways.ts";
@@ -589,6 +590,68 @@ export const SETTINGS_WAYS: Ways = {
     ok(await press("Check again").evaluate((one) => one === document.activeElement));
     await see(sheet(page).getByRole("combobox", { name: "Codex · Permissions" }));
     equal(pc.installs.length, 2);
+  } },
+
+  "an agent is taken off the PC by the right button, once somebody has said so, and only where the PC knows how": { ...DESKTOP, async walk({ page, pc, open }) {
+    await unfolded(page);
+    pc.gone("question:q1");
+    const has = (...there: string[]): void => { const all = catalogOf(there); pc.catalog = { ...all, agents: all.agents.map((a) => a.id === "codex" && a.state.installed ? { ...a, state: { ...a.state, removable: true as const } } : a) }; };
+    has("claude", "codex");
+    await open("/settings/agents");
+    const row = (name: string) => sheet(page).getByText(name, { exact: true }).first(), uninstall = page.getByRole("menuitem", { name: "Uninstall", exact: true }), asks = page.getByRole("alertdialog", { name: "Uninstall Codex?" }), press = (name: string) => sheet(page).getByRole("button", { name, exact: true });
+    await see(row("Codex"));
+    await row("Claude Code").click({ button: "right" });
+    await Bun.sleep(300);
+    equal(await uninstall.count(), 0);
+    await row("Codex").click({ button: "right" });
+    await uninstall.click();
+    await asks.getByRole("button", { name: "Cancel", exact: true }).click();
+    await gone(asks);
+    deepEqual(pc.removals, []);
+    // the keyboard has the menu too
+    await sheet(page).getByRole("combobox", { name: "Codex · Permissions" }).focus();
+    await page.keyboard.press("Shift+F10");
+    await see(uninstall);
+    await page.keyboard.press("Escape");
+    await gone(uninstall);
+    await see(sheet(page));
+    pc.installRefusal = { code: "no_uninstall_command", message: "Ovis does not know how Codex was installed here." };
+    await row("Codex").click({ button: "right" });
+    await uninstall.click();
+    await asks.getByRole("button", { name: "Uninstall", exact: true }).click();
+    await see(sheet(page).getByRole("alert").getByText("Codex was not uninstalled. Ovis does not know how Codex was installed here."));
+    pc.installRefusal = null;
+    await row("Codex").click({ button: "right" });
+    await uninstall.click();
+    await asks.getByRole("button", { name: "Uninstall", exact: true }).click();
+    await see(press("Uninstalling Codex… Open terminal"));
+    deepEqual([pc.removals, pc.installs], [["codex", "codex"], []]);
+    has("claude");
+    await gone(press("Uninstalling Codex… Open terminal"));
+    await see(press("Install Codex"));
+    await gone(sheet(page).getByRole("alert"));
+    // who may only watch has no such menu
+    has("claude", "codex");
+    pc.watch = true;
+    await open("/settings/agents");
+    await see(row("Codex"));
+    await row("Codex").click({ button: "right" });
+    await Bun.sleep(300);
+    equal(await uninstall.count(), 0);
+  } },
+
+  "on a phone a finger that rests on an agent of the settings asks for the menu that takes it off the PC": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    await unfolded(page);
+    pc.gone("question:q1");
+    const all = catalogOf(["claude", "codex"]);
+    pc.catalog = { ...all, agents: all.agents.map((a) => ({ ...a, state: { ...a.state, ...a.state.installed && { removable: true as const } } })) };
+    await open("/settings/agents");
+    const row = sheet(page).getByText("Codex", { exact: true }).first();
+    await see(row);
+    await rest(page, row, 700);
+    await page.getByRole("dialog", { name: "Codex" }).getByRole("button", { name: "Uninstall", exact: true }).click();
+    await page.getByRole("alertdialog", { name: "Uninstall Codex?" }).getByRole("button", { name: "Uninstall", exact: true }).click();
+    await until(() => pc.removals.join() === "codex");
   } },
 
   "a PC without an agent shows at once what can be installed, and goes on showing it as one comes": { ...DESKTOP, async walk({ page, pc, open }) {

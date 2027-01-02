@@ -177,6 +177,7 @@ export class ScriptedPc {
   catalogRechecks = 0;
   /** Which agents were asked for, and why none can be installed. Each runs in a terminal of its own, and is there once a way says so (`catalog`). */
   readonly installs: string[] = [];
+  readonly removals: string[] = [];
   installRefusal: { code: string; message: string } | null = null;
   /** So many are begun, and what stands before this PC loses the answer. */
   installsLost = 0;
@@ -279,14 +280,14 @@ export class ScriptedPc {
   }
   async #comes(path: string): Promise<void> { for (const [file, until] of this.#late) if (file.test(path)) await until; }
   /** POST agent-catalog/install as the host answers it (apps/host/panes/agent-catalog-install.ts). */
-  async install(request: Request): Promise<Response> {
+  async install(request: Request, removes = false): Promise<Response> {
     if (this.watch) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
     const { agent } = await request.json() as { agent: string };
-    this.installs.push(agent);
-    await this.part("agent-catalog/install");
+    (removes ? this.removals : this.installs).push(agent);
+    await this.part(removes ? "agent-catalog/uninstall" : "agent-catalog/install");
     if (this.installsLost > 0) { this.installsLost -= 1; return new Response(null, { status: 504 }); }
     if (this.installRefusal !== null) return Response.json({ error: this.installRefusal }, { status: 409 });
-    return Response.json({ pane_id: "count", workspace_id: "blog", command: `install ${agent}`, shell: "posix" } satisfies AgentTabStarted);
+    return Response.json({ pane_id: "count", workspace_id: "blog", command: `${removes ? "uninstall" : "install"} ${agent}`, shell: "posix" } satisfies AgentTabStarted);
   }
   /** Its Ovis is from before /v1. */
   old = false;
@@ -719,6 +720,7 @@ export class ScriptedPc {
     if (pathname.startsWith("/api/usage/login")) return await pcs().get("")!.login(request, pathname.slice("/api/usage/login".length));
     const [installs, onPc = ""] = /^\/api\/(?:machines\/([^/]+)\/)?agent-catalog\/install$/.exec(pathname) ?? [];
     if (installs !== undefined) return await pcs().get(onPc)!.install(request);
+    if (pathname === "/api/agent-catalog/uninstall") return await pcs().get("")!.install(request, true);
     if (pathname === "/api/push/test") {
       const own = pcs().get("")!, fails = own.alertTryFails;
       own.alertsTried.push((await request.json() as { endpoint: string }).endpoint);

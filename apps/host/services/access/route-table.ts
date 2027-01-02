@@ -55,6 +55,8 @@ export const ROUTES = {
   "account/status": { pc: "api", wait: "short", local: false, watcher: "refused-at-hub" },
   "agent-catalog": { pc: "api", wait: "short", local: true, watcher: "passes" },
   "agent-catalog/install": { pc: "api", wait: "short", local: true, watcher: "passes" },
+  // what it deletes is this PC's own: a page of another PC asks that one itself
+  "agent-catalog/uninstall": { pc: null, local: false, watcher: "passes" },
   "agent-skills": { pc: null, local: false, watcher: "passes" },
   "agent/commands": { pc: "api", wait: "short", local: true, watcher: "refused" },
   "agent/rename": { pc: "api", wait: "short", local: true, watcher: "passes" },
