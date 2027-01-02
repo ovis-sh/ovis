@@ -25,7 +25,7 @@ interface Shown { chosen: Choice; change: (some: Partial<Choice>) => void; now: 
 const QUIET_MS = 31_000;
 
 /** Money, or credits of a service's own. */
-function amount(sum: number, currency: string | null): string {
+export function amount(sum: number, currency: string | null): string {
   try { return new Intl.NumberFormat(language, currency ? { style: "currency", currency } : { maximumFractionDigits: 0 }).format(sum); } catch { return `${sum} ${currency}`; }
 }
 

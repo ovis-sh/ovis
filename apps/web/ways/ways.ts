@@ -13170,6 +13170,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(strip.getByText("90%"));
   } },
 
+  "an account that is paid for ahead shows the money that is left, in the strip as in the panel": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.put({ kind: "limit", id: "dsh-tui|DeepSeek API|", agent: "dsh-tui", account: "DeepSeek API", plan: null, read: Date.now(), windows: [], extra: { currency: "USD", used: null, most: null, left: 4.12 }, problem: null });
+    await open("/");
+    const strip = page.getByRole("button", { name: /^Subscription usage.*DeepSeek · DeepSeek API \$4\.12/ });
+    await see(strip.getByText("$4.12", { exact: true }));
+    await strip.click();
+    const card = page.getByRole("dialog", { name: "Subscription usage" }).getByRole("listitem", { name: "DeepSeek · DeepSeek API" });
+    await see(card.getByText("$4.12 credits", { exact: true }));
+    await card.scrollIntoViewIfNeeded();
+    // nothing of it is a share of something
+    equal(await card.getByRole("meter").count(), 0);
+  } },
+
   "resting, hub sign-in, hub down, and slow-down limits say the same in the strip and on the card": { size: { width: 1280, height: 800 }, async walk({ page, pc, pcs, open }) {
     const now = Math.floor(Date.now() / 60_000) * 60_000, min = 60_000, hour = 60 * min, mini = pcs.get("mini")!;
     await page.addInitScript((fixed) => { Date.now = () => fixed; }, now);

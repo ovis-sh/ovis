@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { accountsOf, choice, choose, type Choice, glanceAt, glanceOf, isCurrent, isOver, percentOf, serviceOf, sourcesOf, toneOf, type Window } from "./allowance.ts";
+import { type Account, accountsOf, choice, choose, type Choice, glanceAt, glanceOf, isCurrent, isOver, percentOf, serviceOf, sourcesOf, toneOf, type Window } from "./allowance.ts";
 import { ageOf, hubProblemsOf, noteOf, t } from "./limits-words.ts";
-import { Limits } from "./limits.tsx";
+import { amount, Limits } from "./limits.tsx";
 import { Mark, useNow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { ownOf, pcOf } from "./pcs.ts";
@@ -10,6 +10,9 @@ import { use } from "./used.ts";
 import { percent, since } from "./times.ts";
 
 const TEXT = { high: "text-blocked", warn: "text-notice", ok: "text-text" }, BAR = { high: "bg-blocked", warn: "bg-notice", ok: "bg-dim" };
+
+/** The money that is left, of an account that has no limits but that. */
+const moneyOf = ({ windows, extra }: Account): string | null => windows.length === 0 && extra?.currency && extra.used === null && extra.left !== null ? amount(extra.left, extra.currency) : null;
 
 /** What is left of the accounts, at the foot of the list: one entry for each service, as many as have room. A press opens all there is to know. */
 export function Usage({ pcs }: { pcs: readonly PcView[] }) {
@@ -41,7 +44,7 @@ export function Usage({ pcs }: { pcs: readonly PcView[] }) {
     const window = glanceOf(account, glance), short = account.windows.find((other) => other !== window && !isOver(other, now) && toneOf(other.used) === "high");
     const say = ({ used }: Window): string => t.counted(percent(percentOf(used, chosen.count)), chosen.count), note = noteOf(account, now), age = ageOf(account, now);
     const offAge = account.off && account.pc !== null && account.read !== null && account.problem !== "slow_down" ? t.readOn(account.pc, since(account.read, now)) : null;
-    const value = !window ? "—" : isOver(window, now) ? `— (${t.resetSince})` : say(window), tail = [note?.text, age ?? offAge].filter(Boolean).join(" · ");
+    const value = !window ? moneyOf(account) ?? "—" : isOver(window, now) ? `— (${t.resetSince})` : say(window), tail = [note?.text, age ?? offAge].filter(Boolean).join(" · ");
     return `${serviceOf(agent)} · ${account.account || t.hubAccount} ${value}${short ? ` (${[t.spans[short.span], short.of].filter(Boolean).join(" · ")} ${say(short)})` : ""}${tail ? ` — ${tail}` : ""}`;
   }))].join(", ");
   return <Limits {...{ pcs, services, chosen, change, now }}><button type="button" {...use("usage_open")} aria-label={said ? `${t.usage}: ${said}` : t.usage} title={said || t.usage}
@@ -51,7 +54,7 @@ export function Usage({ pcs }: { pcs: readonly PcView[] }) {
       return <span key={agent} className={`relative flex h-5 flex-none items-center px-0.75 pb-0.5 ${more.length > 0 ? "gap-1.5" : "gap-0.75"} ${old ? "opacity-55" : ""}`}>
         <span className="relative"><Mark agent={{ id: agent, name: serviceOf(agent) }} size={14} />
           {more.length > 0 && <small className="absolute -top-1 -right-1.25 grid h-3.25 min-w-3.25 place-items-center rounded-full border border-line-strong bg-panel px-0.5 font-mono text-2xs/none font-semibold text-strong tabular-nums">{more.length + 1}</small>}</span>
-        <span className={`font-mono text-2xs/none tabular-nums ${over || old ? "text-dim" : TEXT[tone]}`}>{over ? "—" : percent(part)}</span>
+        <span className={`font-mono text-2xs/none tabular-nums ${over || old ? "text-dim" : TEXT[tone]}`}>{over ? moneyOf(first!) ?? "—" : percent(part)}</span>
         <i className="absolute inset-x-0.75 bottom-0 h-0.5 overflow-hidden rounded-full bg-line-strong"><i className={`block h-full ${old ? BAR.ok : BAR[tone]}`} style={{ width: `${part}%` }} /></i>
       </span>;
     })}</span>}
