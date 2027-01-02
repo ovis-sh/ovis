@@ -58,8 +58,9 @@ describe("packages/wire/preferences matches the real host contract", () => {
   });
 
   it("matches nextSettings projection and updateRequestAllowed header", () => {
-    const stored = { theme: "dark", showUsage: true, customThemes: { themes: [{ id: "imp", name: "Mine" }], dark: "imp", light: null } };
+    const stored = { theme: "dark", agentOrder: "waiting", showUsage: true, customThemes: { themes: [{ id: "imp", name: "Mine" }], dark: "imp", light: null } };
     expect(projectNextSettings(stored)).toEqual(nextSettings(stored));
+    expect(projectNextSettings(stored)["agentOrder"]).toBe("waiting");
     expect("showUsage" in projectNextSettings(stored)).toBe(false);
     expect(projectNextSettings(stored)["customThemes"]).toEqual({ dark: "imp", light: null });
 

@@ -1,9 +1,10 @@
+import { syncSharedOrder } from "./agent-order.ts";
 import { remember } from "./remember.ts";
 import { all, apply, change, fields, notifySettings, paint, pending, said, saved, TOOK } from "./settings.ts";
 import { isOutdated } from "./words.ts";
 
 /** What a page looks like, and how its list stands, of the settings somebody has for all their devices. */
-const LOOKS = ["markdownStyle", "sidebarRows", "agentMarks", "autoSendQueued", "autoTabNames", "theme", "darkTheme", "lightTheme", "language", "showThinking", "showQuickReplies", "quickReplies", "agentLocks", "agentNamedGroups", "agentGroupNames", "agentGroupOf", "pinnedTabs"];
+const LOOKS = ["markdownStyle", "sidebarRows", "agentOrder", "agentMarks", "autoSendQueued", "autoTabNames", "theme", "darkTheme", "lightTheme", "language", "showThinking", "showQuickReplies", "quickReplies", "agentLocks", "agentNamedGroups", "agentGroupNames", "agentGroupOf", "pinnedTabs"];
 const reloaded = performance.getEntriesByType("navigation").some((entry) => (entry as PerformanceNavigationTiming).type === "reload");
 
 type Kept = Record<string, unknown>;
@@ -53,6 +54,7 @@ export function take(told: Kept): void {
   });
   const others = news(fields(saved("ovis:settings")), told);
   if ("markdownStyle" in told && !pending.has("markdownStyle") && all["markdownStyle"] !== told["markdownStyle"]) others["markdownStyle"] = told["markdownStyle"];
+  if ("agentOrder" in others) syncSharedOrder(others["agentOrder"]);
   if (Object.keys(others).length > 0) change(others);
   // another window may have kept it before this one shows it
   Object.assign(all, news(all, told));

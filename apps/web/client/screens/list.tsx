@@ -63,7 +63,7 @@ export function List({ pcs: all, stand, outbox, drafts, read, chosen, front, cov
   // its name has the address of its PC already
   useEarlyMenu(menu !== null, useListMenu.get, (name) => { const pc = all.find(({ address }) => name.slice(name.indexOf(":") + 1).startsWith(`${address}|`)); return `${pc && countOf(pc)}`; }, "pc", "workspace", "agent");
   useSyncExternalStore(subscribeSettings, settingsVersion);
-  const foldHelpers = settings.foldHelpers, wants = treeNow(), grown = useTree(wants !== null), tree = grown && wants, [order, reorder] = useOrder();
+  const foldHelpers = settings.foldHelpers, wants = treeNow(), grown = useTree(wants !== null), tree = grown && wants, [order, reorder] = useOrder(own);
   /** Whether what stands under a workspace shows: until somebody folds it here, as they did on the old client's list. */
   const isUnfolded = (pc: PcView, { id, repo }: Workspace): boolean => {
     const away = tree && saved(`ovis:workspace-agents-folded:${oldName(pc.address)}`);
@@ -266,7 +266,7 @@ export function List({ pcs: all, stand, outbox, drafts, read, chosen, front, cov
       </div>
       {!isCollies && everyone.length > 0 && tree !== "alone" && <Edge uses="list_resize_agents" way="down" label={t.agentsHeight} size={height} least={90} most={(room) => room - 90} resize={resize} onMove={() => { if (!isOpen(room)) fold(room, true); }} past={() => { if (isOpen(room)) fold(room, false); }}
         className="relative z-10 h-px flex-none cursor-row-resize bg-line outline-none before:absolute before:inset-x-0 before:-top-1 before:h-2 hover:bg-line-strong focus-visible:bg-accent active:bg-accent touch:before:inset-x-[calc(50%-3rem)] touch:before:-top-6 touch:before:h-8 touch:after:absolute touch:after:top-1/2 touch:after:left-1/2 touch:after:h-1 touch:after:w-8 touch:after:-translate-1/2 touch:after:rounded-full touch:after:bg-line-strong" />}
-      {!isCollies && everyone.length > 0 && tree !== "alone" && <Agents places={everyone} searching={word !== ""} open={agents} turn={() => fold(room, !isOpen(room))} {...{ ...given, pinned, isOpen, fold }} />}
+      {!isCollies && everyone.length > 0 && tree !== "alone" && <Agents own={own} places={everyone} searching={word !== ""} open={agents} turn={() => fold(room, !isOpen(room))} {...{ ...given, pinned, isOpen, fold }} />}
       {notice && !away && <notice.Notice pc={own} pcs={all} />}
       <footer className="mt-auto flex-none border-t border-line pb-safe">
         <div className="relative flex h-9.5 items-center pr-2 pl-1.75 touch:h-14 touch:pl-1">
