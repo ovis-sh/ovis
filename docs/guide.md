@@ -386,6 +386,10 @@ browser: press, type, scroll, or write another address. There is nothing to take
   you are signed in, it goes on by itself. For anything else, such as an order to look at, tell it in the chat that
   you are done, or press **Hand it to** with its name.
 
+On a computer, the magnifying glass beside the address shows the page smaller, down to 50%, so that more of it is in the
+box: for a site that puts something beyond the edge, as a sign-in over the page, where you cannot scroll to it. The rest
+of Ovis keeps its size. What you typed in the page stays, and the choice holds for that pane until you load Ovis again.
+
 With a PC that runs an older Ovis, a press still takes the page over, and **Give back** hands it to the agent.
 
 ### An agent in your own Chrome or Aside

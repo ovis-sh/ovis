@@ -2107,6 +2107,36 @@ export const BROWSER_WAYS: Ways = {
     }
   } },
 
+  "a web page beside a chat: shown smaller it has more room, where a site has put something beyond the edge of the box": { ...PC, on: "chromium", async walk({ page, pc, open }) {
+    const browser = await atWork(page, pc), size = page.getByRole("button", { name: "Size of the page" }), did = news(browser);
+    const choose = async (percent: string): Promise<void> => { await size.click(); await page.getByRole("menuitem", { name: percent }).click(); };
+    browser.put({ taken: true });
+    await open(PLACE);
+    const usual = await fills(page, browser), before = (await picture(page).boundingBox())!;
+    await choose("50%");
+    await until(() => browser.rooms.at(-1) === `${usual.width * 2}x${usual.height * 2}@1`);
+    const small = await fills(page, browser), after = (await picture(page).boundingBox())!;
+    deepEqual(small, { width: usual.width * 2, height: usual.height * 2, sharpness: 1 });
+    // the box is as large as it was, and all of the page is in it
+    for (const side of ["x", "y", "width", "height"] as const) ok(Math.abs(after[side] - before[side]) <= 1, `${side}: ${after[side]}, and ${before[side]} before`);
+    equal(await size.innerText(), "50%");
+    // to say how large it is shown does nothing in it
+    await did();
+    await page.mouse.move(...(await within(page))(0.5, 0.5));
+    await page.mouse.wheel(0, 100);
+    await until(() => browser.did.at(-1)?.type === "wheel");
+    equal((browser.did.at(-1) as { down: number }).down, 200);
+    // it stays so for whoever comes back to it
+    for (const [pane, boxed] of [["retry", 0], ["pay", 1]] as const) {
+      await page.locator(`[data-tab="${pane}-tab"] a`).first().click();
+      await until(async () => await picture(page).filter({ visible: true }).count() === boxed);
+    }
+    equal(await size.innerText(), "50%");
+    equal(browser.rooms.at(-1), `${small.width}x${small.height}@1`);
+    await choose("100%");
+    await until(() => browser.rooms.at(-1) === `${usual.width}x${usual.height}@1`);
+  } },
+
   "a web page beside a chat: through a relay it comes no sharper than it is quick, and sharp again once the PC is reached directly": { ...PC, on: "chromium", async walk({ page, pc, open }) {
     await page.addInitScript(`{ let own = { address: "", id: null, name: "", relayed: true }, tell = () => {};
       globalThis.ovisWay = (near) => ({ ...near, pcs: { list: () => [own], follow: (changed) => { tell = changed; } } });
