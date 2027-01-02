@@ -1,11 +1,11 @@
-import { AlertCircle, AppWindow, Check, ChevronDown, ChevronRight, Ellipsis, Globe, LoaderCircle, LockKeyhole, MessageSquare, Monitor, Plus, Search, ShieldOff, Unplug } from "lucide-react";
+import { AlertCircle, AppWindow, Check, ChevronDown, ChevronRight, Ellipsis, LoaderCircle, LockKeyhole, MessageSquare, Monitor, Search, ShieldOff, Unplug } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ChromeBegun, type ChromeChange, ChromeComputers, ChromeOffer, chromesIn, type OwnChrome } from "../../../packages/wire/v1.ts";
 import { type Choice, More } from "./more.tsx";
 import { Mark, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { paneOf, pcOf } from "./pcs.ts";
-import { AlertBox, Badge, BTN, BTN_GHOST, BTN_PRIMARY, CARD, Card, Fold, folded, INPUT, Row, says, Segmented, Sought, Toggle, useSought } from "./settings-parts.tsx";
+import { AlertBox, Badge, BTN, BTN_PRIMARY, CARD, Card, Fold, folded, INPUT, Row, says, Segmented, Sought, Toggle } from "./settings-parts.tsx";
 import { Sure } from "./sure.tsx";
 import { set } from "./settings.ts";
 import { sharedValue } from "./settings-sync.ts";
@@ -248,33 +248,33 @@ function StepPills({ is, browser }: { is: OwnChrome["is"]; browser?: string | un
 /** The agents that are on a page in that browser now: in Ovis's own, or in `chrome`. */
 function AtWork({ pc, chrome }: { pc: PcView; chrome?: OwnChrome }) {
   const those = [...pc.entities.values()].flatMap((one) => one.kind === "pane" && one.agent && one.page?.driven && (chrome ? one.page.chrome === chrome.name && one.page.browser === chrome.browser : one.page.chrome === undefined) ? [one] : []);
-  return those.length > 0 && <span className="flex items-center gap-1.5 text-xs font-medium text-done" title={those.map(({ title }) => title).join("\n")}>{[...new Map(those.map(({ agent }) => [agent!.id, agent!])).values()].map((agent) => <Mark key={agent.id} agent={agent} size={16} />)}{t.inUse}</span>;
+  return those.length > 0 && <span className="flex items-center gap-1.5" role="img" aria-label={t.inUse} title={`${t.inUse}\n${those.map(({ title }) => title).join("\n")}`}>{[...new Map(those.map(({ agent }) => [agent!.id, agent!])).values()].map((agent) => <Mark key={agent.id} agent={agent} size={16} />)}</span>;
 }
 
 /** The browsers that an agent of the PC works in: Ovis's, and each of the person's own that is connected, with who may use it and its end. */
-export function OwnChromes({ pc, watchOnly }: { pc: PcView; watchOnly: boolean }) {
-  const its = pcOf(pc), all = chromesIn(its) ?? [], may = its?.chromes !== undefined, uses = sharedValue("agentBrowser") !== false, [connects, setConnects] = useState<{ begun: OwnChrome | null } | null>(null), [ends, setEnds] = useState<OwnChrome | null>(null), [busy, setBusy] = useState(false), [failed, setFailed] = useState(false), sought = useSought();
-  if (!may && !its?.browses) return null;
+export function OwnChromes({ pc, watchOnly, title, children }: { pc: PcView; watchOnly: boolean; /** What the part under the agents' is called, and what stands in it after the browsers. */ title: string; children: ReactNode }) {
+  const its = pcOf(pc), all = chromesIn(its) ?? [], may = its?.chromes !== undefined, uses = sharedValue("agentBrowser") !== false, [connects, setConnects] = useState<{ begun: OwnChrome | null } | null>(null), [ends, setEnds] = useState<OwnChrome | null>(null), [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
   const act = async (what: ChromeChange): Promise<void> => {
     setBusy(true); setFailed(false);
     try { if ((await ask(pc, what)).ok) setEnds(null); else setFailed(true); } catch { setFailed(true); } finally { setBusy(false); }
   };
   /** Asks before the end of that one, or no more. What came to nothing before that is not said of it. */
   const asksEnd = (one: OwnChrome | null): void => { setFailed(false); setEnds(one); };
-  const addButton = !watchOnly && may && all.length > 0 && <button type="button" {...use("chrome_connect")} className={`${BTN_GHOST} text-xs`} disabled={pc.connection !== "live"} onClick={() => setConnects({ begun: null })}><Plus size={14} aria-hidden="true" />{t.connect}</button>;
-  return <Card group="own-chrome" title={t.title} tools={addButton}>
-    {its?.browses && <Row measure="preference_agent_browser" mark={<Globe size={16} className={uses ? "text-done" : "text-dim"} />} label={t.access} note={t.accessNote}><AtWork pc={pc} /><Toggle label={t.access} checked={uses} disabled={watchOnly || pc.connection !== "live"} onChange={(on) => { used("preference_agent_browser"); set("agentBrowser", on, pc); }} /></Row>}
-    {may && all.length === 0 && <Row mark={<AppWindow size={16} className="text-dim" />} label={t.start} help={t.what}>{!watchOnly && <button type="button" {...use("chrome_connect")} className={BTN_PRIMARY} disabled={pc.connection !== "live"} onClick={() => setConnects({ begun: null })}>{t.connect}</button>}</Row>}
+  return <>
+    {its?.browses && <Card group="agent-access" title={t.title} large>
+      <Row measure="preference_agent_browser" label={t.access} note={t.accessNote}><AtWork pc={pc} /><Toggle label={t.access} checked={uses} disabled={watchOnly || pc.connection !== "live"} onChange={(on) => { used("preference_agent_browser"); set("agentBrowser", on, pc); }} /></Row>
+    </Card>}
+    <Card group="own-chrome" title={title} large>
+    {may && <Row label={t.mine} note={t.what} keywords={t.connect}>{!watchOnly && <button type="button" {...use("chrome_connect")} className={BTN} disabled={pc.connection !== "live"} onClick={() => setConnects({ begun: null })}>{t.connect}</button>}</Row>}
     {all.map((one) => {
       const pendingStep = !isConnected(one) && one.is !== "stopped";
-      const isReady = uses && one.is === "ready" && !one.paused;
       /** What is seldom done with one. An older PC asks each time and has no such choice; where nobody is asked, who was let in would come in again at once. */
       const choices: Choice[] = watchOnly || !isConnected(one) ? [] : [
         ...one.always === undefined ? [] : [{ icon: MessageSquare, label: t.asksFirst, on: !one.always, off: busy, uses: null, act: () => void act({ do: one.always ? "asks" : "always", chrome: one.id }) }],
         ...one.always ? [] : one.panes.flatMap((id, at): Choice[] => { const pane = paneOf(pc, id); return pane ? [{ id, icon: ShieldOff, label: t.forbidOf(pane.title), off: busy, uses: "chrome_forbid", act: () => void act({ do: "forbid", chrome: one.id, pane: id }), ...at === 0 && { part: t.may } }] : []; }),
         { icon: Unplug, label: t.end, ends: true, part: "", off: busy, uses: "chrome_end", act: () => asksEnd(one) },
       ];
-      return <Row key={one.id} mark={<AppWindow size={16} className={isReady ? "text-done" : "text-dim"} />} keywords={`${t.asksFirst} ${t.end} ${pendingStep ? named(one.browser, () => t.waits[one.is as keyof typeof t.waits]) : ""}`}
+      return <Row key={one.id} keywords={`${t.asksFirst} ${t.end} ${pendingStep ? named(one.browser, () => t.waits[one.is as keyof typeof t.waits]) : ""}`}
         label={<span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span>{named(one.browser, (keep) => t.on(keep(one.name)))}</span>
           {one.profile && <Badge>{t.profile(one.profile)}</Badge>}
@@ -283,7 +283,7 @@ export function OwnChromes({ pc, watchOnly }: { pc: PcView; watchOnly: boolean }
           {one.always && <Badge>{t.free}</Badge>}
         </span>}
         help={one.is !== "ready" ? undefined : one.paused ? t.pausedHow : named(one.browser, () => one.always ? t.asksNobody : t.use)}
-        note={one.is === "ready" ? !one.paused && t.needed : pendingStep ? <StepPills is={one.is} browser={one.browser} />
+        note={one.is === "ready" ? undefined : pendingStep ? <StepPills is={one.is} browser={one.browser} />
           : named(one.browser, (keep) => one.is !== "away" ? t.waits[one.is as keyof typeof t.waits] : one.comes ? t.awayOwn : one.why ? t.whys(keep(hostOf(pc)))[one.why] : t.away)}>
         <AtWork pc={pc} chrome={one} />
         {!watchOnly && one.is === "away" && !one.comes && <button type="button" {...use("trouble_again")} className={BTN} disabled={busy} onClick={() => void act({ do: "again", chrome: one.id })}>{t.again}</button>}
@@ -294,11 +294,11 @@ export function OwnChromes({ pc, watchOnly }: { pc: PcView; watchOnly: boolean }
         </> : <button type="button" {...use("chrome_go_on")} className={BTN_PRIMARY} onClick={() => setConnects({ begun: one })}>{t.goOn}</button>)}
       </Row>;
     })}
-    {/* a card shows no tools while something is looked for */}
-    {sought && all.length > 0 && !watchOnly && <Row label={t.start}><button type="button" {...use("chrome_connect")} className={BTN} disabled={pc.connection !== "live"} onClick={() => setConnects({ begun: null })}>{t.connect}</button></Row>}
     {failed && !ends && <AlertBox message={t.notDone} />}
+    {children}
+    </Card>
     {connects && <ConnectChrome pc={pc} begun={connects.begun} onClose={() => setConnects(null)} />}
     {/* nothing closes there while nobody reaches it */}
     {ends && <Sure title={named(ends.browser, (keep) => t.endTitle(keep(ends.name)))} text={named(ends.browser, () => (ends.comes ? t.endOwn : t.endText)(ends.is === "away" ? 0 : ends.panes.filter((id) => { const page = paneOf(pc, id)?.page; return page?.chrome === ends.name && page.browser === ends.browser; }).length))} said={failed ? t.notDone : null} yes={t.end} busy={busy} act={() => void act({ do: "leave", chrome: ends.id })} onClose={() => asksEnd(null)} />}
-  </Card>;
+  </>;
 }

@@ -399,7 +399,7 @@ you are signed in to. What is said of Chrome here is so of Aside too. That Chrom
 is on this PC, or on another computer that this PC reaches over SSH without a password. Each of them has to
 be a Mac or run Linux.
 
-1. Open **Settings → Browser**, press **Connect**, and choose the browser and the computer. Ovis puts nothing on it.
+1. Open **Settings → Browser**, press **Connect** beside **My browser**, and choose the browser and the computer. Ovis puts nothing on it.
 2. The Chrome there shows its store: add **Playwright Extension**, by Microsoft. In Aside an ad for Chrome
    may cover the button **Add to Aside**: dismiss that first. Choose no tab in the window that opens next, and
    press **Allow** in it.

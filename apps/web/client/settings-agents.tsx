@@ -1,5 +1,5 @@
 import { Popover } from "@base-ui/react/popover";
-import { ArrowDownWideNarrow, Check, ChevronsUpDown, ExternalLink, Gauge, Hand, Monitor, MousePointer2, RotateCw, ShieldOff, SquareTerminal, Trash2 } from "lucide-react";
+import { ArrowDownWideNarrow, Check, ChevronsUpDown, Gauge, Monitor, RotateCw, ShieldOff, SquareTerminal, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { UPDATE_HEADER } from "../../../packages/wire/preferences.ts";
 import type { MovePlanResponse } from "../../../packages/wire/runtime-move.ts";
@@ -265,14 +265,13 @@ function BrowserPage({ own, watchOnly, said, w }: { own: PcView; watchOnly: bool
   const { agentMoves } = said.rows, p = w.browser, r = said.restored;
   return <>
     <Unreached pc={own} gone={w.pcOffline} itself={w.runtime.itself} />
-    <OwnChromes pc={own} watchOnly={watchOnly} />
-    <Card group="web-links" title={said.groups.browser}>
-      <Row measure="preference_web_links" mark={<ExternalLink size={16} className="text-dim" />} label={r.links} note={r.linksHelp} undo={settings.webLinks !== "panel" && (() => set("webLinks", "panel", own))}><Choice label={r.links} value={settings.webLinks} onChange={(v) => { used("preference_web_links"); set("webLinks", v, own); }} options={[{ value: "panel", label: r.panel }, { value: "tab", label: r.tab }]} /></Row>
-      <Row mark={<MousePointer2 size={16} className="text-dim" />} label={agentMoves.label} help={agentMoves.help} undo={settings.agentMoves !== "full" && (() => set("agentMoves", "full", own))}><Choice label={agentMoves.label} value={settings.agentMoves} onChange={(v) => set("agentMoves", v, own)} options={(["full", "quiet", "off"] as const).map((value) => ({ value, label: agentMoves.options[value] }))} /></Row>
-    </Card>
-    {pcOf(own)?.browses && <Fold title={said.more}><Card group="web-pages">
-      <SwitchRow mark={<Hand size={16} className="text-dim" />} label={p.pressLast} note={p.pressLastNote} help={p.pressLastDesc} usual={false} checked={sharedValue("pressLastMyself") === true} disabled={watchOnly || own.connection !== "live"} onChange={(v) => set("pressLastMyself", v, own)} />
-    </Card></Fold>}
+    <OwnChromes pc={own} watchOnly={watchOnly} title={said.groups.browser}>
+      <Row measure="preference_web_links" label={r.links} note={r.linksHelp} undo={settings.webLinks !== "panel" && (() => set("webLinks", "panel", own))}><Choice label={r.links} value={settings.webLinks} onChange={(v) => { used("preference_web_links"); set("webLinks", v, own); }} options={[{ value: "panel", label: r.panel }, { value: "tab", label: r.tab }]} /></Row>
+    </OwnChromes>
+    <Fold title={said.more}><Card group="web-pages">
+      <Row label={agentMoves.label} help={agentMoves.help} undo={settings.agentMoves !== "full" && (() => set("agentMoves", "full", own))}><Choice label={agentMoves.label} value={settings.agentMoves} onChange={(v) => set("agentMoves", v, own)} options={(["full", "quiet", "off"] as const).map((value) => ({ value, label: agentMoves.options[value] }))} /></Row>
+      {pcOf(own)?.browses && <SwitchRow label={p.pressLast} note={p.pressLastNote} help={p.pressLastDesc} usual={false} checked={sharedValue("pressLastMyself") === true} disabled={watchOnly || own.connection !== "live"} onChange={(v) => set("pressLastMyself", v, own)} />}
+    </Card></Fold>
   </>;
 }
 

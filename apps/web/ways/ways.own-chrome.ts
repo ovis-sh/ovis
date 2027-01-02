@@ -373,19 +373,19 @@ export const OWN_CHROME_WAYS: Ways = {
     pc.gone("question:q1");
     chrome(pc, "ready", { paused: false });
     await open(SETTINGS);
-    const own = page.locator("[data-group=own-chrome]"), row = (name: string): Locator => own.locator("[data-row]").filter({ hasText: name }), ovis = row("Agents use the browser"), mine = row(CHROME), may = own.getByRole("switch", { name: "Agents use the browser" }), uses = own.getByRole("switch", { name: `Let agents use ${CHROME}` });
-    await see(ovis.getByText("Ovis's browser, beside the chat", { exact: true }));
-    await see(mine.getByText("When your sign-ins are needed", { exact: true }));
-    equal(await own.getByText("In use", { exact: true }).count(), 0);
+    const own = window(page, "Settings"), using = (at: Locator): Locator => at.getByRole("img", { name: "In use", exact: true }), row = (name: string): Locator => own.locator("[data-row]").filter({ hasText: name }), ovis = row("Agents use the browser"), mine = row(CHROME), may = own.getByRole("switch", { name: "Agents use the browser" }), uses = own.getByRole("switch", { name: `Let agents use ${CHROME}` });
+    await see(ovis.getByText("Lets agents use the browser beside the chat.", { exact: true }));
+    await see(own.getByText(/For what needs your sign-ins; an agent asks first\./));
+    equal(await using(own).count(), 0);
     works(pc);
-    await see(mine.getByText("In use", { exact: true }));
-    equal(await ovis.getByText("In use", { exact: true }).count(), 0);
+    await see(using(mine));
+    equal(await using(ovis).count(), 0);
     pc.change("pay", { page: { url: MAIL, at: Date.now(), driven: "pay" } });
-    await see(ovis.getByText("In use", { exact: true }));
-    equal(await mine.getByText("In use", { exact: true }).count(), 0);
+    await see(using(ovis));
+    equal(await using(mine).count(), 0);
     // one that only stands open is used by nobody
     pc.change("pay", { page: { url: MAIL, at: Date.now() } });
-    await gone(own.getByText("In use", { exact: true }));
+    await gone(using(own));
     // one switch for all of them: without it none of the person's own is used either
     deepEqual([await may.isChecked(), await uses.isChecked()], [true, true]);
     await may.click();

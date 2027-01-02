@@ -11325,7 +11325,7 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     for (const [asks, group] of [
       ["appearance&section=typography", "typography"], ["appearance&section=interface", "interface"], ["appearance&section=sidebar", "sidebar-more"], ["appearance&section=sidebar-more", "sidebar-more"], ["appearance&section=typography-more", "file-viewer"],
-      ["appearance&section=chat-more", "conversation-more"], ["chat&section=composer", "composer"], ["chat&section=quick-replies", "composer"], ["chat&section=links", "web-links"], ["alerts&section=alert-pcs", "alert-pcs"],
+      ["appearance&section=chat-more", "conversation-more"], ["chat&section=composer", "composer"], ["chat&section=quick-replies", "composer"], ["chat&section=links", "own-chrome"], ["alerts&section=alert-pcs", "alert-pcs"],
     ] as const) { await open(`/?settings=${asks}`); await standsAt(page, group); }
   } },
 
