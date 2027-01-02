@@ -213,11 +213,12 @@ describe("which launches run on their own server", () => {
     expect(supportsCodexServer("0.177.3")).toBe(true);
     expect(supportsCodexServer("0.178.0")).toBe(true);
     expect(supportsCodexServer("0.179.0")).toBe(true);
+    expect(supportsCodexServer("0.180.0")).toBe(true);
     expect(supportsCodexServer("0.168.9")).toBe(false);
-    expect(supportsCodexServer("0.179.1")).toBe(false);
+    expect(supportsCodexServer("0.180.1")).toBe(false);
     // read as the server's initialize names it: a suffix neither lets a version through nor keeps one out
-    expect(supportsCodexServer("0.179.1+vendor")).toBe(false);
-    expect(supportsCodexServer("0.180.0-alpha.6")).toBe(false);
+    expect(supportsCodexServer("0.180.1+vendor")).toBe(false);
+    expect(supportsCodexServer("0.180.0-alpha.6")).toBe(true);
     expect(supportsCodexServer("0.177.0-alpha.5")).toBe(true);
     expect(serverArgs(["--sandbox", "read-only", "--ask-for-approval", "on-request", "--model", "gpt-6", "-c", "model_reasoning_effort=high", "--", "hi -c x"]))
       .toEqual({ server: ["-c", "model_reasoning_effort=high"], tui: ["--sandbox", "read-only", "--ask-for-approval", "on-request", "--model", "gpt-6", "-c", "model_reasoning_effort=high", "--", "hi -c x"] });
@@ -234,7 +235,7 @@ describe("which launches run on their own server", () => {
     const warned = spyOn(console, "warn").mockImplementation(() => {});
     cleanups.push(() => { warned.mockRestore(); });
     // versions no other run of this process has launched: the log names each once per process
-    const older = `0.168.${randomInt(1_000, 1_000_000)}`, newer = `0.179.${randomInt(1_000, 1_000_000)}`;
+    const older = `0.168.${randomInt(1_000, 1_000_000)}`, newer = `0.180.${randomInt(1_000, 1_000_000)}`;
     expect(servers.launch("w1:p1", ["--model", "m"], older)).toBeNull();
     expect(servers.launch("w1:p1", ["--model", "m"], newer)).toBeNull();
     expect(servers.launch("w1:p1", ["--model", "m"], `${newer}-alpha.1`)).toBeNull();
@@ -1698,7 +1699,7 @@ describe("Ovis on the pane's Codex server", () => {
     }
     const ends = (turn: string, status = "completed", threadId = THREAD) => ({ method: "turn/completed", params: { threadId, turn: { id: turn, status, error: null } } });
 
-    it.each(["0.171.0", "0.177.3", "0.178.0", "0.179.0"])("starts it as Codex %s took it from a second client, and takes the turn it answers as sent", async (version) => {
+    it.each(["0.171.0", "0.177.3", "0.178.0", "0.179.0", "0.180.0"])("starts it as Codex %s took it from a second client, and takes the turn it answers as sent", async (version) => {
       const recorded = turnStartOf(version);
       const codex = await atRest([recorded.request.threadId], version);
       const sent = servedTurn("w1:p1", recorded.request.threadId, recorded.request.input[0]!.text, recorded.request.clientUserMessageId, () => true);
@@ -2736,7 +2737,7 @@ describe("Ovis on the pane's Codex server", () => {
   it("leaves a server of a version not measured to the TUI and the screen", async () => {
     const warned = spyOn(console, "warn").mockImplementation(() => {});
     cleanups.push(() => { warned.mockRestore(); });
-    const version = `0.179.${randomInt(1_000, 1_000_000)}`;
+    const version = `0.180.${randomInt(1_000, 1_000_000)}`;
     const { hub, codex } = launched(version);
     await codex.connected;
     await codex.closed;

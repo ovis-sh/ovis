@@ -178,6 +178,8 @@ check Terminal. You can also [read a loaded conversation by ID](guide.md#faq).
 ## Follow Codex in an interactive shell
 
 Set `OVIS_CODEX_SHELL=1` in the environment of the Ovis host to try direct Codex launches.
+The private-server adapter supports Codex 0.169.0 through 0.180.0. Set
+`OVIS_CODEX_APP_SERVER=1` as well for new Codex agents launched from Ovis.
 Open a new local Bash or zsh terminal on herdr-core and run `codex`. Existing shells keep their
 original setup. Ovis leaves the user's startup files, aliases, and shell functions alone.
 An unsupported Codex version, an unrecognized argument, a redirected command, or a shell

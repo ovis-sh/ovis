@@ -3,13 +3,12 @@
  * connection to its server once it comes up (Connection, codex.ts).
  */
 import { rmSync, watch } from "node:fs";
-import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { parseVersion } from "../../../packages/protocol/agent-catalog.ts";
 import type { ApprovalHub } from "./hub.ts";
 import { CONNECT_MS, LAUNCH_PREFIX, launchFolder, PLAIN_PATH, privateFolder, serverSocket, SOCKET_LOOK_MS, SOCKET_NAME, supportsCodexServer, tellOutside, type TurnEnd } from "./codex-server-wire.ts";
 import { codexArgsAt } from "../herdr-core/codex-executable.ts";
-import { isCodexShellLaunch, writeCodexLauncher } from "./codex-shell.ts";
+import { codexTemp, isCodexShellLaunch, writeCodexLauncher } from "./codex-shell.ts";
 import { OVIS_CODEX_SOURCE } from "../../../packages/protocol/live-session.ts";
 import type { AgentSessionInfo } from "../../../packages/protocol/runtime-api.ts";
 import { Connection, instances, type Done } from "./codex.ts";
@@ -53,7 +52,9 @@ export class CodexServers {
       tellOutside(parseVersion(version) ?? version);
       return null;
     }
-    const program = writeCodexLauncher(args ?? [], this.options.tmp ?? tmpdir());
+    const tmp = this.options.tmp ?? codexTemp();
+    if (tmp === null) return null;
+    const program = writeCodexLauncher(args ?? [], tmp);
     if (program === null) return null;
     const served = this.register(paneId, dirname(program));
     this.await(served, join(served.dir, SOCKET_NAME));
@@ -205,7 +206,8 @@ export class CodexServers {
     const dir = dirname(program);
     if (this.panes.get(paneId)?.dir === dir) this.forget(paneId);
     // only a folder launch made: its name, in the folder launchers go in
-    if (basename(dir).startsWith(LAUNCH_PREFIX) && privateFolder(this.options.tmp ?? tmpdir()) === dirname(dir)) rmSync(dir, { recursive: true, force: true });
+    const tmp = this.options.tmp ?? codexTemp();
+    if (tmp !== null && basename(dir).startsWith(LAUNCH_PREFIX) && privateFolder(tmp) === dirname(dir)) rmSync(dir, { recursive: true, force: true });
   }
 
   forgetPanes(): void { for (const paneId of [...this.panes.keys()]) this.forget(paneId); }

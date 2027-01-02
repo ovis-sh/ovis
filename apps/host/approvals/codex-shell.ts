@@ -10,6 +10,11 @@ function marker(dir: string, host: string): string {
   return join(dir, createHash("sha256").update(host).update("\0").update(dir).digest("hex"));
 }
 
+/** A customized TMPDIR can live below a shared workspace. Use only a verified private chain. */
+export function codexTemp(preferred = tmpdir()): string | null {
+  return privateFolder(preferred) ?? privateFolder("/tmp");
+}
+
 export function isCodexShellLaunch(dir: string, host: string): boolean {
   try {
     const file = lstatSync(marker(dir, host));
@@ -54,7 +59,9 @@ export function runCodexShell(): void {
   if (!probe.success) return;
   const version = /^codex-cli (\S+)$/.exec(probe.stdout.toString().trim())?.[1];
   if (!version) return;
-  const launcher = prepareCodexShellLaunch(args, version, tmpdir(), host);
+  const tmp = codexTemp();
+  if (tmp === null) return;
+  const launcher = prepareCodexShellLaunch(args, version, tmp, host);
   if (launcher !== null) process.stdout.write(launcher);
 }
 

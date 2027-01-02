@@ -70,8 +70,8 @@ it("knows before a tab opens whether a Codex here can ever get a task", () => {
 it("reads from the start screen whether this Codex is one Ovis can confirm", () => {
   const start = (version: string) => `  >_ OpenAI Codex (v${version})\n     ~/work\n\n› Ask Codex to do anything\n`;
   const refusal = (screen: string, runtime = HERDR_CORE) => codexVersionRefusal(screen, runtime);
-  expect([refusal(start("0.169.0")), refusal(start("0.179.0")), refusal("› Ask Codex to do anything")]).toEqual([null, null, null]);
-  for (const version of ["0.163.0", "0.168.0", "0.180.0"]) {
+  expect([refusal(start("0.169.0")), refusal(start("0.180.0")), refusal("› Ask Codex to do anything")]).toEqual([null, null, null]);
+  for (const version of ["0.163.0", "0.168.0", "0.180.1"]) {
     expect(refusal(start(version))).toEqual({ code: "codex_version_unsupported", message: expect.stringContaining(version) });
     // herdr is told the conversation by Codex's own hook, which every version has
     expect(refusal(start(version), HERDR)).toBeNull();

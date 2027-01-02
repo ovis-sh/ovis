@@ -1,0 +1,37 @@
+{
+  "method": "item/commandExecution/requestApproval",
+  "id": 0,
+  "params": {
+    "kind": "command",
+    "threadId": "01a2d674-ff2a-7fe0-a7a9-0a2cd24100a4",
+    "turnId": "01a2d675-029b-70a3-8a00-50aa3dfb108e",
+    "itemId": "call_922e81d6-3aaa-4295-9602-0c951b922309",
+    "startedAtMs": 1798894322408,
+    "environmentId": "local",
+    "reason": "The probe file goes outside the sandbox.",
+    "command": "/bin/bash -lc 'touch send-conformance-approval-probe'",
+    "cwd": "/home/user/work",
+    "commandActions": [
+      {
+        "type": "unknown",
+        "command": "touch send-conformance-approval-probe"
+      }
+    ],
+    "proposedExecpolicyAmendment": [
+      "touch",
+      "send-conformance-approval-probe"
+    ],
+    "availableDecisions": [
+      "accept",
+      {
+        "acceptWithExecpolicyAmendment": {
+          "execpolicy_amendment": [
+            "touch",
+            "send-conformance-approval-probe"
+          ]
+        }
+      },
+      "cancel"
+    ]
+  }
+}

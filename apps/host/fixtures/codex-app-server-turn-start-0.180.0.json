@@ -1,0 +1,28 @@
+{
+  "recorded": "Codex 0.180.0 on Linux; isolated CODEX_HOME, local Ovis model stub, real remote TUI and second WebSocket client. No paid inference.",
+  "request": {
+    "threadId": "01a2d674-ff2a-7fe0-a7a9-0a2cd24100a4",
+    "clientUserMessageId": "730ba8ee-1781-430b-ad6a-5f2a0c037e38",
+    "input": [
+      {
+        "type": "text",
+        "text": "SECOND",
+        "text_elements": []
+      }
+    ]
+  },
+  "response": {
+    "turn": {
+      "id": "01a2d675-0244-7ce3-8784-b65b34d309a3",
+      "clientTurnId": null,
+      "rootTurnId": "01a2d675-0244-7ce3-8784-b65b34d309a3",
+      "items": [],
+      "itemsView": "notLoaded",
+      "status": "inProgress",
+      "error": null,
+      "startedAt": null,
+      "completedAt": null,
+      "durationMs": null
+    }
+  }
+}
