@@ -1042,7 +1042,7 @@ it.skipIf(process.platform === "win32")("shows a window that the page opens in f
   await until(() => drawn(frames.at(-1)!) === "session-2");
   // it stands still until its last word, and with it the page that opened it: it was asked nothing whose answer is waited for
   const calls = heard().filter((line) => line.endsWith(" @session-2")).map((line) => line.split(" ")[0]);
-  expect(calls.slice(0, 8)).toEqual(["Page.enable", "Page.setInterceptFileChooserDialog", "Page.setLifecycleEventsEnabled", "Target.setAutoAttach", "Emulation.setFocusEmulationEnabled", "Emulation.setDeviceMetricsOverride", "Page.startScreencast", "Runtime.runIfWaitingForDebugger"]);
+  expect(calls.slice(0, 9)).toEqual(["Page.enable", "Page.setInterceptFileChooserDialog", "Page.setLifecycleEventsEnabled", "Target.setAutoAttach", "Emulation.setFocusEmulationEnabled", "WebAuthn.enable", "Emulation.setDeviceMetricsOverride", "Page.startScreencast", "Runtime.runIfWaitingForDebugger"]);
   expect(asked("Emulation.setDeviceMetricsOverride", "session-2").map(({ method, params }) => ({ method, params }))).toEqual([metrics(700, 500, 2)]);
   // the page behind goes on and is not shown; its pictures are not acknowledged either, for which Chrome draws three more at most
   const acknowledged = asked("Page.screencastFrameAck").length;

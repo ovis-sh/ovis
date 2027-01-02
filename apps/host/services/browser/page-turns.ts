@@ -65,7 +65,10 @@ export class Turns {
   /** It is the person's from this call on, until `until`; one that waits for their word does so whatever they do in it. */
   holds(control: Control, until: number, how: ControlAction = { by: "person", kind: "take-over", at: this.around.now() }): void {
     const has = this.isTheirs(control);
-    if (!has) for (const tool of control.cdp.values()) tool.pause();
+    if (!has) {
+      control.stood = control.page?.front().targetId;
+      for (const tool of control.cdp.values()) tool.pause();
+    }
     if (!has || how.kind === "hand-over") Object.assign(control, { holder: "person", lastAction: how, heldAt: this.around.next() } satisfies Partial<Control>);
     control.turn += 1;
     control.going?.ends("stopped");

@@ -41,6 +41,8 @@ export interface Control extends InPane {
   /** how large the page was in the agent's last screenshot, by which it clicks, and the window in front of it that this was of */
   seen: Saw;
   holder: BrowserControl["holder"];
+  /** what stood in front as it became theirs: its agent is told of that one until it has the page back, whatever they open or close there */
+  stood?: string | undefined;
   /** when the person's hold ends by itself: Infinity for a page that waits for their word */
   personUntil: number;
   /** They have it only because they do something there, and it goes back once they leave it alone. Meanwhile it is theirs as one that they took is. */
@@ -110,7 +112,7 @@ export function shownOf(control: Control, hidden: boolean, other: boolean): Brow
   const { page, holder, personUntil } = control, front = hidden ? undefined : page?.front(), dialog = hidden ? undefined : page?.dialog(), file = hidden ? undefined : page?.file();
   return {
     panel_id: control.panelId, machine_id: LOCAL_MACHINE, runs_in: "pc", profile: control.own !== undefined ? "own" : control.fresh ? "fresh" : "agent", agent: control.agent,
-    target_id: (front ?? page)?.targetId ?? "", ...(hidden ? {} : { window: windowOf(page) !== undefined }), ...(dialog && { dialog }), ...(file && { file }), holder,
+    target_id: front?.targetId ?? (holder === "person" && !other ? control.stood : undefined) ?? page?.targetId ?? "", ...(hidden ? {} : { window: windowOf(page) !== undefined }), ...(dialog && { dialog }), ...(file && { file }), holder,
     ...(holder === "person" && personUntil !== Infinity ? { person_until: personUntil } : {}),
     url: front?.url() ?? "", title: front?.title() ?? "", last_action: other && holder === "agent" ? null : lastOf(control), started_at: control.startedAt,
   };

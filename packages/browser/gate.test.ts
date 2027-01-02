@@ -135,7 +135,7 @@ class Stand {
     return { targetId, session: sessionId, real: `pw-${targetId}` };
   }
   /** What the extension was asked since this was asked last, but for what the gate asks for itself. */
-  heard(): string[] { return this.asked.splice(0).map(({ method = "" }) => method).filter((method) => !/^(?:Fetch\.|Inspector\.|Target\.getTargetInfo|Page\.getFrameTree)/.test(method)); }
+  heard(): string[] { return this.asked.splice(0).map(({ method = "" }) => method).filter((method) => !/^(?:Fetch\.|Inspector\.|WebAuthn\.|Target\.getTargetInfo|Page\.getFrameTree)/.test(method)); }
   /** what was told since */
   events(): [string, unknown][] { return this.told.splice(0).flatMap(({ method, params, sessionId }) => method === undefined ? [] : [[method, method === "Page.frameNavigated" ? (params!["frame"] as { url: string }).url : sessionId ? params : params!["targetId"] ?? (params!["targetInfo"] as { url?: string }).url]]); }
 }
@@ -403,6 +403,23 @@ describe("where a page may go", () => {
     expect(stand.heard()).toEqual(["Target.closeTarget"]);
     expect(stand.events()).toEqual([["Target.targetDestroyed", targetId]]);
     expect(stand.empty).toBe(1);
+  });
+
+  test("a tab asks nobody for a passkey, nor does a window that it opens, from before anything is known of it, and again once Chrome has let go of it", async () => {
+    const stand = await new Stand().begins(), asked = (session: string): string[] => stand.asked.filter(({ sessionId }) => sessionId === session).map(({ method }) => method!);
+    const before = stand.answers;
+    // a Chrome that does not know of it has its tabs all the same
+    stand.answers = (message) => message.method === "WebAuthn.enable" ? { error: { code: -32_601, message: "'WebAuthn.enable' wasn't found" } } : before(message);
+    const { targetId, real, session } = await stand.opens();
+    expect(asked(real)[0]).toBe("WebAuthn.enable");
+    await expect(stand.call("WebAuthn.disable", {}, session)).rejects.toThrow("is not for");
+    stand.comes("window", SITE, targetId);
+    await settles();
+    expect(asked("pw-window")[0]).toBe("WebAuthn.enable");
+    stand.goes("window");
+    stand.comes("window", SITE, targetId, "pw-window-again");
+    await settles();
+    expect(asked("pw-window-again")[0]).toBe("WebAuthn.enable");
   });
 
   test("a frame of another site stands still until its documents are held too", async () => {
@@ -967,7 +984,7 @@ describe("Chrome lets go of a tab", () => {
     stand.says("Page.lifecycleEvent", { name: "load", frameId: targetId }, `${real}-again`);
     await Promise.all([notHad, later]);
     await settles();
-    expect(stand.asked.filter(({ method = "" }) => !/^(?:Fetch|Inspector|Target)/.test(method)).map(({ method, sessionId }) => [method, sessionId])).toEqual(
+    expect(stand.asked.filter(({ method = "" }) => !/^(?:Fetch|Inspector|WebAuthn|Target)/.test(method)).map(({ method, sessionId }) => [method, sessionId])).toEqual(
       ["Page.enable", "Page.setLifecycleEventsEnabled", "Emulation.setDeviceMetricsOverride", "Page.getFrameTree", "Input.insertText", "Page.reload"].map((method) => [method, `${real}-again`]));
     expect(stand.events().map(([method]) => method)).toEqual(["Page.frameNavigated", "Page.lifecycleEvent", "Page.loadEventFired", "Page.frameStoppedLoading", "Target.targetInfoChanged"]);
   });

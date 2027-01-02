@@ -169,6 +169,23 @@ it("gives the page the room of the window that was opened or used last", async (
   expect(await sized()).toEqual([["one", null]]);
 });
 
+it("gives the page the room that somebody has chosen in a window, whichever was used last, and does nothing in it for that", async () => {
+  const { browsers, sizes, deeds, is } = host(), sized = async () => { await answered(); return sizes.splice(0); }, a = open(browsers, "a", { width: 700 }), b = open(browsers, "b", { width: 500 });
+  await sized();
+  a.says({ type: "size", ...room(1_400), asked: true });
+  expect(await sized()).toEqual([["one", room(1_400)]]);
+  // the other one is only made larger, and has it again once somebody chooses there
+  b.says({ type: "size", ...room(510) });
+  await is({ page: { ...PAGE, title: "Another" } });
+  expect(await sized()).toEqual([]);
+  b.says({ type: "size", ...room(1_020), asked: true });
+  expect(await sized()).toEqual([["one", room(1_020)]]);
+  // that it was chosen already changes nothing of whose it is to be
+  a.says({ type: "size", ...room(1_400), asked: true });
+  expect(await sized()).toEqual([["one", room(1_400)]]);
+  expect(deeds).toEqual([]);
+});
+
 it("gives it to another page of the pane too, and takes it from the one before", async () => {
   const { browsers, sizes, is } = host(null), sized = async () => { await answered(); return sizes.splice(0); };
   open(browsers, "a");

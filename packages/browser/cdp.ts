@@ -37,6 +37,14 @@ const GOES_ON = /^(?:mouseMoved|mouseReleased|mouseWheel|keyUp|touchMove|touchEn
 /** Whether such a call begins something in the page that has it. */
 export const begins = (method: string, { type }: Record<string, unknown>): boolean => method.startsWith("Input.") && !GOES_ON.test(String(type));
 
+/**
+ * Has a tab ask nobody for a passkey. Chrome does that in a box of its own, which no picture of the page shows, and as long as that is open it drops each
+ * press and key that comes this way, and answers that they are done: nobody here could press "Try another way", nor close it. With an authenticator of
+ * the protocol's in place of those of that computer there is no such box, also for the frames in that tab. It is given none, so that a site finds no
+ * passkey, and can make none that would be lost. That has to be so before the page asks: a box that is open stays. An older Chrome may not know of it.
+ */
+export async function keepsPasskeysOut(asks: (method: string, params: Record<string, unknown>) => Promise<unknown>): Promise<void> { await asks("WebAuthn.enable", {}).catch(() => undefined); }
+
 /** What one end says to the other: a call, its answer, or an event. */
 export interface Message { id?: number; /** whether that is wanted still, though it was said before (bridge.ts, LATE) */ sure?: number | false; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown>; error?: { code?: number; message: string; data?: unknown }; sessionId?: string }
 type Listener = (params: Record<string, unknown>) => void;

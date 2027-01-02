@@ -1,4 +1,4 @@
-import { AppWindow, ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Globe, Hand, Keyboard, Lock, Plus, RotateCw, Settings, X } from "lucide-react";
+import { AppWindow, ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Globe, Hand, Keyboard, Lock, Plus, RotateCw, Settings, X, ZoomOut } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { chromesIn, type PageTab } from "../../../../packages/wire/v1.ts";
 import type { tell } from "../copied.ts";
@@ -16,26 +16,21 @@ import { HOME, isRelayed, SERVED } from "../way.ts";
 import { PageDialog } from "./browser-asks.tsx";
 import { PageFile } from "./browser-file.tsx";
 import { drives } from "./browser-input.ts";
-import { type Act, type Ask, BrowserLine, type Page, type Room } from "./browser-line.ts";
+import { type Act, type Ask, BrowserLine, type Page } from "./browser-line.ts";
 import { Near } from "./browser-near.ts";
 import { PagePick } from "./browser-pick.tsx";
+import { into, roomIn, type Shown, SIZES } from "./browser-room.ts";
 import { AgentHand, useManner } from "./browser-shows.tsx";
 import { t } from "./browser-words.ts";
 import { type BoxProps, Frame, Note, TOOL } from "./frame.tsx";
 import { wanted } from "./open.ts";
 import { reached, searchTyped, siteTyped } from "./pages.ts";
 
-/** A page has so many pixels across at least, in which a usual site can stand: a narrower box shows it smaller. */
-const LEAST_PX = 500, MOST_PX = 4_000;
 /** Sharper than this nobody sees a page. Through a relay every picture would come late for it. */
 const SHARPEST = 2, SHARPEST_RELAYED = 1;
 
-/** So many pixels of the page go into one of the box. */
-const into = (box: HTMLElement): number => Math.max(1, LEAST_PX / (box.clientWidth || 1));
-function roomIn(box: HTMLElement, sharpest: number): Room {
-  const by = into(box), side = (pixels: number): number => Math.max(1, Math.min(MOST_PX, Math.floor(pixels * by + 0.01)));
-  return { width: side(box.clientWidth), height: side(box.clientHeight), sharpness: Math.max(0.1, Math.min(sharpest, devicePixelRatio / by)) };
-}
+/** How large the page beside a pane is shown, by its PC and pane, for as long as this window is not loaded again: another tab may have been open since. */
+const sizes = new Map<string, Shown>();
 /** Shows all of the picture, as large as there is room; for a finger, which moves what is higher than the box, as wide as that. One that is as large as it was asked for is shown dot by dot: over the fraction of one it would blur. */
 function fit(picture: HTMLCanvasElement, box: HTMLElement): void {
   const { width, height } = picture, fits = Math.min(box.clientWidth * devicePixelRatio / width, touch ? Infinity : box.clientHeight * devicePixelRatio / height), by = Math.abs(fits - 1) * Math.max(width, height) < 2 ? 1 : fits;
@@ -126,6 +121,8 @@ function onceClosed(act: () => void): (() => void) | undefined {
 export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNode }) {
   const [line] = useState(() => new BrowserLine(`${pc.address}/v1/panes/${encodeURIComponent(pane.id)}/browser`, () => usedAt(pc.address, "browser_takeover"))), { page, tabs, ended, sent, uses, drawn, lost, failed, browser, acts } = useSyncExternalStore(line.subscribe, line.now);
   const box = useRef<HTMLDivElement>(null), picture = useRef<HTMLCanvasElement>(null), field = useRef<HTMLTextAreaElement>(null), other = useRef<HTMLTextAreaElement>(null), address = useRef<HTMLInputElement>(null);
+  const place = `${pc.address}|${pane.id}`, [shown, setShown] = useState<Shown>(() => sizes.get(place) ?? 1), showing = useRef(shown);
+  showing.current = shown;
   const agent = pane.agent?.name, /** Its turn is over: it has the page still, and does nothing there. */ rests = pane.status === "idle" || pane.status === "done", /** Its pane is gone, and a person has it still. */ isLeft = !paneOf(pc, pane.id);
   const sharpest = isRelayed(pc.address) ? SHARPEST_RELAYED : SHARPEST, /** They are about to open one more page beside those that are there. */ [isFresh, setFresh] = useState(false), /** Where that one is to go, and which stood in front as they said so: it is there once another one does. */ [going, setGoing] = useState<{ url: string; on: string | undefined } | null>(null), [folded, setFolded] = useState(false), /** They are about to write another address, though its agent is at work there. */ [seeks, setSeeks] = useState(false), fresh = isFresh && !!page && tabs !== undefined;
   const /** They do there what they like, whoever has it: it is theirs with that. */ may = uses && !fresh && !!page, mine = may && page.taken, /** Its agent is at work there. */ works = page?.driven === true && !page.taken && !rests, { dialog, pick, file, note } = page ?? {}, /** What they press and write goes to the page. */ hears = may && !dialog && !file;
@@ -174,9 +171,9 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
   useLayoutEffect(() => drives(picture.current!, [field, other].flatMap(({ current }) => current ?? []), {
     // a mouse that only goes over the page is nothing to an agent at work there
     say: (word) => line.now().uses && (alones.current || word.type !== "pointer" || word.do !== "move" || word.buttons > 0) && line.does(word), seen: line.seen,
-    ask: line.ask, leave: () => { if (address.current) address.current.focus(); else setSeeks(true); }, copy: () => void copies(), tooLong: () => say("long"), scale: () => touch ? inPicture() : into(box.current!), finger: touch,
+    ask: line.ask, leave: () => { if (address.current) address.current.focus(); else setSeeks(true); }, copy: () => void copies(), tooLong: () => say("long"), scale: () => touch ? inPicture() : into(box.current!, showing.current), finger: touch,
   }), [line]);
-  useLayoutEffect(() => line.start(touch ? null : roomIn(box.current!, sharpest), (image) => {
+  useLayoutEffect(() => line.start(touch ? null : roomIn(box.current!, shown, devicePixelRatio, sharpest), (image) => {
     const { width, height } = image, canvas = picture.current!;
     // a new size empties it
     const isOther = canvas.width !== width || canvas.height !== height;
@@ -190,16 +187,16 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
       const isThere = box.current!.clientWidth > 0;
       line.sees(isThere);
       if (!isThere) return;
-      if (!touch) line.size(roomIn(box.current!, sharpest));
+      if (!touch) line.size(roomIn(box.current!, shown, devicePixelRatio, sharpest));
       fit(picture.current!, box.current!);
       near?.resized();
-    }, sizes = new ResizeObserver(resized);
-    sizes.observe(box.current!);
+    }, follows = new ResizeObserver(resized);
+    follows.observe(box.current!);
     // the window may go to a screen that is sharper
     const follow = (): void => { matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener("change", () => { resized(); follow(); }, { once: true, signal: over.signal }); };
     follow();
-    return () => { over.abort(); sizes.disconnect(); };
-  }, [line, sharpest]);
+    return () => { over.abort(); follows.disconnect(); };
+  }, [line, sharpest, shown]);
 
   // their keyboard stays in the page as its agent goes on there, and they write on. But once that has done something, it is anywhere: what they type next would be too
   const known = useRef<number | undefined>(undefined), acted = works && last && last.n !== known.current && !/^(?:read|screenshot)$/.test(last.kind ?? "") ? last.n : undefined;
@@ -219,7 +216,7 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
   }, [hears, may]);
   // whoever opens an empty one is about to write where to go, or has said so in the box before. A page that somebody has stays, and one that nobody has where it is that very one
   const [chosen, setChosen] = useState<string | null>(null), chromes = chromesIn(pcOf(pc)), /** The one of their own that an address opens in while there is no page. */ next = page === null || fresh ? chromes?.find(({ id }) => id === chosen) : undefined;
-  const place = `${pc.address}|${pane.id}`, [goes] = useState(() => wanted.get(place)), first = useRef(true);
+  const [goes] = useState(() => wanted.get(place)), first = useRef(true);
   useEffect(() => { wanted.delete(place); }, []);
   const isKnown = page !== undefined, taken = page?.taken === true, says = mine && page.driven && !isLeft ? page.reason : undefined;
   useLayoutEffect(() => isKnown ? stands(place, { taken, says }) : undefined, [place, isKnown, taken, says]);
@@ -272,6 +269,11 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
     ...chromes.map((one) => ({ id: one.id, icon: AppWindow, uses: "browser_which" as const, label: named(one.browser, () => t.ownChrome), hint: one.is === "ready" ? one.name : t.awayNow(one.name), on: isIt(one), off: stays || (one.is !== "ready" && one.is !== "away"), act: opensIn(one.id) })),
     ...isHere ? [{ id: "settings", icon: chromes.length ? Settings : Plus, label: chromes.length ? t.chromeSettings : t.connectChrome, uses: "browser_settings" as const, part: "", href: `${HOME}/settings/browser` }] : [],
   ]} />;
+  const percent = (one: Shown): string => `${Math.round(one * 100)}%`;
+  /** A site may put something where the box has no room for it, as a sign-in over the page, and let nobody scroll there. A finger makes the picture larger instead, and the page keeps its size. */
+  const size = !touch && page && !fresh && <More label={t.pageSize} look={shown === 1 ? TOOL : `${sign} bg-accent-soft text-accent`} trigger={shown === 1 ? <ZoomOut size={15} aria-hidden /> : percent(shown)} choices={SIZES.map((one, at) => ({
+    id: String(one), icon: ZoomOut, label: percent(one), uses: "browser_size", on: one === shown, ...at === 0 && { part: t.smallerShowsMore }, act: () => { sizes.set(place, one); line.size(roomIn(box.current!, one, devicePixelRatio, sharpest), true); setShown(one); },
+  }))} />;
   /** One more opens in the browser that this one is in, unless they choose another. */
   const opensNew = (): void => { setChosen(chromes?.find((one) => one.name === page?.chrome?.name && one.browser === page.chrome.browser)?.id ?? null); line.fails(null); setFresh(true); };
   const strip = uses && page !== undefined && (!touch || fresh || (tabs && ((page && !works) || tabs.length > 1))) && <PageTabs place={inOwn && named(inOwn.browser, (keep) => t.inOwnChrome(keep(inOwn.name)))} agent={pane.agent} tabs={page ? tabs ?? [{ id: "", url: page.url ?? "", title: page.title ?? "", on: true }] : []} fresh={fresh || !page} lost={lost} opens={page && tabs && !isLeft ? opensNew : undefined} shows={(tab) => { setFresh(false); toPage(); if (tabs) line.ask({ type: "show", tab }); }} closes={page && tabs ? (tab) => { if (tab === null) setFresh(false); else line.ask({ type: "close_tab", tab }); } : undefined} />;
@@ -303,7 +305,7 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
         <Icon size={15} className={type === "reload" && page.loading ? "animate-spin" : ""} /></button>)}
       <Address key={fresh ? "new" : "page"} url={url} short={!!tells} goes={open} wrong={failed === "address"} changes={() => line.fails(null)} starts={() => setFolded(true)} input={address} back={() => { setFresh(false); toPage(); }} />
       {mine && !tabs && page.window && <button type="button" {...use("browser_close_window")} title={t.backToPage} disabled={lost} className={`${BUTTON} ${PLAIN}`} onClick={press({ type: "close_window", window: page.front! }, true)}>{t.closeWindow}</button>}
-      {shares}{which && <span className={`flex flex-none ${tells ? "@min-[460px]:invisible" : ""}`}>{which}</span>}
+      {shares}{(size || which) && <span className={`flex flex-none items-center gap-0.5 ${tells ? "@min-[460px]:invisible" : ""}`}>{size}{which}</span>}
       {tells && <Told {...told} asks={asks} folds={() => setFolded(true)} />}
     </div>}
     {/* on a phone it stands in place of the address */}

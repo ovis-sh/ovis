@@ -2293,6 +2293,23 @@ describe("a window that the page opens", () => {
     expect(controls.handBack(panelId)).toMatchObject({ holder: "agent", window: true });
   }));
 
+  it("stays the one that its agent is told of once it hands it over, and has what the person does, until the page is its again", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages(), { controls, panelId } = await setup(dir, fake.open), { key } = await controls.start(panelId, "w1:p1"), page = fake.opened[0]!;
+    const window = page.opens(SIGN_IN), told = async () => (await controls.state(panelId, undefined, undefined, true)).control;
+    expect(await told()).toMatchObject({ target_id: "target-1.1", window: true, holder: "agent" });
+    const handed = await controls.handOver(panelId, key, "Sign in, please");
+    expect(handed).toMatchObject({ target_id: "target-1.1", url: "", title: "", holder: "person" });
+    expect(handed).not.toHaveProperty("window");
+    await controls.input(panelId, { kind: "click", x: 3, y: 4 }, "target-1.1");
+    await controls.input(panelId, { kind: "press", key: "Tab" }, "target-1.1");
+    expect(fake.sent).toEqual(["1.1 click 3,4", "1.1 press Tab"]);
+    // that it closes is for the person alone
+    window.close();
+    expect([(await told())?.target_id, (await controls.state(panelId)).control?.target_id]).toEqual(["target-1.1", "target-1"]);
+    controls.handBack(panelId);
+    expect(await told()).toMatchObject({ target_id: "target-1", window: false, holder: "agent" });
+  }));
+
   it("is known with the picture that was drawn in it, and has none before its page has come", () => withTempDir("ovis-control-", async (dir) => {
     const fake = pages(), drawn = (data: string): ControlFrame => ({ data, width: 1280, height: 800 });
     const { controls, panelId } = await setup(dir, fake.open);
