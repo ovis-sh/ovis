@@ -103,6 +103,22 @@ test("the whole command in a card is that of the very call that asks, whatever e
   ] });
 });
 
+test("a clipped Claude approval recovers its command without treating the warning as command text (#9015)", async () => {
+  const script = fc.array(fc.nat({ max: 9999 }), { minLength: 2, maxLength: 12 }).map((parts) => parts.map((part) => `echo part-${part}`).join("\n"));
+  await fc.assert(fc.asyncProperty(script, fc.integer({ min: 1, max: 8 }), fc.integer({ min: 1, max: 3 }), async (command, rows, dividers) => {
+    const warning = "Dangerous rm operation on statically-unresolvable target:\ncommand substitution output", screen = lowOf(command, rows).replace("\n Do you want to proceed?", `\n ${warning.replaceAll("\n", "\n ")}\n\n Do you want to proceed?`)
+      + `\n${Array.from({ length: dividers }, () => "─".repeat(200)).join("\n")}\n${"─".repeat(160)} Approval regression ─`;
+    const card = await look("claude", screen, RECORDS.claude([bash(command)], []));
+    expect(card.options.map(({ label }) => label)).toEqual(["Yes", "No"]);
+    expect(card.about).toBe(`${warning}\ncommand:\n${command}`);
+    // A second call with the same visible end must never inherit the first one's answer.
+    const other = `echo another command\n${command}`;
+    const ambiguous = await look("claude", screen, RECORDS.claude([bash(command), bash(other)], []));
+    expect(ambiguous.options).toEqual([]);
+    expect((await look("claude", screen, RECORDS.claude([], []))).options).toEqual([]);
+  }), { numRuns: 45, examples: [["echo hidden setup\necho visible tail", 1, 2]] });
+});
+
 test("the card of a command that ran before is none for the next one, though omp shows only the beginning of that, and its record has it a moment later than its screen (#8957)", async () => {
   const known = fc.constantFrom<("before" | "now")[]>(["before"], ["before", "now"], ["now"], []);
   await fc.assert(fc.asyncProperty(command, command, known, fc.constantFrom<Version>("18", "19"), async (before, now, known, version) => {

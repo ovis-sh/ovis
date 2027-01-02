@@ -81,6 +81,13 @@ function bottomOf(screen: Screen) {
   // of a dialog higher than the pane Claude draws the lower part, or leaves out some of the answers, and says so
   const left = all.map((line) => /^ *(↑ \d+ more lines?)?(?: · )?(\+\d+ (?:more options?|.*…))?$/.exec(line)), drawn = all.map((line, at) => left[at] ? "" : line);
   const low = left.some((one) => one?.[1]);
+  // A named session can leave plain divider rows above its footer. They are
+  // below the dialog's keys, rather than the opening of another dialog.
+  const footer = drawn.findLastIndex(Boolean);
+  if (/^─{2,} .*─$/.test(drawn[footer] ?? "")) {
+    drawn[footer] = "";
+    for (let row = footer - 1; row >= 0 && (!drawn[row] || /^─{8,}$/.test(drawn[row]!)); row--) drawn[row] = "";
+  }
   const rule = low ? -1 : drawn.findLastIndex((line) => openingRule(line) !== null);
   if (rule < 0 && !low) return null;
   const width = rule < 0 ? Math.max(...drawn.map((line) => Bun.stringWidth(line))) : openingRule(drawn[rule]!)!;
@@ -154,6 +161,14 @@ function dialogOn(screen: Screen): Dialog | null {
   const about = [...head];
   const question = joined(about.at(-1)!).endsWith("?") ? about.pop()! : about.shift()!;
   const command = !cut && dashes.length === 2 && about[0]?.[0]?.trim() === "Bash command" ? inWhole(paragraphs(said.slice(dashes[0]! + 1, dashes[1]))) : null;
+  // The end of a clipped tool box still separates its input from Claude's own
+  // warning. Only the input can identify the pending call; keep the warning too.
+  let called: Asked["called"];
+  if (cut && !plan && dashes.length > 0 && dashes.length <= 2) {
+    const end = dashes.at(-1)!, part = inWhole(paragraphs(said.slice(dashes.length === 2 ? dashes[0]! + 1 : 0, end))), beside = paragraphs(said.slice(end + 1));
+    if (joined(beside.at(-1) ?? []) === joined(question)) beside.pop();
+    if (part.trim()) called = { part, beside: inWhole(beside) };
+  }
   // that is no word of the plan
   if (plan && /^Ready to code\?/.test(title)) about.shift();
   // where a dialog is higher than the pane, "↑ 4 more lines" may stand in the place of the last answer
@@ -163,7 +178,7 @@ function dialogOn(screen: Screen): Dialog | null {
   return {
     ...on, write: plan ? rows.length - 1 : null,
     asked: {
-      text: joined(question), about: inWhole(about) || null, ...command ? { command } : {}, ...plan ? { plan } : {}, ...cut ? { cut } : {}, ...left === undefined ? {} : { left }, many: false, write: plan,
+      text: joined(question), about: inWhole(about) || null, ...command ? { command } : {}, ...called ? { called } : {}, ...plan ? { plan } : {}, ...cut ? { cut } : {}, ...left === undefined ? {} : { left }, many: false, write: plan,
       options: options.map(({ label, more }, at) => ({ id: String(at + 1), label: joined([label, ...more], width - 1 - indent), detail: null })),
     },
   };

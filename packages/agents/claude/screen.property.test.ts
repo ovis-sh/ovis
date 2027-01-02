@@ -93,6 +93,23 @@ const ACROSS = /^(?:─|▔|╌){8,}/;
 const recorded = new Map(recordings().filter(({ agent, file }) => agent.id === "claude" && /\.(?:txt|ansi)$/.test(file) && !file.includes("diff-panel")).map(({ file }) => [basename(file), readFileSync(file, "utf8").trimEnd()]));
 /** Under a dialog stands the lower rule of the line for messages where a session has a name. */
 const named = (pane: number, name: string): string => `${"─".repeat(pane - Bun.stringWidth(name) - 3)} ${name} ─`;
+
+test("an approval keeps its choices and countdown above divider rows and a named session footer (#9015)", () => {
+  const approvals = ["2.1.357-approve-ends-low.ansi", "2.1.357-approve-ends.ansi", "2.1.356-approve-bash.txt"];
+  fc.assert(fc.property(fc.constantFrom(...approvals), words, fc.integer({ min: 1, max: 3 }), fc.nat({ max: 3 }), fc.nat({ max: 120 }), (file, name, rules, blanks, wider) => {
+    const screen = recorded.get(file)!, pane = Math.max(80, ...rowsOf(screen).map(width)) + wider, footer = named(pane, upTo(name, pane - 12));
+    const baseline = `${screen}\n${footer}`, divided = [screen, ...Array<string>(rules).fill("─".repeat(pane)), ...Array<string>(blanks).fill(""), footer].join("\n");
+    const asked = claude.question!(baseline) || null;
+    expect(asked?.options[0]?.label).toMatch(/^Yes\b/);
+    expect(asked?.options.at(-1)?.label).toMatch(/^No\b/);
+    expect(claude.question!(divided)).toEqual(asked);
+    for (const { id } of asked!.options) expect(claude.press!(divided, { options: [id], text: null })).toEqual(claude.press!(baseline, { options: [id], text: null }));
+    // Once a real message box follows it, these are an old dialog's words.
+    const closed = `${divided}\n${"─".repeat(pane)}\n❯ \n${"─".repeat(pane)}\n  ? for shortcuts\n`;
+    expect(claude.question!(closed)).toBeNull();
+  }), { examples: [["2.1.357-approve-ends-low.ansi", "named session", 1, 0, 0], ["2.1.357-approve-ends.ansi", "named session", 1, 0, 90]] });
+});
+
 /**
  * Claude's panel of changes, as high as the pane. Recorded are one with a line at its edge (2.1.303) and one with a blank there (2.1.319), and with both a `✕` ends one of its
  * first rows, which the line may do without. `more`: rows of the pane under Claude's last one. `room`: so much wider than its words its part is. `off`: a terminal draws a sign of
