@@ -8,7 +8,7 @@ export type Page = NonNullable<Said<"page">["page"]>;
 /** What somebody has before them, as each word says that begins something there; null where nothing is drawn. */
 export type Seen = Pick<Page, "front" | "document"> | null;
 /** The room there is for a page: its sides as the page counts them, and how many dots of the screen go into one. */
-export type Room = Omit<Extract<BrowserInput, { type: "size" }>, "type">;
+export type Room = Omit<Extract<BrowserInput, { type: "size" }>, "type" | "asked">;
 /** What a person does with the page as a whole. */
 export type Act = "give" | "close" | "back" | "forward" | "reload";
 export type Ask = { type: Act } | Extract<BrowserInput, { type: "open" | "show" | "close_tab" | "close_window" | "answer" | "pick" | "files" | "read" }>;
@@ -134,11 +134,11 @@ export class BrowserLine {
     this.#look();
   }
 
-  /** The room is another one. */
-  size(room: Room): void {
+  /** The room is another one. `asked`: somebody has chosen that here, and the page is to have it though another window was used last. */
+  size(room: Room, asked = false): void {
     this.#room = room;
     const told = this.#told;
-    if ((told?.width !== room.width || told?.height !== room.height || told?.sharpness !== room.sharpness) && this.say({ type: "size", ...room })) this.#told = room;
+    if ((asked || told?.width !== room.width || told?.height !== room.height || told?.sharpness !== room.sharpness) && this.say({ type: "size", ...room, ...asked && { asked: true } })) this.#told = room;
   }
 
   /** Whether it could be said now. */

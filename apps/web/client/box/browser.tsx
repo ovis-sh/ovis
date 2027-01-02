@@ -272,7 +272,7 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
   const percent = (one: Shown): string => `${Math.round(one * 100)}%`;
   /** A site may put something where the box has no room for it, as a sign-in over the page, and let nobody scroll there. A finger makes the picture larger instead, and the page keeps its size. */
   const size = !touch && page && !fresh && <More label={t.pageSize} look={shown === 1 ? TOOL : `${sign} bg-accent-soft text-accent`} trigger={shown === 1 ? <ZoomOut size={15} aria-hidden /> : percent(shown)} choices={SIZES.map((one, at) => ({
-    id: String(one), icon: ZoomOut, label: percent(one), uses: "browser_size", on: one === shown, ...at === 0 && { part: t.smallerShowsMore }, act: () => { sizes.set(place, one); setShown(one); },
+    id: String(one), icon: ZoomOut, label: percent(one), uses: "browser_size", on: one === shown, ...at === 0 && { part: t.smallerShowsMore }, act: () => { sizes.set(place, one); line.size(roomIn(box.current!, one, devicePixelRatio, sharpest), true); setShown(one); },
   }))} />;
   /** One more opens in the browser that this one is in, unless they choose another. */
   const opensNew = (): void => { setChosen(chromes?.find((one) => one.name === page?.chrome?.name && one.browser === page.chrome.browser)?.id ?? null); line.fails(null); setFresh(true); };
