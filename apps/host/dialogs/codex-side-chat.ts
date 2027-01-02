@@ -19,7 +19,8 @@ export function codexSidebarVisible(screen: string): boolean {
   // a real side column reaches down to the last row; a quoted one ends above the editor
   const tabs = tabsRow(rows);
   if (tabs >= 0 && rows.slice(tabs).every(row => row.includes("│"))) return true;
-  return rows.slice(-7).some(row => row.includes("│") &&
+  // a quoted split ends above the editor; a real one reaches the last row
+  return rows.at(-1)!.includes("│") && rows.slice(-7).some(row => row.includes("│") &&
     (row.includes("Side from main thread") || row.includes("Ask a follow-up question") || /[\^⌃]\/ for side/.test(row)));
 }
 

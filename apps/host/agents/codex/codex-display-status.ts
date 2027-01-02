@@ -25,7 +25,7 @@ const GOAL_STATE = [
 ].join("|");
 const GOAL_WARNING = /⚠ (?:1 warning|(?:[2-9]|[1-9]\d+) warnings) · f2 to view/.source;
 export const SHORTCUTS = new RegExp(
-  /^← for agents(?: · (?:\? for shortcuts|esc to interrupt))?(?: · (?:\^|ctrl\+)\/ for side)?/.source +
+  /^← for agents(?: · (?:\? for shortcuts|esc to interrupt))?(?: · (?:[\^⌃]|ctrl\+)\/ for side)?/.source +
   `(?:\\s+⚠ .*|\\s{2,}(?:${GOAL_STATE})(?: · ${GOAL_WARNING})?)?$`,
 );
 const TOKEN = /^ov#[0-9a-f]{20}$/;
