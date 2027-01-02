@@ -373,8 +373,8 @@ export const OWN_CHROME_WAYS: Ways = {
     pc.gone("question:q1");
     chrome(pc, "ready", { paused: false });
     await open(SETTINGS);
-    const own = page.locator("[data-group=own-chrome]"), row = (name: string): Locator => own.locator("[data-row]").filter({ hasText: name }), ovis = row("Ovis's browser"), mine = row(CHROME);
-    await see(ovis.getByText("For everyday work", { exact: true }));
+    const own = page.locator("[data-group=own-chrome]"), row = (name: string): Locator => own.locator("[data-row]").filter({ hasText: name }), ovis = row("Agents use the browser"), mine = row(CHROME), may = own.getByRole("switch", { name: "Agents use the browser" }), uses = own.getByRole("switch", { name: `Let agents use ${CHROME}` });
+    await see(ovis.getByText("Ovis's browser, beside the chat", { exact: true }));
     await see(mine.getByText("When your sign-ins are needed", { exact: true }));
     equal(await own.getByText("In use", { exact: true }).count(), 0);
     works(pc);
@@ -386,6 +386,14 @@ export const OWN_CHROME_WAYS: Ways = {
     // one that only stands open is used by nobody
     pc.change("pay", { page: { url: MAIL, at: Date.now() } });
     await gone(own.getByText("In use", { exact: true }));
+    // one switch for all of them: without it none of the person's own is used either
+    deepEqual([await may.isChecked(), await uses.isChecked()], [true, true]);
+    await may.click();
+    await until(() => pc.preferences["agentBrowser"] === false);
+    deepEqual([await may.isChecked(), await uses.isChecked(), await uses.isDisabled()], [false, false, true]);
+    await may.click();
+    await until(() => pc.preferences["agentBrowser"] === true);
+    deepEqual([await may.isChecked(), await uses.isChecked(), await uses.isDisabled()], [true, true, false]);
   } },
 
   "whether each chat has to ask for their own Chrome is in its menu: without that nobody has to be let in, nor can one alone be kept out": { ...PC, async walk({ page, pc, open }) {
@@ -451,7 +459,7 @@ export const OWN_CHROME_WAYS: Ways = {
     await finds.fill("waiting extension");
     await see(button(own, "Go on"));
     equal(await button(own, "Connect").count(), 0);
-    await finds.fill("which browser agents");
+    await finds.fill("connect");
     await see(button(own, "Go on"));
     await button(own, "Connect").click();
     await see(window(page, "Connect my browser"));

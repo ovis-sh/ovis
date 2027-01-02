@@ -117,13 +117,13 @@ function pages() {
 const TWO_TABS = [pane("w1:p1", "w1:t1", "term-a"), pane("w1:p2", "w1:t2", "term-b"), pane("w1:p3", "w1:t3", "term-c")];
 const ofIts = (more: Partial<HerdrPane>): HerdrPane[] => [{ ...TWO_TABS[0]!, ...more }, ...TWO_TABS.slice(1)];
 
-async function setup(dir: string, open: OpenPage, localSnapshot?: () => Promise<SessionSnapshot>, cdp = false, hands?: (path: string) => Promise<string>) {
+async function setup(dir: string, open: OpenPage, localSnapshot?: () => Promise<SessionSnapshot>, cdp = false, hands?: (path: string) => Promise<string>, agentsMay?: () => boolean) {
   let machines = [pc(TWO_TABS)];
   let clock = 1_000;
   let keys = 0;
   const asks: [string, boolean, string | undefined][] = [];
   const panels = new BrowserPanels({ stateDir: dir, machines: () => machines, now: () => clock, localSnapshot });
-  const controls: BrowserControls = new BrowserControls({ panels, machines: () => machines, openPage: open, comesMs: 0, now: () => clock, newKey: () => `key-${++keys}-secret`, localSnapshot: localSnapshot ?? (async () => machines[0]!.snapshot ?? roster([])), conversation, cdp, hands, asks: (paneId, waiting) => { asks.push([paneId, waiting, controls.askedBy(paneId)?.reason]); } });
+  const controls: BrowserControls = new BrowserControls({ panels, machines: () => machines, openPage: open, agentsMay, comesMs: 0, now: () => clock, newKey: () => `key-${++keys}-secret`, localSnapshot: localSnapshot ?? (async () => machines[0]!.snapshot ?? roster([])), conversation, cdp, hands, asks: (paneId, waiting) => { asks.push([paneId, waiting, controls.askedBy(paneId)?.reason]); } });
   const page = await panels.open({ machineId: "local", paneId: "w1:p1", url: "http://localhost:5173/" });
   await panels.open({ machineId: "local", paneId: "w1:p2", url: "http://localhost:5173/" });
   return {
@@ -163,6 +163,25 @@ describe("starting a control", () => {
     });
     expect(key).toBe("key-1-secret");
     expect(fake.opened).toHaveLength(1);
+  }));
+
+  it("lets no agent drive a page while the person lets none: what one has is over at once, and its page stays", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    let may = true;
+    const { controls, panels, panelId } = await setup(dir, fake.open, undefined, false, undefined, () => may);
+    const { key } = await controls.start(panelId, "w1:p1"), held = fake.hold("type"), types = controls.act(panelId, key, { kind: "type", text: "x", submit: false }).then(() => "typed", (error: { code?: string }) => error.code);
+    await held.began;
+    may = false;
+    controls.agentsOff();
+    held.release();
+    // what was under way tells nothing any more
+    expect(await types).not.toBe("typed");
+    for (const tries of [() => controls.act(panelId, key, { kind: "read" }), () => controls.start(panelId, "w1:p1"), () => controls.start(panelId, "w1:p1", { own: true }), () => controls.tabs("w1:p1")]) await refused(tries(), "browser_agents_off");
+    expect([panels.get(panelId).id, fake.opened[0]!.closed]).toEqual([panelId, false]);
+    may = true;
+    // the old key is no key again
+    expect(await controls.act(panelId, key, { kind: "read" }).then(() => "read", () => "over")).toBe("over");
+    expect((await controls.start(panelId, "w1:p1")).key).not.toBe(key);
   }));
 
   it("keeps the key only as its sha256", () => withTempDir("ovis-control-", async (dir) => {

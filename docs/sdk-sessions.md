@@ -296,7 +296,7 @@ Playwright Extension from Chrome's store. Ovis then asks them whether that agent
 and once more after Ovis was started again. After their **Yes, always** no agent asks for that browser any more. No agent can
 connect a Chrome. The call waits for their answer for about 25 seconds and then fails with `browser_own_asked`: the same call
 waits on. Their no is `browser_own_refused`, no Chrome connected `browser_own_none`, one that does not answer, as its
-computer sleeps, `browser_own_away`, one that they have paused for agents `browser_own_paused`, and an Ovis on Windows, which
+computer sleeps, `browser_own_away`, one that they have paused for agents `browser_own_paused`, any browser where they let no agent use one `browser_agents_off`, and an Ovis on Windows, which
 cannot do this, `browser_own_unsupported`. The agent gets the tabs that Ovis opened for it in a window of its own, no
 cookies, no files of that computer and no `cdp`. Every site opens there that this Chrome gets to, also one of a private
 network, but not Ovis itself, on any PC of theirs (`browser_own_address`): an agent could say its own "yes" there. One of

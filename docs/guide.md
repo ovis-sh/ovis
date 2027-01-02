@@ -327,7 +327,7 @@ once, when that work's turn ends.
   agents and grouping workspaces marked `role=background`. The selected workspace and workspaces
   waiting for your response stay in the main list.
 - Under **More settings**, **Chat → Collapse work** can leave steps visible, group commands or include
-  progress messages after a turn ends. **Settings → Browser → Pages that your PC serves** chooses where links to local web pages open.
+  progress messages after a turn ends. **Settings → Browser → Open links in** chooses where links to local web pages open.
 
 ### Send a follow-up
 
@@ -387,6 +387,10 @@ browser: press, type, scroll, or write another address. There is nothing to take
   you are done, or press **Hand it to** with its name.
 
 With a PC that runs an older Ovis, a press still takes the page over, and **Give back** hands it to the agent.
+
+**Settings → Browser → Agents use the browser** turns this off for every agent of the PC, in Ovis's browser and in your own.
+An agent that has a page then stops at once, and the page stays open for you. A tool that an agent brings itself, such as
+Claude in Chrome, is not Ovis's to stop.
 
 ### An agent in your own Chrome or Aside
 

@@ -24,6 +24,8 @@ export interface BrowserControlsOptions {
   cdp?: boolean | undefined;
   /** a tool connected to a page */
   toolConnected?: (() => void) | undefined;
+  /** whether agents may drive a page at all, as the person has set it by now */
+  agentsMay?: (() => boolean) | undefined;
   /** who does the last press, as the person has set it by now */
   lastPress?: (() => ControlHolder) | undefined;
   /** where the file at a path of this PC stands that an agent gives a page. It fails, in words for that agent, where no page may have it; without it none is given */

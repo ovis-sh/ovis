@@ -1,6 +1,9 @@
+### Added
+- **Settings → Browser → Agents use the browser** lets no agent drive a page while it is off, in Ovis's browser or in
+  your own. One that has a page stops at once, and the page stays open for you.
+
 ### Changed
-- **Settings → Browser** lists the browsers that agents use, when each is used and which agents are in it now:
-  Ovis's own, and one line for each of yours with a switch. Whether it asks before each chat, the chats you
-  allowed and **Disconnect** are in its **⋯** menu. One that asks nobody says **Without asking**.
-- Where a link that you press opens stands beside them, under **Links you press**. It was under
-  **Appearance → More settings → Files → Web links**.
+- **Settings → Browser** shows one line for each browser of your own, with a switch, and which agents are in it now.
+  Whether it asks before each chat, the chats you allowed and **Disconnect** are in its **⋯** menu. One that asks nobody
+  says **Without asking**.
+- **Open links in** stands there too. It was **Appearance → More settings → Files → Web links**.

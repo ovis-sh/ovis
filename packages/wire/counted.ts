@@ -81,7 +81,7 @@ export const CONTROLS = {
     "theme", "language", "ui_size", "terminal_size", "thinking", "density", "ui_font", "terminal_font", "chat_font", "line_height", "worktree_names", "sidebar_peek", "context_left", "agent_tree", "agents_hidden", "status_signs", "default_view", "chat_width", "delegated", "new_tab", "enter_sends", "long_paste", "artifacts", "suggestions", "quick_replies", "file_size", "file_open", "wrap_lines",
     "input_mode", "display_mode", "herdr_window", "wheel_speed", "password_field", "clipboard", "images", "bar_layout",
     "alerts", "alert_sound", "alert_input", "alert_permission", "alert_error", "alert_done", "alert_workers", "alert_pcs", "permission", "model",
-    "usage", "usage_limit", "usage_count", "usage_source", "usage_sort", "go_on", "skip_all"],
+    "usage", "usage_limit", "usage_count", "usage_source", "usage_sort", "go_on", "skip_all", "agent_browser"],
   settings: ["font_browse", "font_pick", "font_search", "agent_sign_in", "agents_check", "agents_pc", "alerts_anew", "alerts_on", "alerts_test", "copy_command", "found", "github", "links", "record_key", "reload", "restore", "runtime", "search", "skills_remove", "theme_docs", "unfold", "update", "update_herdr", "what_is_sent"],
   account: ["add_pc", "add_way", "erase", "how", "remove", "sign_in", "sign_out"],
   accounts: ["add", "hide", "hub", "move", "remove", "restore", "sign_in"],
@@ -109,8 +109,9 @@ const SIZE = ["smaller", "larger"] as const, ON_OFF = ["on", "off"] as const;
  *  1: the settings of 0.6.0, the first that tells of any
  *  2: appearance, sidebar, message queue, link and touch preferences restored from 0.5.19
  *  3: every row of the appearance, the terminal, the alerts and the agents, told as it is seen and as it is changed
+ *  4: whether agents may use a browser
  */
-export const LIST = 3;
+export const LIST = 4;
 /**
  * The settings that a device keeps for itself, each with the words that may be told of it. Of any other value, as of all
  * that somebody typed, only that it is not as it came. Those that all devices share the PC knows itself.

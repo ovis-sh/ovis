@@ -7,7 +7,9 @@ import type { PcView } from "./pc.ts";
 import { paneOf, pcOf } from "./pcs.ts";
 import { AlertBox, Badge, BTN, BTN_GHOST, BTN_PRIMARY, CARD, Card, Fold, folded, INPUT, Row, says, Segmented, Sought, Toggle, useSought } from "./settings-parts.tsx";
 import { Sure } from "./sure.tsx";
-import { use } from "./used.ts";
+import { set } from "./settings.ts";
+import { sharedValue } from "./settings-sync.ts";
+import { use, used } from "./used.ts";
 import { fetch, SERVED } from "./way.ts";
 import { Window } from "./window.tsx";
 import { named } from "./own-named.ts";
@@ -251,7 +253,7 @@ function AtWork({ pc, chrome }: { pc: PcView; chrome?: OwnChrome }) {
 
 /** The browsers that an agent of the PC works in: Ovis's, and each of the person's own that is connected, with who may use it and its end. */
 export function OwnChromes({ pc, watchOnly }: { pc: PcView; watchOnly: boolean }) {
-  const its = pcOf(pc), all = chromesIn(its) ?? [], may = its?.chromes !== undefined, [connects, setConnects] = useState<{ begun: OwnChrome | null } | null>(null), [ends, setEnds] = useState<OwnChrome | null>(null), [busy, setBusy] = useState(false), [failed, setFailed] = useState(false), sought = useSought();
+  const its = pcOf(pc), all = chromesIn(its) ?? [], may = its?.chromes !== undefined, uses = sharedValue("agentBrowser") !== false, [connects, setConnects] = useState<{ begun: OwnChrome | null } | null>(null), [ends, setEnds] = useState<OwnChrome | null>(null), [busy, setBusy] = useState(false), [failed, setFailed] = useState(false), sought = useSought();
   if (!may && !its?.browses) return null;
   const act = async (what: ChromeChange): Promise<void> => {
     setBusy(true); setFailed(false);
@@ -261,12 +263,11 @@ export function OwnChromes({ pc, watchOnly }: { pc: PcView; watchOnly: boolean }
   const asksEnd = (one: OwnChrome | null): void => { setFailed(false); setEnds(one); };
   const addButton = !watchOnly && may && all.length > 0 && <button type="button" {...use("chrome_connect")} className={`${BTN_GHOST} text-xs`} disabled={pc.connection !== "live"} onClick={() => setConnects({ begun: null })}><Plus size={14} aria-hidden="true" />{t.connect}</button>;
   return <Card group="own-chrome" title={t.title} tools={addButton}>
-    {/* the one that an agent takes by itself; those of the person's own only where a task needs them */}
-    {its?.browses && <Row mark={<Globe size={16} className="text-done" />} label={t.ovis} note={t.usual}><AtWork pc={pc} /></Row>}
+    {its?.browses && <Row measure="preference_agent_browser" mark={<Globe size={16} className={uses ? "text-done" : "text-dim"} />} label={t.access} note={t.accessNote}><AtWork pc={pc} /><Toggle label={t.access} checked={uses} disabled={watchOnly || pc.connection !== "live"} onChange={(on) => { used("preference_agent_browser"); set("agentBrowser", on, pc); }} /></Row>}
     {may && all.length === 0 && <Row mark={<AppWindow size={16} className="text-dim" />} label={t.start} help={t.what}>{!watchOnly && <button type="button" {...use("chrome_connect")} className={BTN_PRIMARY} disabled={pc.connection !== "live"} onClick={() => setConnects({ begun: null })}>{t.connect}</button>}</Row>}
     {all.map((one) => {
       const pendingStep = !isConnected(one) && one.is !== "stopped";
-      const isReady = one.is === "ready" && !one.paused;
+      const isReady = uses && one.is === "ready" && !one.paused;
       /** What is seldom done with one. An older PC asks each time and has no such choice; where nobody is asked, who was let in would come in again at once. */
       const choices: Choice[] = watchOnly || !isConnected(one) ? [] : [
         ...one.always === undefined ? [] : [{ icon: MessageSquare, label: t.asksFirst, on: !one.always, off: busy, uses: null, act: () => void act({ do: one.always ? "asks" : "always", chrome: one.id }) }],
@@ -289,7 +290,7 @@ export function OwnChromes({ pc, watchOnly }: { pc: PcView; watchOnly: boolean }
         {!watchOnly && (isConnected(one) ? <>
           <More label={named(one.browser, (keep) => t.more(keep(one.name)))} choices={choices} trigger={<Ellipsis size={16} aria-hidden="true" />} look={`${TOOL} text-dim`} />
           {/* an older PC cannot pause one */}
-          {one.paused !== undefined && <Toggle label={named(one.browser, (keep) => t.agents(keep(one.name)))} checked={!one.paused} disabled={busy} onChange={(on) => void act({ do: on ? "resume" : "pause", chrome: one.id })} />}
+          {one.paused !== undefined && <Toggle label={named(one.browser, (keep) => t.agents(keep(one.name)))} checked={uses && !one.paused} disabled={busy || !uses} onChange={(on) => void act({ do: on ? "resume" : "pause", chrome: one.id })} />}
         </> : <button type="button" {...use("chrome_go_on")} className={BTN_PRIMARY} onClick={() => setConnects({ begun: one })}>{t.goOn}</button>)}
       </Row>;
     })}

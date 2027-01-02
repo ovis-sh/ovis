@@ -199,7 +199,8 @@ export const SETTINGS_WAYS: Ways = {
       await open("/settings/chat");
       await radio(page, "Collapse work", pick).click();
       await open("/settings/browser");
-      await radio(page, "Pages that your PC serves", mode === "off" ? "In Ovis" : "In a new tab").click();
+      await sheet(page).getByRole("combobox", { name: "Open links in" }).click();
+      await page.getByRole("option", { name: mode === "off" ? "Ovis" : "A new tab", exact: true }).click();
       await open("/pane/pay/chat");
       const log = page.getByRole("log"), local = log.getByRole("link", { name: "Local" });
       await see(local);

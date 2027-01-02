@@ -62,6 +62,7 @@ const telling = (rows: readonly Row[], since: number): Row[] => rows.filter((row
 
 /** what a setting is when nobody changes it: a change of one that is on is turning it off */
 const DEFAULTS: Readonly<Record<CountedSetting, string>> = {
+  agentBrowser: "on",
   markdownStyle: "editorial", agentMarks: "color", sidebarRows: "one", autoSendQueued: "on", autoTabNames: "on",
   workingStyle: "wool", foldHelpers: "off", sidebarBackgroundWorkspaces: "off", foldWork: "updates", webLinks: "panel", chatKeyRow: "off",
   agentGroupNames: "(a list)", agentLocks: "off", agentModels: "(a list)", agentMoves: "full", agentNamedGroups: "off", agentPermissions: "(a list)",
@@ -140,7 +141,7 @@ const ROWS_SINCE_3: Partial<Record<CountedSetting, Control>> = {
   usageSource: "preference_usage_source",
   usageSort: "preference_usage_sort",
   goOnAfterLimit: "preference_go_on",
-  skipPermissionsInTerminals: "preference_skip_all",
+  skipPermissionsInTerminals: "preference_skip_all", agentBrowser: "preference_agent_browser",
 };
 /** the controls that say a setting is used, where being on is not yet use */
 const USES: Partial<Record<CountedSetting, readonly (Control | typeof PRESSED[number])[]>> = {

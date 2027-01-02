@@ -70,7 +70,7 @@ import { HC_RELEASE, hcInstallTarget, installHc } from "./herdr-core/install.ts"
 import { giveOvisCommand } from "./services/ovis-command.ts";
 import { userHome } from "../../packages/protocol/user-home.ts";
 import { LOCAL_MACHINE, paneStorageId, type RuntimeFallback } from "../../packages/protocol/machines.ts";
-import { lastPressOf, sharedPreferencesBody } from "../../packages/protocol/preferences.ts";
+import { agentsBrowse, lastPressOf, sharedPreferencesBody } from "../../packages/protocol/preferences.ts";
 import { paneAlertsMuted } from "../../packages/protocol/notify-policy.ts";
 import { defaultStateDir } from "./services/notify/push.ts";
 import { mergeSiblingState, recordedLegacyCredential, siblingStateDir } from "./services/state-merge.ts";
@@ -734,10 +734,11 @@ export function createServer(
         process.env["OVIS_CHROME_PATH"] || process.env["OVIS_MANAGED_CHROME"] === "0" ? null : () => ensureManagedChrome(stateDir),
         process.env["OVIS_BROWSER_WINDOW"] === "1" ? (profile) => virtualScreen(profile) : null).openPage, cdp: true,
       toolConnected: () => options.telemetry?.host.count("browser_agent_tool"),
-      lastPress: () => lastPressOf(preferences.get().settings),
+      agentsMay: () => agentsBrowse(preferences.get().settings), lastPress: () => lastPressOf(preferences.get().settings),
       // of a machine that this server stands for no file is on this PC
       ...hcMachine() === null ? { hands: handsOf([stateDir, ...Object.values(stateDirNames(process.env))]) } : {},
       asks: core.handedChanged }) : null;
+  preferences.subscribe((next) => { if (!agentsBrowse(next.settings)) browserControls?.agentsOff(); });
   if (browserPanels) machines?.subscribe((event) => {
     if (event.type === "machines") {
       browserPanels.observe(event.machines);

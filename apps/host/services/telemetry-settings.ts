@@ -33,7 +33,7 @@ const SHARED = {
   showThinking: [], showQuickReplies: [], quickReplies: [],
   showUsage: [], usageCount: [], usageGlance: [], usageSort: ["remaining", "used"], usageSource: ["this_pc", "one_pc"], usageOrder: [], usageHidden: [], goOnAfterLimit: [], showPullRequests: [],
   claudeLaunchMode: ["acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions"], codexLaunchMode: ["readOnly", "auto", "fullAccess"], piApprovals: [], agentPermissions: [], skipPermissionsInTerminals: [],
-  claudeLaunchModel: [], claudeLaunchEffort: EFFORTS, codexLaunchModel: [], codexLaunchEffort: [...EFFORTS, "ultra"], agentModels: [], pressLastMyself: [],
+  claudeLaunchModel: [], claudeLaunchEffort: EFFORTS, codexLaunchModel: [], codexLaunchEffort: [...EFFORTS, "ultra"], agentModels: [], agentBrowser: [], pressLastMyself: [],
   restoreLostScreen: [], keepAwake: [], keepAwakeOnBattery: [],
 } as const satisfies Record<Exclude<SharedSettingKey, NotCounted>, readonly string[]>;
 type SharedSetting = keyof typeof SHARED;
@@ -53,7 +53,7 @@ const knownWord = (name: CountedSetting, word: unknown): string | null => typeof
  */
 const SINCE: Partial<Record<CountedSetting, number>> = {
   markdownStyle: 2, sidebarRows: 2, agentMarks: 2, autoSendQueued: 2, autoTabNames: 2,
-  skipPermissionsInTerminals: 3, workingStyle: 2, foldHelpers: 2, sidebarBackgroundWorkspaces: 2, foldWork: 2, webLinks: 2, chatKeyRow: 2,
+  agentBrowser: 4, skipPermissionsInTerminals: 3, workingStyle: 2, foldHelpers: 2, sidebarBackgroundWorkspaces: 2, foldWork: 2, webLinks: 2, chatKeyRow: 2,
 };
 export const sinceOf = (name: CountedSetting): number => SINCE[name] ?? 1;
 /** the names an app with this list counts */
@@ -61,7 +61,7 @@ export const settingsOfList = (list: number): CountedSetting[] => SETTING_NAMES.
 
 /** What these are as they came, where that is not off, empty or nothing at all. The quick replies are those that an earlier Ovis wrote down for whoever never chose any. */
 const AS_IT_CAME: Partial<Record<SharedSetting, unknown>> = {
-  markdownStyle: "editorial", sidebarRows: "one", agentMarks: "color", autoSendQueued: true, autoTabNames: true,
+  agentBrowser: true, markdownStyle: "editorial", sidebarRows: "one", agentMarks: "color", autoSendQueued: true, autoTabNames: true,
   theme: "system", darkTheme: "codex", lightTheme: "codex", language: "system", autoWorktreeNames: true, quickReplies: ["continue", "yes", "no", "commit and push", "retry"], usageCount: "left", usageGlance: "session", usageSort: "manual", usageSource: "*",
   showPullRequests: true, claudeLaunchMode: "default", codexLaunchMode: "default", piApprovals: true, keepAwake: true,
 };
