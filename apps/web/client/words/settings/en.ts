@@ -47,7 +47,7 @@ export const words = {
     updates: "Commands & updates",
     queue: "Send queued messages automatically",
     queueHelp: "When off, follow-ups you write while an agent works stay in Chat until you send them. This applies on every device.",
-    links: "Web links",
+    links: "Pages that your PC serves", pressed: "Links you press", sites: "Websites",
     linksHelp: "Choose where to open links to local web pages such as development servers. Other websites always open in a new tab.",
     tab: "In a new tab",
     panel: "In Ovis",

@@ -1,4 +1,4 @@
-import { ALargeSmall, AppWindow, ArrowLeft, Bell, BellOff, BellRing, Bot, Brain, Check, ChevronRight, CircleCheck, CircleDot, ClipboardPaste, Copy, CornerDownLeft, ExternalLink, EyeOff, FileDown, FileType, FlaskConical, FolderTree, Forward, Gauge, GitBranch, GitPullRequest, Globe, Heading, Image, Info, Keyboard, KeyRound, Languages, Layers, LayoutList, Lightbulb, Link, ListCollapse, ListEnd, ListPlus, ListTree, Loader, type LucideIcon, MessageCircleQuestionMark, MessageSquareText, Monitor, Moon, Mouse, MoveHorizontal, MoveVertical, Palette, PanelBottom, PanelLeft, PanelRight, PanelTop, Plus, RectangleEllipsis, Reply, Rows2, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, SquarePlus, SquareTerminal, Sun, TextCursorInput, Timer, TriangleAlert, Type, UnfoldVertical, Volume2, VolumeX, WrapText, X } from "lucide-react";
+import { ALargeSmall, AppWindow, ArrowLeft, Bell, BellOff, BellRing, Bot, Brain, Check, CodeXml, ChevronRight, CircleCheck, CircleDot, ClipboardPaste, Copy, CornerDownLeft, EyeOff, FileDown, FileType, FlaskConical, FolderTree, Forward, Gauge, GitBranch, Globe, Heading, Image, Info, Keyboard, KeyRound, Languages, Layers, LayoutList, Lightbulb, ListCollapse, ListEnd, ListPlus, ListTree, Loader, type LucideIcon, MessageCircleQuestionMark, MessageSquareText, Monitor, Moon, Mouse, MoveHorizontal, MoveVertical, MessagesSquare, Palette, PanelBottom, PanelLeft, PanelRight, PanelTop, Plus, RectangleEllipsis, Reply, Rows2, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, SquarePlus, SquareTerminal, Sun, TextCursorInput, Timer, TriangleAlert, Type, UnfoldVertical, Volume2, VolumeX, WrapText, X } from "lucide-react";
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { DEFAULT_KEY_BAR_LAYOUT, editKeyBar, type KeyBarEdit, keyBarEditRefusal, keyBarItemId, keyBarItemLabel, type KeyBarLayout, keyBarLayoutOf } from "../../../packages/terminal/index.ts";
 import { type Tried, tryAlert } from "./alert-try.ts";
@@ -67,7 +67,6 @@ const ROWS = {
   showQuickReplies: ["preference_quick_replies", Reply],
   fileFontSize: ["preference_file_size", FileType],
   fileOpen: ["preference_file_open", PanelRight],
-  webLinks: ["preference_web_links", Link],
   wrapCode: ["preference_wrap_lines", WrapText],
   terminalInputMode: ["preference_input_mode", TextCursorInput],
   terminalDisplayMode: ["preference_display_mode", WrapText],
@@ -104,15 +103,15 @@ type ThemeKey = keyof SettingsWords["themes"];
 const PAGES: readonly (readonly [Group, LucideIcon])[] = [
   ["appearance", Palette], ["alerts", Bell], ["shortcuts", Keyboard],
   ["agents", Bot], ["terminal", SquareTerminal], ["browser", Globe],
-  ["devices", Server], ["github", GitPullRequest], ["runtime", Layers],
+  ["devices", Server],
   ["experimental", FlaskConical], ["about", Info],
 ];
 const GROUPS: readonly Group[] = PAGES.map(([id]) => id);
 /** What was a page of its own once: the page it stands on now, and where. */
-const WITHIN: Partial<Record<string, readonly [Group, string]>> = { chat: ["appearance", "conversation-more"], permissions: ["agents", "permissions"], models: ["agents", "permissions"], usage: ["agents", "usage"] };
+const WITHIN: Partial<Record<string, readonly [Group, string]>> = { chat: ["appearance", "conversation-more"], permissions: ["agents", "permissions"], models: ["agents", "permissions"], usage: ["agents", "usage"], github: ["about", "github"], runtime: ["about", "runtime"] };
 const useAgentsPages = later(() => import("./settings-agents.tsx"), "first");
-const AGENT_PAGES = new Set<Group>(["agents", "browser", "runtime", "experimental"]);
-const LATER_PAGES = new Set<Group>(["shortcuts", "devices", "github"]);
+const AGENT_PAGES = new Set<Group>(["agents", "browser", "experimental", "about"]);
+const LATER_PAGES = new Set<Group>(["shortcuts", "devices"]);
 const useShortcuts = later(() => import("./settings-shortcuts.tsx"), "first");
 const Shortcuts = ({ w }: { w: SettingsWords }) => { const mod = useShortcuts(); useStands(mod !== null); return mod ? <mod.ShortcutsPage w={w} /> : <Awaited part={useShortcuts} />; };
 const useEditor = later(() => import("./key-bar-editor.tsx"), "first"), KEY_BAR = `${HOME}/settings/key-bar`;
@@ -293,7 +292,6 @@ function ChatRows({ w, own, phone, fileRow, children }: { w: SettingsWords; own:
     <Part group="file-viewer" title={w.sections.files}>
       {fileRow}
       {!phone && <Row {...rowOf("fileOpen")} label={w.chat.openFiles} help={w.help.openFiles} wide undo={back("fileOpen", "split", settings.opensLarge)}><Segmented label={w.chat.openFiles} value={settings.opensLarge ? "popup" : "split"} onChange={(v) => set("fileOpen", v, own)} options={[{ value: "split", label: w.chat.besidePane }, { value: "popup", label: w.chat.wholePage }]} /></Row>}
-      <Options {...rowOf("webLinks")} label={r.links} help={r.linksHelp} values={{ tab: r.tab, panel: r.panel }} value={settings.webLinks} usual="panel" pick={(v) => set("webLinks", v, own)} />
       <SwitchRow {...rowOf("wrapCode")} label={w.chat.wrapCode} help={w.help.wrapCode} usual={false} checked={settings.wraps} onChange={(v) => set("wrapCode", v, own)} />
     </Part>
   </>;
@@ -474,10 +472,14 @@ function InstallRow({ w }: { w: SettingsWords }) {
   return offer && <Row label={w.old.installApp} help={w.old.installHelp}><button type="button" {...use("notice_install")} className={BTN} aria-label={w.old.installApp} onClick={() => void install()}>{w.old.install}</button></Row>;
 }
 
-function AboutPage({ w, own, watchOnly }: { w: SettingsWords; own: PcView; watchOnly: boolean }) {
+/** What runs here: Ovis and herdr by their versions, what is told of them, GitHub's own program, and in a fold what the terminals run in. */
+function AboutPage({ w, own, watchOnly, pcs, runtime }: { w: SettingsWords; own: PcView; watchOnly: boolean; pcs: readonly PcView[]; runtime: ReactNode }) {
+  const links = [[w.about.website, "https://ovis.sh/", Globe], [w.about.source, "https://github.com/ovis-sh/ovis", CodeXml], [w.about.community, "https://ovis.sh/discord", MessagesSquare]] as const;
   return <>
     <Card><VersionRow own={own} watchOnly={watchOnly} /><HerdrRow own={own} watchOnly={watchOnly} /><CountsRow own={own} watchOnly={watchOnly} /></Card>
-    <Card>{([[w.about.website, "https://ovis.sh/", w.about.openSite], [w.about.source, "https://github.com/ovis-sh/ovis", w.about.starGithub], [w.about.community, "https://ovis.sh/discord", w.about.joinDiscord]] as const).map(([label, href, text]) => <Row key={href} label={label}><a {...use("settings_links")} className={`${BTN_GHOST} -mr-3`} href={href} target="_blank" rel="noreferrer">{text}<ExternalLink size={14} className="text-dim" aria-hidden="true" /></a></Row>)}</Card>
+    <LazyGitHub pcs={pcs} watchOnly={watchOnly} />
+    <Fold title={w.more}><div className="flex flex-col gap-4">{runtime}</div></Fold>
+    <Found text={links.map(([name]) => name)}><p className="flex flex-wrap gap-x-5 px-4">{links.map(([name, href, Icon]) => <a key={href} {...use("settings_links")} className="inline-flex min-h-8.5 items-center gap-1.5 text-xs text-dim hover:text-strong touch:min-h-11" href={href} target="_blank" rel="noreferrer"><Icon size={14} aria-hidden="true" />{name}</a>)}</p></Found>
   </>;
 }
 
@@ -520,8 +522,7 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
     : id === "devices" ? <LazyDevices pcs={pcs} watchOnly={watchOnly} ofAccount={ofAccount && !sought} load={<Card group="remote-more"><SwitchRow label={w.appearance.pcLoad} note={w.help.pcLoad} usual checked={settings.pcLoad} onChange={(v) => set("pcLoad", v, own)} /></Card>}>
       <Card group="phone-more" title={w.sections.thisDevice}><InstallRow w={w} /><SwitchRow label={w.chat.keepScreenOn} note={w.help.keepScreenOn} usual={false} checked={settings.staysLit} onChange={(v) => set("keepScreenOn", v, own)} /></Card>
     </LazyDevices>
-    : id === "github" ? <LazyGitHub pcs={pcs} watchOnly={watchOnly} />
-    : id === "about" ? <AboutPage w={w} own={own} watchOnly={watchOnly} />
+    : id === "about" ? <AboutPage w={w} own={own} watchOnly={watchOnly} pcs={pcs} runtime={agentsMod ? <agentsMod.AgentSettingsPages page="runtime" pcs={pcs} own={own} watchOnly={watchOnly} said={w} /> : <Awaited part={useAgentsPages} />} />
     : agentsMod ? <agentsMod.AgentSettingsPages page={id as Parameters<typeof agentsMod.AgentSettingsPages>[0]["page"]} pcs={pcs} own={own} watchOnly={watchOnly} said={w} /> : <p className="px-4 py-3 text-xs text-dim" role="status">…</p>;
   const line = narrow ? "min-h-12 gap-3.5 pr-3 pl-4 text-base" : "min-h-8 gap-3 rounded-md px-3 text-sm touch:min-h-11", size = narrow ? 18 : 16;
   const inside = (Icon: LucideIcon, text: string, here = false) => <><Icon size={size} className={`flex-none ${here ? "" : "text-dim"}`} aria-hidden="true" /><span className="min-w-0 flex-1 truncate">{text}</span>{narrow && <ChevronRight size={16} className="flex-none text-faint" aria-hidden="true" />}</>;

@@ -99,7 +99,7 @@ export const zh: Words = {
     showPrs: "显示拉取请求", showPrsDesc: "在所有设备上显示每台电脑的 GitHub CLI（gh）找到的拉取请求。关闭后，Ovis 不再向 gh 查询。",
     saveFailed: "无法在电脑上保存此设置。", loadFailed: "无法读取此电脑的 GitHub 设置。", cliTitle: "GitHub CLI 登录",
     cliDesc: "点击“登录”会在此电脑上打开一个运行 gh auth login 的终端标签页。请按其中的步骤操作：它会显示一个代码，在 github.com/login/device 输入即可。",
-    checking: "正在检查…", readFailed: "无法读取此电脑上的 gh。", missing: "未安装 GitHub CLI（gh）。", notSignedIn: "尚未登录 GitHub。",
+    checking: "正在检查…", readFailed: "无法读取此电脑上的 gh。", missing: "未安装 GitHub CLI（gh）。",
     signIn: "登录", signInAgain: "重新登录", signInFailed: "无法打开登录标签页。", installGh: "安装 gh", awayPc: "离线", retry: "重试",
   },
 };

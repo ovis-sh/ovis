@@ -1,5 +1,5 @@
 import { Popover } from "@base-ui/react/popover";
-import { ArrowDownWideNarrow, Check, ChevronsUpDown, Gauge, Hand, Monitor, MousePointer2, RotateCw, ShieldOff, SquareTerminal, Trash2 } from "lucide-react";
+import { ArrowDownWideNarrow, Check, ChevronsUpDown, ExternalLink, Gauge, Hand, Monitor, MousePointer2, RotateCw, Server, ShieldOff, SquareTerminal, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { UPDATE_HEADER } from "../../../packages/wire/preferences.ts";
 import type { MovePlanResponse } from "../../../packages/wire/runtime-move.ts";
@@ -262,10 +262,15 @@ function permissionsOf(own: PcView, watchOnly: boolean, w: AgentsSettingsWords) 
 
 /** What belongs to web pages: the browsers of the person's own, and what an agent does on one. */
 function BrowserPage({ own, watchOnly, said, w }: { own: PcView; watchOnly: boolean; said: SettingsWords; w: AgentsSettingsWords }) {
-  const { agentMoves } = said.rows, p = w.browser;
+  const { agentMoves } = said.rows, p = w.browser, r = said.restored;
   return <>
     <Unreached pc={own} gone={w.pcOffline} itself={w.runtime.itself} />
     <OwnChromes pc={own} watchOnly={watchOnly} />
+    {/* what the person presses opens in none of those: that is said here, as both are taken for one */}
+    <Card group="web-links" title={r.pressed}>
+      <Row mark={<ExternalLink size={16} className="text-dim" />} label={r.sites}><span className="text-sm text-dim">{r.tab}</span></Row>
+      <Row measure="preference_web_links" mark={<Server size={16} className="text-dim" />} label={r.links} help={r.linksHelp} wide undo={settings.webLinks !== "panel" && (() => set("webLinks", "panel", own))}><Segmented label={r.links} value={settings.webLinks} onChange={(v) => { used("preference_web_links"); set("webLinks", v, own); }} options={[{ value: "panel", label: r.panel }, { value: "tab", label: r.tab }]} /></Row>
+    </Card>
     <Fold title={said.more}><Card group="web-pages">
       {pcOf(own)?.browses && <SwitchRow mark={<Hand size={16} className="text-dim" />} label={p.pressLast} note={p.pressLastNote} help={p.pressLastDesc} usual={false} checked={sharedValue("pressLastMyself") === true} disabled={watchOnly || own.connection !== "live"} onChange={(v) => set("pressLastMyself", v, own)} />}
       <Row mark={<MousePointer2 size={16} className="text-dim" />} label={agentMoves.label} help={agentMoves.help} wide undo={settings.agentMoves !== "full" && (() => set("agentMoves", "full", own))}><Segmented label={agentMoves.label} value={settings.agentMoves} onChange={(v) => set("agentMoves", v, own)} options={(["full", "quiet", "off"] as const).map((value) => ({ value, label: agentMoves.options[value] }))} /></Row>
@@ -381,7 +386,7 @@ function Usage({ pcs, own, watchOnly, said, w, children }: { children: ReactNode
   </>;
 }
 
-function RuntimePage({ pcs, own, watchOnly, w }: { pcs: readonly PcView[]; own: PcView; watchOnly: boolean; w: AgentsSettingsWords }) {
+function RuntimePage({ pcs, own, watchOnly, said, w }: { said: SettingsWords; pcs: readonly PcView[]; own: PcView; watchOnly: boolean; w: AgentsSettingsWords }) {
   const pc = pcOf(own), pcName = own.name || w.runtime.itself, disabled = watchOnly || own.connection !== "live";
   const [health, setHealth] = useState<RuntimeHealth | null>(null), [confirming, setConfirming] = useState<RuntimeName | null>(null), [restarting, setRestarting] = useState<RuntimeName | null>(null), [switching, setSwitching] = useState(false), [switchErr, setSwitchErr] = useState<string | null>(null);
   useEffect(() => {
@@ -449,8 +454,7 @@ function RuntimePage({ pcs, own, watchOnly, w }: { pcs: readonly PcView[]; own: 
   };
   const others = pcs.filter((p) => p.address !== own.address && !p.twin);
   return <>
-    <Unreached pc={own} gone={w.pcOffline} itself={w.runtime.itself} />
-    <Card title={pcs.length > 1 ? `${w.runtime.thisPc} · ${pcName}` : w.runtime.thisPc}>
+    <Card group="runtime" title={pcs.length > 1 ? `${said.groups.runtime} · ${pcName}` : said.groups.runtime}>
       {restarting ? <p className="px-4 py-3 text-xs text-dim" role="status">{restarting === "herdr-core" ? w.runtime.restartingCore : w.runtime.restartingTui}</p> : <>
         {(["herdr-core", "herdr"] as const).map((rt) => {
           const parts = [rt === facts?.default_runtime ? w.default : null, rt === served ? w.runtime.inUse : null, rt === "herdr-core" ? coreVer : tuiVer].filter(Boolean).join(" · ");
@@ -497,7 +501,7 @@ export function AgentSettingsPages({ page, pcs, own, watchOnly, said }: { page: 
   if (!w) return <p className="px-4 py-3 text-xs text-dim" role="status">…</p>;
   if (page === "agents") return <AgentsPage pcs={pcs} own={own} watchOnly={watchOnly} said={said} w={w} />;
   if (page === "browser") return <BrowserPage own={own} watchOnly={watchOnly} said={said} w={w} />;
-  if (page === "runtime") return <RuntimePage pcs={pcs} own={own} watchOnly={watchOnly} w={w} />;
+  if (page === "runtime") return <RuntimePage pcs={pcs} own={own} watchOnly={watchOnly} said={said} w={w} />;
   return <ExperimentalPage own={own} watchOnly={watchOnly} said={said} w={w} />;
 }
 

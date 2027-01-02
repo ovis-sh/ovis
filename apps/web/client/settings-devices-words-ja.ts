@@ -99,7 +99,7 @@ export const ja: Words = {
     showPrs: "プルリクエストを表示", showPrsDesc: "すべてのデバイスで、各 PC の GitHub CLI（gh）が見つけたプルリクエストを表示します。オフにすると、Ovis は gh に問い合わせません。",
     saveFailed: "この設定を PC に保存できませんでした。", loadFailed: "この PC の GitHub 設定を読み取れませんでした。", cliTitle: "GitHub CLI のサインイン",
     cliDesc: "「サインイン」を押すと、この PC で gh auth login を実行するターミナルタブが開きます。その手順に従ってください。表示されるコードを github.com/login/device に入力します。",
-    checking: "確認中…", readFailed: "この PC の gh を読み取れませんでした。", missing: "GitHub CLI（gh）がインストールされていません。", notSignedIn: "GitHub にサインインしていません。",
+    checking: "確認中…", readFailed: "この PC の gh を読み取れませんでした。", missing: "GitHub CLI（gh）がインストールされていません。",
     signIn: "サインイン", signInAgain: "もう一度サインイン", signInFailed: "サインイン用のタブを開けませんでした。", installGh: "gh をインストール", awayPc: "オフライン", retry: "再試行",
   },
 };

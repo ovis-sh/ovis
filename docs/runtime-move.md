@@ -1,6 +1,6 @@
 # Moving herdr's session to herdr-core
 
-In Settings > Runtime, the herdr-core row's button reads "Move…" on a PC whose Ovis serves herdr's
+In Settings > About > Runtime, the herdr-core row's button reads "Move…" on a PC whose Ovis serves herdr's
 TUI, has herdr-core 0.1.23 or newer, can switch its runtime (Linux and macOS, started by Ovis's launcher) and has no
 Herdr app installed (the app arranges a core in a document Ovis never writes). It opens "Move
 everything to herdr-core", which moves all of herdr's session or nothing. The plan there also offers
@@ -94,7 +94,7 @@ A start whose answer was lost is listed apart, for the person to check that pane
 After an interruption, use **Earlier sessions** to reopen OmO once its copy on herdr-core has ended.
 Ovis cannot target the recorded herdr socket with OmO's shell launcher, so it leaves this step to you.
 
-Settings → Runtime keeps the result available while earlier terminals still run.
+Settings → About → Runtime keeps the result available while earlier terminals still run.
 The [recovery tests](../apps/host/services/machines/runtime-move-service.test.ts) cover an interrupted
 move and the [journal](../apps/host/services/machines/runtime-move-journal.ts) records its outcome.
 

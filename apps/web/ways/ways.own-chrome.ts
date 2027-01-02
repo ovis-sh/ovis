@@ -369,6 +369,25 @@ export const OWN_CHROME_WAYS: Ways = {
     await see(button(page, "Connect"));
   } },
 
+  "the settings say which browser an agent takes for what, and which one it is in now": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    chrome(pc, "ready", { paused: false });
+    await open(SETTINGS);
+    const own = page.locator("[data-group=own-chrome]"), row = (name: string): Locator => own.locator("[data-row]").filter({ hasText: name }), ovis = row("Ovis's browser"), mine = row(CHROME);
+    await see(ovis.getByText("For everyday work", { exact: true }));
+    await see(mine.getByText("When your sign-ins are needed", { exact: true }));
+    equal(await own.getByText("In use", { exact: true }).count(), 0);
+    works(pc);
+    await see(mine.getByText("In use", { exact: true }));
+    equal(await ovis.getByText("In use", { exact: true }).count(), 0);
+    pc.change("pay", { page: { url: MAIL, at: Date.now(), driven: "pay" } });
+    await see(ovis.getByText("In use", { exact: true }));
+    equal(await mine.getByText("In use", { exact: true }).count(), 0);
+    // one that only stands open is used by nobody
+    pc.change("pay", { page: { url: MAIL, at: Date.now() } });
+    await gone(own.getByText("In use", { exact: true }));
+  } },
+
   "whether each chat has to ask for their own Chrome is in its menu: without that nobody has to be let in, nor can one alone be kept out": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     chrome(pc, "ready", { panes: ["pay"], paused: false, always: false });

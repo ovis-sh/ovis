@@ -633,7 +633,7 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     pcs.get("hatch")!.off = true;
 
     await open("/settings/github");
-    await see(page.getByRole("heading", { name: "GitHub", level: 1 }));
+    await see(page.getByRole("heading", { name: "About", level: 1 }));
     // Multi-PC status: own PC fails first -> retry -> @alice; mini missing -> Install gh; hatch away -> No connection
     await see(page.getByText("Couldn't read gh on this PC."));
     await see(page.getByText("GitHub CLI (gh) is not installed."));
@@ -675,7 +675,7 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await open("/settings/github");
     await see(page.getByText("This device can only watch."));
     equal(await page.getByRole("switch", { name: "Show pull requests" }).isDisabled(), true);
-    equal(await page.getByText("GitHub CLI sign-in").count(), 0);
+    equal(await page.getByRole("button", { name: /^Sign in/ }).count(), 0);
   } },
 
   "settings devices and github on a phone fit 390px without sideways scrolling": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
@@ -688,8 +688,7 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
 
     await open("/settings");
     await see(page.getByRole("heading", { name: "Settings", level: 1 }));
-    await see(page.getByRole("link", { name: "GitHub" }));
-    for (const label of ["PCs & devices", "GitHub"]) {
+    for (const label of ["PCs & devices", "About"]) {
       await page.getByRole("link", { name: label }).tap();
       await see(page.getByRole("heading", { name: label, level: 1 }));
       if (label === "PCs & devices") {
@@ -1463,7 +1462,7 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await see(only);
     equal(await page.getByRole("switch", { name: "Show pull requests" }).isDisabled(), true);
     equal(await page.getByRole("alert").count(), 0);
-    equal(await page.getByText("GitHub CLI sign-in").count(), 0);
+    equal(await page.getByRole("button", { name: /^Sign in/ }).count(), 0);
     await to("PCs & devices");
     await see(page.getByText("My Phone"));
     await see(only);

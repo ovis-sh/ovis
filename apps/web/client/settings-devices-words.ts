@@ -101,7 +101,7 @@ const EN = {
     showPrs: "Show pull requests", showPrsDesc: "On every device, shows the pull requests the GitHub CLI (gh) on each PC finds. When off, Ovis stops asking gh for them.",
     saveFailed: "Could not save this setting on the PC.", loadFailed: "Could not read GitHub settings from this PC.", cliTitle: "GitHub CLI sign-in",
     cliDesc: "Sign in opens a terminal tab on this PC that runs gh auth login. Follow its steps there: it shows a code to enter at github.com/login/device.",
-    checking: "Checking…", readFailed: "Couldn't read gh on this PC.", missing: "GitHub CLI (gh) is not installed.", notSignedIn: "Not signed in to GitHub.",
+    checking: "Checking…", readFailed: "Couldn't read gh on this PC.", missing: "GitHub CLI (gh) is not installed.",
     signIn: "Sign in", signInAgain: "Sign in again", signInFailed: "Couldn't open the sign-in tab.", installGh: "Install gh", awayPc: "Offline", retry: "Retry",
   },
 };
@@ -207,7 +207,7 @@ const KO: Words = {
     showPrs: "PR 표시", showPrsDesc: "모든 기기에서, 각 PC의 GitHub CLI(gh)가 찾은 풀 리퀘스트를 보여 줍니다. 끄면 Ovis가 gh에 풀 리퀘스트를 묻지 않습니다.",
     saveFailed: "이 PC에 설정을 저장하지 못했습니다.", loadFailed: "이 PC의 GitHub 설정을 불러오지 못했습니다.", cliTitle: "GitHub CLI 로그인",
     cliDesc: "로그인을 누르면 이 PC에 gh auth login을 실행하는 터미널 탭이 열립니다. 그 탭의 안내를 따라 주세요. 표시되는 코드를 github.com/login/device에 입력하면 됩니다.",
-    checking: "확인 중…", readFailed: "이 PC의 gh를 읽지 못했습니다.", missing: "GitHub CLI(gh)가 설치되어 있지 않습니다.", notSignedIn: "GitHub에 로그인되어 있지 않습니다.",
+    checking: "확인 중…", readFailed: "이 PC의 gh를 읽지 못했습니다.", missing: "GitHub CLI(gh)가 설치되어 있지 않습니다.",
     signIn: "로그인", signInAgain: "다시 로그인", signInFailed: "로그인 탭을 열지 못했습니다.", installGh: "gh 설치", awayPc: "연결 안 됨", retry: "다시 시도",
   },
 };

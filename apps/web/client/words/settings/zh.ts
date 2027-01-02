@@ -62,7 +62,7 @@ export const words: SettingsWords = {
     updates: "包括进度消息",
     queue: "自动发送排队消息",
     queueHelp: "关闭后，Agent 工作时写的后续消息将保留在聊天中，直到你手动发送。适用于所有设备。",
-    links: "网页链接",
+    links: "你电脑上的开发页面", pressed: "你点按的链接", sites: "网站",
     linksHelp: "选择开发服务器等本地网页的打开位置。外部网站始终在新标签页中打开。",
     tab: "新标签页",
     panel: "应用内",

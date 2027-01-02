@@ -1,4 +1,4 @@
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, GitPullRequest, Server } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { go } from "./go.ts";
 import type { PcView } from "./pc.ts";
@@ -24,7 +24,7 @@ function keptPrs(): boolean | undefined {
   return typeof shows === "boolean" ? shows : undefined;
 }
 
-/** Settings → GitHub: shared pull-request toggle (saved before flip) and per-PC gh CLI status / sign-in. */
+/** GitHub in Settings → About: shared pull-request toggle (saved before flip) and per-PC gh CLI status / sign-in. */
 export function GitHubSettings({ pcs, watchOnly }: { pcs: readonly PcView[]; watchOnly: boolean }) {
   const own = ownOf(pcs), ownLive = own.connection === "live", allPcs = pcs.filter((pc) => !pc.twin);
   const [showPrs, setShowPrs] = useState<boolean>(() => keptPrs() ?? true);
@@ -70,16 +70,17 @@ export function GitHubSettings({ pcs, watchOnly }: { pcs: readonly PcView[]; wat
 
   return <>
     <Unreached pc={own} gone={dw.devices.awayPc} itself={t.host} />
-    <Card>
-      <Row label={dw.github.showPrs} help={dw.github.showPrsDesc}>
+    <Card group="github" title="GitHub">
+      <Row mark={<GitPullRequest size={16} className="text-dim" />} label={dw.github.showPrs} help={dw.github.showPrsDesc}>
         <Toggle label={dw.github.showPrs} checked={showPrs} disabled={watchOnly || !ownLive || prLoading || prSaving} onChange={(v) => void savePrSetting(v)} />
       </Row>
       {prError && <AlertBox message={prError.message} retryLabel={dw.github.retry} disabled={prLoading || prSaving} onRetry={() => void (prError.pendingValue !== undefined ? savePrSetting(prError.pendingValue) : loadPrSetting())} />}
+      {!watchOnly && allPcs.map((pc) => <GitHubPcRow key={pc.address} pc={pc} many={allPcs.length > 1} />)}
     </Card>
-    {!watchOnly && allPcs.length > 0 && <Card group="github-accounts" title={dw.github.cliTitle}>{allPcs.map((pc) => <GitHubPcRow key={pc.address} pc={pc} many={allPcs.length > 1} />)}</Card>}
   </>;
 }
 
+const SIGN = <Server size={16} className="text-dim" />;
 function GitHubPcRow({ pc, many }: { pc: PcView; many: boolean }) {
   const live = pc.connection === "live", [read, setRead] = useState<ReadState>({ kind: "loading" });
   const [starting, setStarting] = useState(false), [startError, setStartError] = useState<string | null>(null);
@@ -113,11 +114,14 @@ function GitHubPcRow({ pc, many }: { pc: PcView; many: boolean }) {
   };
 
   const label = <>{pc.name || t.host}{many && pc.id === null && <> <Badge tone="accent">{dw.devices.thisPc}</Badge></>}</>;
-  if (!live) return <Row label={label} state={pc.cut ? dw.devices.disconnected : (t.connection[pc.connection] || dw.github.awayPc)} />;
+  if (!live) return <Row mark={SIGN} label={label} state={pc.cut ? dw.devices.disconnected : (t.connection[pc.connection] || dw.github.awayPc)} />;
   const status = read.kind === "read" ? read.status : null, accounts = status?.gh === "found" ? activeAccounts(status.accounts) : [];
-  const line = startError ?? (read.kind === "loading" ? dw.github.checking : read.kind === "failed" ? read.message : status?.gh === "missing" ? dw.github.missing : accounts.length === 0 ? dw.github.notSignedIn : accounts.map((a) => a.host === "github.com" ? `@${a.login}` : `@${a.login} (${a.host})`).join(", "));
+  const signed = accounts.length > 0;
+  /** Who is signed in stands beside the button; that nobody is, the button says. */
+  const line = startError ?? (read.kind === "loading" ? dw.github.checking : read.kind === "failed" ? read.message : status?.gh === "missing" ? dw.github.missing : accounts.length === 0 ? null : accounts.map((a) => a.host === "github.com" ? `@${a.login}` : `@${a.login} (${a.host})`).join(", "));
   return (
-    <Row label={label} help={dw.github.cliDesc} state={<span role={startError || read.kind === "failed" ? "alert" : "status"} className={startError || read.kind === "failed" ? "text-blocked" : "text-text"}>{line}</span>}>
+    <Row mark={SIGN} label={label} keywords={dw.github.cliTitle} help={<>{dw.github.cliTitle}. {dw.github.cliDesc}</>} state={line !== null && !(signed && !startError) && <span role={startError || read.kind === "failed" ? "alert" : "status"} className={startError || read.kind === "failed" ? "text-blocked" : "text-text"}>{line}</span>}>
+      {signed && !startError && <span role="status" className="min-w-0 truncate text-sm text-dim">{line}</span>}
       {read.kind === "failed" ? <button type="button" {...use("trouble_again")} className={BTN} onClick={() => void loadStatus()}>{dw.github.retry}</button>
         : status?.gh === "missing" ? <a {...use("settings_github")} className={BTN} href={GH_INSTALL_URL} target="_blank" rel="noreferrer">{dw.github.installGh}<ExternalLink size={13} aria-hidden="true" /></a>
         : status?.gh === "found" && <button type="button" {...use("settings_github")} className={BTN} disabled={starting} aria-busy={starting} onClick={() => void signIn()}>{accounts.length === 0 ? dw.github.signIn : dw.github.signInAgain}</button>}

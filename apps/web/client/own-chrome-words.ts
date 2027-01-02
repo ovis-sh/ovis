@@ -3,7 +3,7 @@ import { language, t as all } from "./words.ts";
 
 /** The words of the person's own Chrome: to connect it, what it is used for now, and its end. */
 const en = {
-  title: "Which browser agents use", ovis: "Ovis's browser", usual: "Default", what: "Chrome or Aside, on this or another computer. An agent asks first.", which: "Browser", connect: "Connect",
+  title: "Which browser agents use", ovis: "Ovis's browser", usual: "For everyday work", needed: "When your sign-ins are needed", inUse: "In use", what: "Chrome or Aside, on this or another computer. An agent asks first.", which: "Browser", connect: "Connect",
   start: "Connect your own browser", use: "Say “in my Chrome” in any chat. It asks you first.", off: "Offline", pending: "Connecting", choose: "Choose", missing: "Your computer is not here?", details: "What the extension can do",
   brief: "Chrome warns that the extension can read and change all sites. Ovis gives agents only the tabs it opens, and asks first — a rule Ovis keeps, not a lock.",
   heading: "Connect my browser", lead: "Pick the computer with your Chrome",
@@ -40,7 +40,7 @@ const en = {
 export type Words = typeof en;
 
 const ko: Words = {
-  title: "에이전트가 쓰는 브라우저", ovis: "Ovis 브라우저", usual: "기본", what: "이 컴퓨터나 다른 컴퓨터의 Chrome·Aside를 연결해요. 에이전트가 쓰기 전에 먼저 물어봐요.", which: "브라우저", connect: "연결",
+  title: "에이전트가 쓰는 브라우저", ovis: "Ovis 브라우저", usual: "평소에 사용", needed: "내 로그인이 필요할 때만", inUse: "사용 중", what: "이 컴퓨터나 다른 컴퓨터의 Chrome·Aside를 연결해요. 에이전트가 쓰기 전에 먼저 물어봐요.", which: "브라우저", connect: "연결",
   start: "내 브라우저 연결하기", use: "채팅에서 ‘내 Chrome에서 해 줘’라고 말해 보세요. 먼저 물어봐요.", off: "오프라인", pending: "연결 중", choose: "고르기", missing: "찾는 컴퓨터가 없나요?", details: "확장 프로그램이 할 수 있는 일",
   brief: "Chrome은 확장 프로그램이 모든 사이트를 읽고 바꿀 수 있다고 경고해요. Ovis는 Ovis가 연 탭만 넘기고 먼저 물어봐요. 다만 잠금장치가 아니라 Ovis가 지키는 규칙이에요.",
   heading: "내 브라우저 연결하기", lead: "Chrome이 있는 컴퓨터를 고르세요",
@@ -76,7 +76,7 @@ const ko: Words = {
 };
 
 const ja: Words = {
-  title: "エージェントが使うブラウザー", ovis: "Ovis のブラウザー", usual: "標準", what: "このコンピューターや別のコンピューターの Chrome・Aside を接続します。エージェントは使う前に確認します。", which: "ブラウザー", connect: "接続",
+  title: "エージェントが使うブラウザー", ovis: "Ovis のブラウザー", usual: "ふだんの作業に使用", needed: "自分のサインインが必要なときだけ", inUse: "使用中", what: "このコンピューターや別のコンピューターの Chrome・Aside を接続します。エージェントは使う前に確認します。", which: "ブラウザー", connect: "接続",
   start: "自分のブラウザーを接続", use: "チャットで「自分の Chrome でやって」と伝えてください。先に確認します。", off: "オフライン", pending: "接続中", choose: "選ぶ", missing: "コンピューターが見つかりませんか？", details: "拡張機能にできること",
   brief: "Chrome は拡張機能がすべてのサイトを読み取り・変更できると警告します。Ovis が渡すのは Ovis が開いたタブだけで、先に許可を求めます。これはロックではなく Ovis が守る決まりです。",
   heading: "自分のブラウザーを接続", lead: "Chrome があるコンピューターを選択",
@@ -112,7 +112,7 @@ const ja: Words = {
 };
 
 const zh: Words = {
-  title: "Agent 使用的浏览器", ovis: "Ovis 浏览器", usual: "默认", what: "连接本机或其他电脑上的 Chrome 或 Aside。Agent 使用前会先问你。", which: "浏览器", connect: "连接",
+  title: "Agent 使用的浏览器", ovis: "Ovis 浏览器", usual: "平时使用", needed: "仅在需要你的登录时", inUse: "使用中", what: "连接本机或其他电脑上的 Chrome 或 Aside。Agent 使用前会先问你。", which: "浏览器", connect: "连接",
   start: "连接我的浏览器", use: "对 Agent 说“在我的 Chrome 里做”。使用前会先问你。", off: "离线", pending: "正在连接", choose: "选择", missing: "没有找到你的电脑？", details: "扩展程序能做什么",
   brief: "Chrome 会警告扩展程序可以读取和更改所有网站。Ovis 只把 Ovis 打开的标签页交给 Agent，且会先问你——这不是一道锁，而是 Ovis 遵守的规则。",
   heading: "连接我的浏览器", lead: "选择装有 Chrome 的电脑",

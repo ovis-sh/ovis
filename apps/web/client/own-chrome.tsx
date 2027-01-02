@@ -2,7 +2,7 @@ import { AlertCircle, AppWindow, Check, ChevronDown, ChevronRight, Ellipsis, Glo
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ChromeBegun, type ChromeChange, ChromeComputers, ChromeOffer, chromesIn, type OwnChrome } from "../../../packages/wire/v1.ts";
 import { type Choice, More } from "./more.tsx";
-import { TOOL } from "./parts.tsx";
+import { Mark, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { paneOf, pcOf } from "./pcs.ts";
 import { AlertBox, Badge, BTN, BTN_GHOST, BTN_PRIMARY, CARD, Card, Fold, folded, INPUT, Row, says, Segmented, Sought, Toggle, useSought } from "./settings-parts.tsx";
@@ -243,6 +243,12 @@ function StepPills({ is, browser }: { is: OwnChrome["is"]; browser?: string | un
   </span>;
 }
 
+/** The agents that are on a page in that browser now: in Ovis's own, or in `chrome`. */
+function AtWork({ pc, chrome }: { pc: PcView; chrome?: OwnChrome }) {
+  const those = [...pc.entities.values()].flatMap((one) => one.kind === "pane" && one.agent && one.page?.driven && (chrome ? one.page.chrome === chrome.name && one.page.browser === chrome.browser : one.page.chrome === undefined) ? [one] : []);
+  return those.length > 0 && <span className="flex items-center gap-1.5 text-xs font-medium text-done" title={those.map(({ title }) => title).join("\n")}>{[...new Map(those.map(({ agent }) => [agent!.id, agent!])).values()].map((agent) => <Mark key={agent.id} agent={agent} size={16} />)}{t.inUse}</span>;
+}
+
 /** The browsers that an agent of the PC works in: Ovis's, and each of the person's own that is connected, with who may use it and its end. */
 export function OwnChromes({ pc, watchOnly }: { pc: PcView; watchOnly: boolean }) {
   const its = pcOf(pc), all = chromesIn(its) ?? [], may = its?.chromes !== undefined, [connects, setConnects] = useState<{ begun: OwnChrome | null } | null>(null), [ends, setEnds] = useState<OwnChrome | null>(null), [busy, setBusy] = useState(false), [failed, setFailed] = useState(false), sought = useSought();
@@ -256,7 +262,7 @@ export function OwnChromes({ pc, watchOnly }: { pc: PcView; watchOnly: boolean }
   const addButton = !watchOnly && may && all.length > 0 && <button type="button" {...use("chrome_connect")} className={`${BTN_GHOST} text-xs`} disabled={pc.connection !== "live"} onClick={() => setConnects({ begun: null })}><Plus size={14} aria-hidden="true" />{t.connect}</button>;
   return <Card group="own-chrome" title={t.title} tools={addButton}>
     {/* the one that an agent takes by itself; those of the person's own only where a task needs them */}
-    {its?.browses && <Row mark={<Globe size={16} className="text-done" />} label={t.ovis}><span className="text-xs text-dim">{t.usual}</span></Row>}
+    {its?.browses && <Row mark={<Globe size={16} className="text-done" />} label={t.ovis} note={t.usual}><AtWork pc={pc} /></Row>}
     {may && all.length === 0 && <Row mark={<AppWindow size={16} className="text-dim" />} label={t.start} help={t.what}>{!watchOnly && <button type="button" {...use("chrome_connect")} className={BTN_PRIMARY} disabled={pc.connection !== "live"} onClick={() => setConnects({ begun: null })}>{t.connect}</button>}</Row>}
     {all.map((one) => {
       const pendingStep = !isConnected(one) && one.is !== "stopped";
@@ -276,8 +282,9 @@ export function OwnChromes({ pc, watchOnly }: { pc: PcView; watchOnly: boolean }
           {one.always && <Badge>{t.free}</Badge>}
         </span>}
         help={one.is !== "ready" ? undefined : one.paused ? t.pausedHow : named(one.browser, () => one.always ? t.asksNobody : t.use)}
-        note={one.is === "ready" ? undefined : pendingStep ? <StepPills is={one.is} browser={one.browser} />
+        note={one.is === "ready" ? !one.paused && t.needed : pendingStep ? <StepPills is={one.is} browser={one.browser} />
           : named(one.browser, (keep) => one.is !== "away" ? t.waits[one.is as keyof typeof t.waits] : one.comes ? t.awayOwn : one.why ? t.whys(keep(hostOf(pc)))[one.why] : t.away)}>
+        <AtWork pc={pc} chrome={one} />
         {!watchOnly && one.is === "away" && !one.comes && <button type="button" {...use("trouble_again")} className={BTN} disabled={busy} onClick={() => void act({ do: "again", chrome: one.id })}>{t.again}</button>}
         {!watchOnly && (isConnected(one) ? <>
           <More label={named(one.browser, (keep) => t.more(keep(one.name)))} choices={choices} trigger={<Ellipsis size={16} aria-hidden="true" />} look={`${TOOL} text-dim`} />

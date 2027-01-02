@@ -52,7 +52,7 @@ async function look({ page, open }: Way, wide: number, language: keyof typeof LA
   // beside a button the text is no narrow column
   add("devices", await page.getByRole("dialog").locator("[data-row]").evaluateAll((rows) => rows.flatMap((row) => { const note = row.firstElementChild!, { width, height } = note.getBoundingClientRect(); return width < 150 && height > 90 ? [`squeezed: ${note.textContent}`] : []; })));
   await at("about", "/settings/about");
-  await page.locator("details summary").click();
+  await page.locator("details summary").first().click();
   await see(page.locator("details pre"));
   add("about", [...await wrong(page, DIALOG), ...await page.locator("details pre").evaluate((all) => all.getBoundingClientRect().right <= document.documentElement.clientWidth) ? [] : ["outside: what is sent"]]);
   if (narrow) {
@@ -98,7 +98,7 @@ async function lookThrough({ page, open }: Way): Promise<string[]> {
   await open("/settings");
   await see(page.locator(`${DIALOG} nav a[href*='/settings/']`));
   const paths = await page.locator(`${DIALOG} nav a[href*='/settings/']`).evaluateAll((all) => all.map((one) => new URL((one as HTMLAnchorElement).href).pathname));
-  ok(paths.length >= 10, `only ${paths.length} pages`);
+  ok(paths.length >= 8, `only ${paths.length} pages`);
   for (const path of [...paths, "/settings/key-bar"]) {
     await open(path);
     await until(async () => await page.locator(DIALOG).filter({ visible: true }).last().locator("[data-row], summary, button:not([aria-label])").count() > 0);

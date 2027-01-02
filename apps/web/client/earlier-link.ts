@@ -5,11 +5,11 @@ const PAGES = ["appearance", "chat", "terminal", "alerts", "shortcuts", "agents"
 /** The groups of the new settings that a link can lead to, by the page they stand on. */
 const GROUPS: Readonly<Record<string, readonly string[]>> = {
   appearance: ["typography", "interface", "sidebar-more"], chat: ["conversation-more", "composer", "file-viewer"], terminal: ["key-bar", "terminal-more"], alerts: ["alert-when", "alert-pcs"],
-  agents: ["agent-skills", "integrations", "install"], usage: ["accounts"], experimental: ["experimental-agents"], devices: ["devices", "remote-more", "sidebar-pcs", "devices-more", "phone-more", "relay", "relay-usage"], github: ["github-accounts"],
+  browser: ["web-links"], agents: ["agent-skills", "integrations", "install"], usage: ["accounts"], experimental: ["experimental-agents"], devices: ["devices", "remote-more", "sidebar-pcs", "devices-more", "phone-more", "relay", "relay-usage"], github: ["github"],
 };
 /** Those the earlier ones call otherwise or keep apart; after a slash the page that begins with it. */
 const CALLED: Readonly<Record<string, string>> = {
-  sidebar: "sidebar-more", "typography-more": "file-viewer", conversation: "conversation-more", "chat-more": "conversation-more", "composer-more": "composer", "quick-replies": "composer", links: "file-viewer", "file-viewer-more": "file-viewer", phone: "devices", remote: "devices", connect: "devices", "connect-others": "devices", pcs: "devices",
+  sidebar: "sidebar-more", "github-accounts": "github", "typography-more": "file-viewer", conversation: "conversation-more", "chat-more": "conversation-more", "composer-more": "composer", "quick-replies": "composer", links: "web-links", "file-viewer-more": "file-viewer", phone: "devices", remote: "devices", connect: "devices", "connect-others": "devices", pcs: "devices",
   "other-accounts": "accounts", "usage-accounts": "accounts", "usage-connection": "accounts", "plan-limits": "/usage", theme: "/appearance", terminal: "/terminal", alerts: "/alerts", shortcuts: "/shortcuts",
   "agents-installed": "/agents", "agent-models": "/models", "agent-claude": "/models", "agent-codex": "/models", "agent-permissions": "/permissions", runtime: "/runtime", github: "/github", experimental: "/experimental",
   account: "/account", updates: "/about", "herdr-update": "/about", telemetry: "/about",

@@ -11325,7 +11325,7 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     for (const [asks, group] of [
       ["appearance&section=typography", "typography"], ["appearance&section=interface", "interface"], ["appearance&section=sidebar", "sidebar-more"], ["appearance&section=sidebar-more", "sidebar-more"], ["appearance&section=typography-more", "file-viewer"],
-      ["appearance&section=chat-more", "conversation-more"], ["chat&section=composer", "composer"], ["chat&section=quick-replies", "composer"], ["chat&section=links", "file-viewer"], ["alerts&section=alert-pcs", "alert-pcs"],
+      ["appearance&section=chat-more", "conversation-more"], ["chat&section=composer", "composer"], ["chat&section=quick-replies", "composer"], ["chat&section=links", "web-links"], ["alerts&section=alert-pcs", "alert-pcs"],
     ] as const) { await open(`/?settings=${asks}`); await standsAt(page, group); }
   } },
 
@@ -11333,7 +11333,7 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     Object.assign(pc.dev, { relayStatus: { phase: "online", blocked: null, error: null, sessions: 0 } });
     for (const [asks, group] of [
-      ["agents&section=agent-skills", "agent-skills"], ["usage&section=other-accounts", "accounts"], ["experimental&section=experimental-agents", "experimental-agents"], ["github&section=github-accounts", "github-accounts"],
+      ["agents&section=agent-skills", "agent-skills"], ["usage&section=other-accounts", "accounts"], ["experimental&section=experimental-agents", "experimental-agents"], ["github&section=github-accounts", "github"],
       ["environments&section=remote", "devices"], ["environments&section=remote-more", "remote-more"], ["environments&section=sidebar-pcs", "sidebar-pcs"], ["environments&section=devices-more", "devices-more"], ["environments&section=phone-more", "phone-more"], ["environments&section=relay", "relay"],
     ] as const) { await open(`/?settings=${asks}`); await standsAt(page, group); }
   } },
@@ -11382,7 +11382,7 @@ export const WAYS: Ways = {
     const desk = pc.entities.get("pc") as Pc;
     pc.put({ ...desk, problem: "session.snapshot: Failed to connect", off: true });
     await open("/pane/count?ws=refund&settings=runtime");
-    await see(page.getByRole("heading", { name: "Runtime", level: 1 }));
+    await see(page.getByRole("heading", { name: "About", level: 1 }));
     await page.keyboard.press("Tab");
     pc.put(desk);
     await page.getByRole("button", { name: "Close settings" }).tap();
@@ -20024,7 +20024,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   "settings list their pages in the order and under the headings of today's, on a phone too": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const list = (within: string): Promise<string[]> => page.evaluate((within) => [...document.querySelectorAll(`${within} :is(a, p, h2)`)].map((one) => one.textContent.trim()), within);
-    const pages = ["Appearance", "Alerts", "Shortcuts", "Agents", "Terminal", "Browser", "PCs & devices", "GitHub", "Runtime", "Experimental", "About"];
+    const pages = ["Appearance", "Alerts", "Shortcuts", "Agents", "Terminal", "Browser", "PCs & devices", "Experimental", "About"];
     await open("/settings/chat");
     await see(page.getByRole("heading", { name: "Appearance", level: 1 }));
     deepEqual(await list("nav[aria-label=Settings]"), pages);
@@ -20410,7 +20410,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByRole("heading", { name: "Settings", level: 1 }));
     // Shortcuts is hidden on a touch phone
     equal(await page.getByRole("link", { name: "Shortcuts" }).count(), 0);
-    for (const group of ["Appearance", "Alerts", "Agents", "Terminal", "Runtime", "Experimental", "About"]) {
+    for (const group of ["Appearance", "Alerts", "Agents", "Terminal", "Experimental", "About"]) {
       await page.getByRole("link", { name: group }).tap();
       await see(page.getByRole("heading", { name: group, level: 1 }));
       equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
@@ -20709,7 +20709,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const restarts = page.getByText("Restarting Ovis on herdr TUI…");
     await see(restarts);
     pc.off = true; pc.cut();
-    await see(page.getByText(/Cannot reach .* offline/));
+    await see(page.getByText(/ is offline\. Actions on this PC resume/));
     await see(restarts);
     // it is back, and does not answer the first time
     pc.runtimeHealth = runsOn("herdr");
@@ -20780,8 +20780,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(pc.statusline.installed, true);
 
     // Runtime: Keep the last screen, other PCs read-only, switch refusal then accepted 202
-    await page.getByRole("link", { name: "Runtime" }).click();
-    await see(page.getByRole("heading", { name: "Runtime", level: 1 }));
+    await open("/settings/runtime");
+    await see(page.getByRole("heading", { name: "About", level: 1 }));
     await see(page.getByText("herdr-core 0.1.24"));
     await page.getByRole("switch", { name: "Keep the last screen" }).click();
     await until(() => pc.preferences["restoreLostScreen"] === true);
